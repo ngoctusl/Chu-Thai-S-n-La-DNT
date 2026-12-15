@@ -40,6 +40,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String? _updateMsg;
   String? _updateUrl;
   bool _imeEnabled = false;
+  bool _busyFontPkg = false;
+  Map<String, dynamic> _deviceInfo = {};
 
   @override
   void initState() {
@@ -55,6 +57,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _ancientNoToneMode = widget.settings.ancientNoToneMode;
     _useOnlineAiOcr = widget.settings.useOnlineAiOcr;
     _refreshImeStatus();
+    _loadDeviceInfo();
   }
 
   @override
@@ -70,6 +73,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final enabled = await NativeBridgeService.isTaiKeyboardEnabled();
     if (mounted) setState(() => _imeEnabled = enabled);
   }
+
+  Future<void> _loadDeviceInfo() async {
+    final info = await NativeBridgeService.getDeviceBrandInfo();
+    if (mounted) setState(() => _deviceInfo = info);
+  }
+
+  String get _detectedBrandLabel {
+    final manu = (_deviceInfo['manufacturer'] ?? '').toString().toLowerCase();
+    final brand = (_deviceInfo['brand'] ?? '').toString().toLowerCase();
+    final combined = '$manu $brand';
+    if (combined.contains('xiaomi') || combined.contains('redmi') || combined.contains('poco')) {
+      return 'Xiaomi / Redmi / POCO';
+    }
+    if (combined.contains('samsung')) return 'Samsung (One UI)';
+    if (combined.contains('oppo') || combined.contains('realme') || combined.contains('oneplus')) {
+      return 'OPPO / Realme / OnePlus';
+    }
+    if (combined.contains('vivo') || combined.contains('iqoo')) return 'Vivo / iQOO';
+    if (manu.isNotEmpty) return manu.toUpperCase();
+    return 'Android';
+  }
+
+  bool get _isXiaomiDevice {
+    final combined =
+        '${_deviceInfo['manufacturer'] ?? ''} ${_deviceInfo['brand'] ?? ''}'.toLowerCase();
+    return combined.contains('xiaomi') || combined.contains('redmi') || combined.contains('poco');
+  }
+
+  bool get _hasZFont => _deviceInfo['hasZFont'] == true;
 
   void _save() {
     TaiSpeechService.setDefaultRate(_ttsSpeed);
@@ -164,6 +196,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _runFontInstallerAction(Future<String> Function() action) async {
+    if (_busyFontPkg) return;
+    setState(() => _busyFontPkg = true);
+    try {
+      final msg = await action();
+      if (mounted && msg.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg), duration: const Duration(seconds: 4)),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busyFontPkg = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListView(
@@ -242,7 +295,162 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
         const SizedBox(height: 12),
 
-        // 2. BỘ FONT CHỮ TRÍCH XUẤT TỪ TÀI LIỆU QĐ 1428/2013 & GIỌNG ĐỌC TTS NGOẠI TUYẾN
+        // 2. CÀI ĐẶT FONT CHO GIAO DIỆN MÁY (HIỂN THỊ Ở ZALO, FACEBOOK, APP KHÁC)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.phonelink_setup_rounded, color: AppTheme.primaryIndigo),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Cài Font cho giao diện máy (Zalo, App khác)',
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: AppTheme.softIndigo,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        _detectedBrandLabel,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.primaryIndigo,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Bộ font TaiSonLaQD1428 đã tích hợp sẵn chữ tiếng Việt có dấu + số 0–9 nên khi áp dụng toàn hệ thống sẽ không lỗi font tiếng Việt. Chọn 1 chạm theo máy của bạn:',
+                  style: TextStyle(fontSize: 12.5, color: AppTheme.textDark),
+                ),
+                const SizedBox(height: 10),
+
+                // Xiaomi / Redmi / POCO (MIUI & HyperOS)
+                SizedBox(
+                  width: double.infinity,
+                  child: (_isXiaomiDevice
+                      ? ElevatedButton.icon(
+                          onPressed: _busyFontPkg
+                              ? null
+                              : () => _runFontInstallerAction(
+                                    () => NativeBridgeService.exportXiaomiMtz(openAfter: true),
+                                  ),
+                          icon: _busyFontPkg
+                              ? const SizedBox(
+                                  width: 15,
+                                  height: 15,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                )
+                              : const Icon(Icons.palette_rounded, size: 18),
+                          label: const Text('Xiaomi / Redmi / HyperOS: Tạo & Mở gói .mtz'),
+                        )
+                      : OutlinedButton.icon(
+                          onPressed: _busyFontPkg
+                              ? null
+                              : () => _runFontInstallerAction(
+                                    () => NativeBridgeService.exportXiaomiMtz(openAfter: true),
+                                  ),
+                          icon: const Icon(Icons.palette_rounded, size: 18),
+                          label: const Text('Xiaomi / Redmi / HyperOS: Tạo & Mở gói .mtz'),
+                        )),
+                ),
+                const SizedBox(height: 8),
+
+                // Samsung / OPPO / Realme / Vivo (zFont 3 + Cài đặt Phông chữ)
+                Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF136F3A),
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: _busyFontPkg
+                            ? null
+                            : () => _runFontInstallerAction(
+                                  () => NativeBridgeService.openFontInZFontOrShare(
+                                    'assets/fonts/TaiSonLaQD1428-Regular.ttf',
+                                    'TaiSonLaQD1428-Regular.ttf',
+                                  ),
+                                ),
+                        icon: const Icon(Icons.auto_fix_high_rounded, size: 17),
+                        label: Text(
+                          _hasZFont ? 'Gửi thẳng zFont 3' : 'Cài qua zFont 3',
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => NativeBridgeService.openSystemFontSettings(),
+                        icon: const Icon(Icons.text_fields_rounded, size: 17),
+                        label: const Text('Cài đặt Phông chữ', style: TextStyle(fontSize: 12.5)),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+
+                // Máy đã Root (Magisk / KernelSU) + link tải zFont 3 nếu chưa cài
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _busyFontPkg
+                            ? null
+                            : () => _runFontInstallerAction(
+                                  () => NativeBridgeService.exportMagiskModule(shareAfter: true),
+                                ),
+                        icon: const Icon(Icons.security_rounded, size: 17),
+                        label: const Text('Root: Tạo Magisk .zip', style: TextStyle(fontSize: 12)),
+                      ),
+                    ),
+                    if (!_hasZFont) ...[
+                      const SizedBox(width: 8),
+                      TextButton.icon(
+                        onPressed: () => NativeBridgeService.openUrl(
+                          'https://play.google.com/store/apps/details?id=com.htetznaing.zfont2',
+                        ),
+                        icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                        label: const Text('Tải zFont 3', style: TextStyle(fontSize: 12)),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(9),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF8E8),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFEBD08A)),
+                  ),
+                  child: const Text(
+                    'Mẹo: Trên Android chưa Root, hệ điều hành không cho app tự ghi đè font hệ thống ngầm. Bạn chỉ cần nhấn nút trên để mở gói font qua Chủ đề (Xiaomi) hoặc zFont 3 (Samsung/OPPO/Vivo/HyperOS) rồi bấm Áp dụng. Nếu muốn gửi sang Zalo mà người nhận chưa cài font, dùng nút "Xuất ảnh PNG" ở tab Gõ & Dịch.',
+                    style: TextStyle(fontSize: 11.5, color: Color(0xFF5A3B00)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 12),
+
+        // 3. BỘ FONT CHỮ TRÍCH XUẤT TỪ TÀI LIỆU QĐ 1428/2013 & GIỌNG ĐỌC TTS NGOẠI TUYẾN
         Card(
           child: Padding(
             padding: const EdgeInsets.all(14),
@@ -336,18 +544,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   },
                 ),
                 const Divider(height: 16),
-                const Text('Xuất tệp Font (.ttf) trích xuất từ tài liệu cài lên máy:', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                const Text('Xuất tệp Font (.ttf) thủ công vào Download:', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
                 _fontExportRow(
                   title: 'TaiSonLaQD1428-Regular.ttf',
-                  subtitle: 'Nét chuẩn gốc trích xuất từ tài liệu QĐ 1428/2013',
+                  subtitle: 'Đủ 70 chữ Thái QĐ 1428 + Tiếng Việt có dấu + Số 0–9',
                   assetPath: 'assets/fonts/TaiSonLaQD1428-Regular.ttf',
                   fileName: 'TaiSonLaQD1428-Regular.ttf',
                 ),
                 const SizedBox(height: 6),
                 _fontExportRow(
                   title: 'TaiSonLaQD1428-Bold.ttf',
-                  subtitle: 'Nét đậm QĐ 1428/2013 dùng cho tiêu đề & in ấn',
+                  subtitle: 'Nét đậm đủ chữ Thái QĐ 1428 + Tiếng Việt + Số 0–9',
                   assetPath: 'assets/fonts/TaiSonLaQD1428-Bold.ttf',
                   fileName: 'TaiSonLaQD1428-Bold.ttf',
                 ),
@@ -358,7 +566,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
         const SizedBox(height: 12),
 
-        // 3. TÙY CHỌN NÂNG CAO: TĂNG CƯỜNG AI TRỰC TUYẾN (KHÔNG BẮT BUỘC)
+        // 4. TÙY CHỌN NÂNG CAO: TĂNG CƯỜNG AI TRỰC TUYẾN (KHÔNG BẮT BUỘC)
         Card(
           child: Padding(
             padding: const EdgeInsets.all(14),
@@ -483,7 +691,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
         const SizedBox(height: 12),
 
-        // 4. KIỂM TRA CẬP NHẬT GITHUB RELEASES
+        // 5. KIỂM TRA CẬP NHẬT GITHUB RELEASES
         Card(
           child: Padding(
             padding: const EdgeInsets.all(14),

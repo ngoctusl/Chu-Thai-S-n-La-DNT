@@ -3,8 +3,8 @@ import 'package:flutter/services.dart';
 
 /// Cầu nối gọi trực tiếp Android native (MainActivity.kt):
 /// - Bộ máy OCR chữ Thái Sơn La 100% ngoại tuyến (OfflineTaiOcrEngine.kt, không cần API Key)
-/// - Xuất & chia sẻ file Font (.ttf) chữ Thái Sơn La QĐ 1428 ra điện thoại
-/// - Xuất & chia sẻ file văn bản song ngữ (.txt) sang Zalo / Ghi chú / Drive
+/// - Tự động nhận diện hãng máy & hỗ trợ cài font hệ thống (.mtz Xiaomi/HyperOS, zFont 3, Magisk .zip)
+/// - Xuất & chia sẻ file Font (.ttf), ảnh chữ Thái (.png), văn bản song ngữ (.txt)
 /// - Mở cài đặt Bàn phím hệ thống Android (IME) và bộ chọn bàn phím
 class NativeBridgeService {
   static const MethodChannel _channel = MethodChannel('com.dnt.thaisonla/native');
@@ -21,6 +21,98 @@ class NativeBridgeService {
       throw Exception('Không nhận được kết quả từ bộ máy OCR ngoại tuyến');
     } on PlatformException catch (e) {
       throw Exception(e.message ?? 'Lỗi bộ máy OCR ngoại tuyến');
+    }
+  }
+
+  /// Lấy thông tin hãng máy và trạng thái cài đặt Chủ đề / zFont 3
+  static Future<Map<String, dynamic>> getDeviceBrandInfo() async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('getDeviceBrandInfo');
+      if (res is Map) {
+        return Map<String, dynamic>.from(res);
+      }
+    } catch (_) {}
+    return {
+      'manufacturer': '',
+      'brand': '',
+      'model': '',
+      'sdkInt': 0,
+      'hasZFont': false,
+      'hasXiaomiThemes': false,
+    };
+  }
+
+  /// Tự động đóng gói gói chủ đề .mtz (Xiaomi / Redmi / POCO - MIUI & HyperOS)
+  static Future<String> exportXiaomiMtz({bool openAfter = true}) async {
+    try {
+      final res = await _channel.invokeMethod<String>('exportXiaomiMtz', {
+        'openAfter': openAfter,
+      });
+      return res ?? 'Đã tạo gói font .mtz trong Download/ThaiSonLa_Fonts';
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'Không thể tạo gói font .mtz');
+    }
+  }
+
+  /// Tự động tạo Module Magisk / KernelSU (.zip) cho máy đã Root
+  static Future<String> exportMagiskModule({bool shareAfter = false}) async {
+    try {
+      final res = await _channel.invokeMethod<String>('exportMagiskModule', {
+        'shareAfter': shareAfter,
+      });
+      return res ?? 'Đã tạo Module Magisk (.zip) trong Download/ThaiSonLa_Fonts';
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'Không thể tạo Module Magisk');
+    }
+  }
+
+  /// Gửi thẳng tệp .ttf sang zFont 3 (nếu đã cài) hoặc mở bộ chọn chia sẻ hệ thống
+  static Future<String> openFontInZFontOrShare(String assetPath, String fileName) async {
+    try {
+      final res = await _channel.invokeMethod<String>('openInZFontOrShare', {
+        'assetPath': assetPath,
+        'fileName': fileName,
+      });
+      return res ?? 'Đã mở tệp font';
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'Không thể mở tệp font');
+    }
+  }
+
+  /// Mở màn hình cài đặt Phông chữ / Hiển thị của điện thoại
+  static Future<void> openSystemFontSettings() async {
+    try {
+      await _channel.invokeMethod('openSystemFontSettings');
+    } catch (_) {}
+  }
+
+  /// Chia sẻ ảnh PNG chữ Thái sang Zalo / Messenger / Facebook
+  static Future<void> shareImageBytes(
+    Uint8List imageBytes,
+    String fileName, {
+    String caption = '',
+  }) async {
+    try {
+      await _channel.invokeMethod('shareImageBytes', {
+        'imageBytes': imageBytes,
+        'fileName': fileName,
+        'caption': caption,
+      });
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'Không thể chia sẻ ảnh chữ Thái');
+    }
+  }
+
+  /// Lưu ảnh PNG chữ Thái vào Thư viện ảnh (Pictures/ChuThaiSonLa)
+  static Future<String> saveImageToGallery(Uint8List imageBytes, String fileName) async {
+    try {
+      final res = await _channel.invokeMethod<String>('saveImageToGallery', {
+        'imageBytes': imageBytes,
+        'fileName': fileName,
+      });
+      return res ?? 'Đã lưu ảnh vào Thư viện ảnh';
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'Không thể lưu ảnh vào Thư viện');
     }
   }
 
@@ -56,6 +148,22 @@ class NativeBridgeService {
     } on PlatformException catch (e) {
       throw Exception(e.message ?? 'Không thể xuất tệp văn bản');
     }
+  }
+
+  static Future<void> openUrl(String url) async {
+    if (url.trim().isEmpty) return;
+    try {
+      await _channel.invokeMethod('openUrl', {'url': url.trim()});
+    } catch (_) {}
+  }
+
+  /// Mở Google tìm nghĩa theo cách đọc tiếng Thái Sơn La (không cần API Key)
+  static Future<void> searchGoogleReading(String reading) async {
+    final clean = reading.trim();
+    if (clean.isEmpty) return;
+    final query = Uri.encodeComponent('"$clean" tiếng thái sơn la nghĩa là gì');
+    final url = 'https://www.google.com/search?q=$query';
+    await openUrl(url);
   }
 
   static Future<void> openKeyboardSettings() async {

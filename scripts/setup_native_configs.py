@@ -118,6 +118,8 @@ def configure_android():
             '        <intent>\n'
             '            <action android:name="android.intent.action.TTS_SERVICE" />\n'
             '        </intent>\n'
+            '        <package android:name="com.htetznaing.zfont2" />\n'
+            '        <package android:name="com.android.thememanager" />\n'
             '    </queries>\n'
             '</manifest>'
         )
@@ -242,6 +244,7 @@ def configure_kotlin_sources():
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -251,8 +254,11 @@ import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class MainActivity : FlutterActivity() {{
     private val channelName = "com.dnt.thaisonla/native"
@@ -275,6 +281,78 @@ class MainActivity : FlutterActivity() {{
                                     runOnUiThread {{ result.error("OCR_ERR", e.message ?: "Lỗi OCR ngoại tuyến", null) }}
                                 }}
                             }}.start()
+                        }}
+                    }}
+                    "getDeviceBrandInfo" -> {{
+                        val info = hashMapOf<String, Any>(
+                            "manufacturer" to (Build.MANUFACTURER ?: ""),
+                            "brand" to (Build.BRAND ?: ""),
+                            "model" to (Build.MODEL ?: ""),
+                            "sdkInt" to Build.VERSION.SDK_INT,
+                            "hasZFont" to isPackageInstalled("com.htetznaing.zfont2"),
+                            "hasXiaomiThemes" to isPackageInstalled("com.android.thememanager")
+                        )
+                        result.success(info)
+                    }}
+                    "exportXiaomiMtz" -> {{
+                        val openAfter = call.argument<Boolean>("openAfter") ?: true
+                        try {{
+                            val msg = exportXiaomiMtz(openAfter)
+                            result.success(msg)
+                        }} catch (e: Exception) {{
+                            result.error("MTZ_ERR", e.message ?: "Không thể tạo gói .mtz", null)
+                        }}
+                    }}
+                    "exportMagiskModule" -> {{
+                        val shareAfter = call.argument<Boolean>("shareAfter") ?: false
+                        try {{
+                            val msg = exportMagiskModule(shareAfter)
+                            result.success(msg)
+                        }} catch (e: Exception) {{
+                            result.error("MAGISK_ERR", e.message ?: "Không thể tạo Module Magisk", null)
+                        }}
+                    }}
+                    "openInZFontOrShare" -> {{
+                        val assetPath = call.argument<String>("assetPath") ?: "assets/fonts/TaiSonLaQD1428-Regular.ttf"
+                        val fileName = call.argument<String>("fileName") ?: "TaiSonLaQD1428-Regular.ttf"
+                        try {{
+                            val msg = openFontInZFontOrShare(assetPath, fileName)
+                            result.success(msg)
+                        }} catch (e: Exception) {{
+                            result.error("ZFONT_ERR", e.message ?: "Không thể mở tệp font", null)
+                        }}
+                    }}
+                    "openSystemFontSettings" -> {{
+                        openSystemFontSettings()
+                        result.success(true)
+                    }}
+                    "shareImageBytes" -> {{
+                        val imageBytes = call.argument<ByteArray>("imageBytes")
+                        val fileName = call.argument<String>("fileName") ?: "ChuThaiSonLa.png"
+                        val caption = call.argument<String>("caption") ?: ""
+                        if (imageBytes == null || imageBytes.isEmpty()) {{
+                            result.error("IMG_EMPTY", "Ảnh trống", null)
+                        }} else {{
+                            try {{
+                                shareImageBytes(imageBytes, fileName, caption)
+                                result.success(true)
+                            }} catch (e: Exception) {{
+                                result.error("IMG_SHARE_ERR", e.message, null)
+                            }}
+                        }}
+                    }}
+                    "saveImageToGallery" -> {{
+                        val imageBytes = call.argument<ByteArray>("imageBytes")
+                        val fileName = call.argument<String>("fileName") ?: "ChuThaiSonLa.png"
+                        if (imageBytes == null || imageBytes.isEmpty()) {{
+                            result.error("IMG_EMPTY", "Ảnh trống", null)
+                        }} else {{
+                            try {{
+                                val msg = saveImageToGallery(imageBytes, fileName)
+                                result.success(msg)
+                            }} catch (e: Exception) {{
+                                result.error("IMG_SAVE_ERR", e.message, null)
+                            }}
                         }}
                     }}
                     "saveFontToDownloads" -> {{
@@ -307,6 +385,15 @@ class MainActivity : FlutterActivity() {{
                             result.error("DOC_SHARE_ERR", e.message, null)
                         }}
                     }}
+                    "openUrl" -> {{
+                        val url = call.argument<String>("url") ?: ""
+                        if (url.isNotEmpty()) {{
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(intent)
+                        }}
+                        result.success(true)
+                    }}
                     "openKeyboardSettings" -> {{
                         val intent = Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)
                         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -330,24 +417,40 @@ class MainActivity : FlutterActivity() {{
             }}
     }}
 
+    private fun isPackageInstalled(pkgName: String): Boolean {{
+        return try {{
+            packageManager.getPackageInfo(pkgName, 0)
+            true
+        }} catch (_: Exception) {{
+            false
+        }}
+    }}
+
     private fun openFlutterAsset(assetPath: String) =
         assets.open("flutter_assets/$assetPath")
 
-    private fun saveFontToDownloads(assetPath: String, fileName: String): String {{
-        val inputBytes = openFlutterAsset(assetPath).use {{ it.readBytes() }}
+    private fun writeCacheFile(fileName: String, data: ByteArray): File {{
+        val fontsDir = File(cacheDir, "fonts")
+        if (!fontsDir.exists()) fontsDir.mkdirs()
+        val outFile = File(fontsDir, fileName)
+        FileOutputStream(outFile).use {{ it.write(data) }}
+        return outFile
+    }}
+
+    private fun saveBytesToDownloads(fileName: String, mimeType: String, data: ByteArray): String {{
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {{
             val resolver = contentResolver
             val values = ContentValues().apply {{
                 put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-                put(MediaStore.Downloads.MIME_TYPE, "font/ttf")
+                put(MediaStore.Downloads.MIME_TYPE, mimeType)
                 put(MediaStore.Downloads.RELATIVE_PATH, "${{Environment.DIRECTORY_DOWNLOADS}}/ThaiSonLa_Fonts")
             }}
             val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                 ?: throw IllegalStateException("Không tạo được tệp trong thư mục Download")
             resolver.openOutputStream(uri)?.use {{ out ->
-                out.write(inputBytes)
+                out.write(data)
             }}
-            "Đã lưu font vào Download/ThaiSonLa_Fonts/$fileName"
+            "Download/ThaiSonLa_Fonts/$fileName"
         }} else {{
             val dir = File(
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
@@ -355,20 +458,236 @@ class MainActivity : FlutterActivity() {{
             )
             if (!dir.exists()) dir.mkdirs()
             val outFile = File(dir, fileName)
-            FileOutputStream(outFile).use {{ it.write(inputBytes) }}
-            "Đã lưu font vào ${{outFile.absolutePath}}"
+            FileOutputStream(outFile).use {{ it.write(data) }}
+            outFile.absolutePath
         }}
     }}
 
-    private fun shareFontFile(assetPath: String, fileName: String) {{
-        val fontsDir = File(cacheDir, "fonts")
-        if (!fontsDir.exists()) fontsDir.mkdirs()
-        val outFile = File(fontsDir, fileName)
-        openFlutterAsset(assetPath).use {{ input ->
-            FileOutputStream(outFile).use {{ output ->
-                input.copyTo(output)
+    private fun exportXiaomiMtz(openAfter: Boolean): String {{
+        val regBytes = openFlutterAsset("assets/fonts/TaiSonLaQD1428-Regular.ttf").use {{ it.readBytes() }}
+        val boldBytes = openFlutterAsset("assets/fonts/TaiSonLaQD1428-Bold.ttf").use {{ it.readBytes() }}
+
+        val descXml = buildString {{
+            appendLine("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
+            appendLine("<MIUI-Theme>")
+            appendLine("    <title>Chu Thai Son La QD 1428 - DNT</title>")
+            appendLine("    <designer>DNT</designer>")
+            appendLine("    <author>DNT</author>")
+            appendLine("    <version>1.0.08</version>")
+            appendLine("    <uiVersion>14</uiVersion>")
+            appendLine("    <description>Font Chu Thai Son La QD 1428/2013 + Tieng Viet co dau + So 0-9</description>")
+            appendLine("</MIUI-Theme>")
+        }}.toByteArray(Charsets.UTF_8)
+
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos).use {{ zos ->
+            fun addEntry(name: String, bytes: ByteArray) {{
+                zos.putNextEntry(ZipEntry(name))
+                zos.write(bytes)
+                zos.closeEntry()
             }}
+            addEntry("description.xml", descXml)
+            addEntry("fonts/Roboto-Regular.ttf", regBytes)
+            addEntry("fonts/Roboto-Bold.ttf", boldBytes)
+            addEntry("fonts/Roboto-Medium.ttf", regBytes)
+            addEntry("fonts/Roboto-Light.ttf", regBytes)
+            addEntry("fonts/MiLanProVF.ttf", regBytes)
+            addEntry("fonts/MiSansVF.ttf", regBytes)
         }}
+        val mtzBytes = baos.toByteArray()
+        val fileName = "TaiSonLaQD1428_Xiaomi_HyperOS.mtz"
+        val savedPath = saveBytesToDownloads(fileName, "application/octet-stream", mtzBytes)
+
+        if (openAfter) {{
+            val cacheFile = writeCacheFile(fileName, mtzBytes)
+            val uri = FileProvider.getUriForFile(
+                this,
+                "${{applicationContext.packageName}}.fileprovider",
+                cacheFile
+            )
+            if (isPackageInstalled("com.htetznaing.zfont2")) {{
+                try {{
+                    val zIntent = Intent(Intent.ACTION_SEND).apply {{
+                        type = "*/*"
+                        setPackage("com.htetznaing.zfont2")
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }}
+                    startActivity(zIntent)
+                    return "Đã tạo $savedPath và mở bằng zFont 3"
+                }} catch (_: Exception) {{}}
+            }}
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {{
+                type = "application/octet-stream"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "Gói Font Chữ Thái Sơn La (.mtz)")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }}
+            startActivity(Intent.createChooser(shareIntent, "Mở gói font .mtz bằng Chủ đề / zFont 3"))
+        }}
+        return "Đã tạo gói font .mtz tại $savedPath"
+    }}
+
+    private fun exportMagiskModule(shareAfter: Boolean): String {{
+        val regBytes = openFlutterAsset("assets/fonts/TaiSonLaQD1428-Regular.ttf").use {{ it.readBytes() }}
+        val boldBytes = openFlutterAsset("assets/fonts/TaiSonLaQD1428-Bold.ttf").use {{ it.readBytes() }}
+
+        val moduleProp = buildString {{
+            appendLine("id=tai_sonla_qd1428_dnt")
+            appendLine("name=Chu Thai Son La QD 1428 - DNT")
+            appendLine("version=v1.0.08")
+            appendLine("versionCode=9")
+            appendLine("author=DNT")
+            appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
+        }}.toByteArray(Charsets.UTF_8)
+
+        val updateBinary = buildString {{
+            appendLine("#!/sbin/sh")
+            appendLine("umask 022")
+            appendLine("ui_print() {{ echo \"ui_print $1\"; echo \"ui_print\"; }}")
+            appendLine("require_new_magisk() {{ ui_print \"Can Magisk 20.4+ hoac KernelSU\"; exit 1; }}")
+            appendLine("OUTFD=$2")
+            appendLine("ZIPFILE=$3")
+            appendLine("mount /data 2>/dev/null")
+            appendLine("[ -f /data/adb/magisk/util_functions.sh ] && . /data/adb/magisk/util_functions.sh || require_new_magisk")
+            appendLine("install_module")
+            appendLine("exit 0")
+        }}.toByteArray(Charsets.UTF_8)
+
+        val updaterScript = "#MAGISK".toByteArray(Charsets.UTF_8)
+
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos).use {{ zos ->
+            fun addEntry(name: String, bytes: ByteArray) {{
+                zos.putNextEntry(ZipEntry(name))
+                zos.write(bytes)
+                zos.closeEntry()
+            }}
+            addEntry("module.prop", moduleProp)
+            addEntry("META-INF/com/google/android/update-binary", updateBinary)
+            addEntry("META-INF/com/google/android/updater-script", updaterScript)
+            addEntry("system/fonts/Roboto-Regular.ttf", regBytes)
+            addEntry("system/fonts/Roboto-Bold.ttf", boldBytes)
+            addEntry("system/fonts/Roboto-Medium.ttf", regBytes)
+            addEntry("system/fonts/NotoSansTaiViet-Regular.ttf", regBytes)
+        }}
+        val zipBytes = baos.toByteArray()
+        val fileName = "TaiSonLaQD1428_Magisk_Module.zip"
+        val savedPath = saveBytesToDownloads(fileName, "application/zip", zipBytes)
+
+        if (shareAfter) {{
+            val cacheFile = writeCacheFile(fileName, zipBytes)
+            val uri = FileProvider.getUriForFile(
+                this,
+                "${{applicationContext.packageName}}.fileprovider",
+                cacheFile
+            )
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {{
+                type = "application/zip"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "Magisk Font Module — Chữ Thái Sơn La QĐ 1428")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }}
+            startActivity(Intent.createChooser(shareIntent, "Mở / Chia sẻ Module Magisk (.zip)"))
+        }}
+        return "Đã tạo Module Magisk tại $savedPath"
+    }}
+
+    private fun openFontInZFontOrShare(assetPath: String, fileName: String): String {{
+        val inputBytes = openFlutterAsset(assetPath).use {{ it.readBytes() }}
+        val savedPath = saveBytesToDownloads(fileName, "font/ttf", inputBytes)
+        val outFile = writeCacheFile(fileName, inputBytes)
+        val uri = FileProvider.getUriForFile(
+            this,
+            "${{applicationContext.packageName}}.fileprovider",
+            outFile
+        )
+        if (isPackageInstalled("com.htetznaing.zfont2")) {{
+            try {{
+                val zIntent = Intent(Intent.ACTION_SEND).apply {{
+                    type = "font/ttf"
+                    setPackage("com.htetznaing.zfont2")
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }}
+                startActivity(zIntent)
+                return "Đã lưu $savedPath và gửi sang zFont 3"
+            }} catch (_: Exception) {{}}
+        }}
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {{
+            type = "font/ttf"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "Font Chữ Thái Sơn La QĐ 1428 ($fileName)")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }}
+        startActivity(Intent.createChooser(shareIntent, "Chọn zFont 3 hoặc ứng dụng cài Font"))
+        return "Đã lưu $savedPath — chọn zFont 3 để áp dụng"
+    }}
+
+    private fun openSystemFontSettings() {{
+        val candidates = listOf(
+            Intent().setClassName("com.android.thememanager", "com.android.thememanager.ThemeResourceTabActivity"),
+            Intent("com.samsung.settings.FONT_STYLE"),
+            Intent(Settings.ACTION_DISPLAY_SETTINGS)
+        )
+        for (intent in candidates) {{
+            try {{
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(intent)
+                return
+            }} catch (_: Exception) {{}}
+        }}
+    }}
+
+    private fun shareImageBytes(imageBytes: ByteArray, fileName: String, caption: String) {{
+        val outFile = writeCacheFile(fileName, imageBytes)
+        val uri = FileProvider.getUriForFile(
+            this,
+            "${{applicationContext.packageName}}.fileprovider",
+            outFile
+        )
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {{
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            if (caption.isNotEmpty()) putExtra(Intent.EXTRA_TEXT, caption)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }}
+        startActivity(Intent.createChooser(shareIntent, "Gửi ảnh Chữ Thái Sơn La (PNG)"))
+    }}
+
+    private fun saveImageToGallery(imageBytes: ByteArray, fileName: String): String {{
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {{
+            val resolver = contentResolver
+            val values = ContentValues().apply {{
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${{Environment.DIRECTORY_PICTURES}}/ChuThaiSonLa")
+            }}
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("Không tạo được ảnh trong Thư viện")
+            resolver.openOutputStream(uri)?.use {{ out -> out.write(imageBytes) }}
+            "Đã lưu ảnh vào Pictures/ChuThaiSonLa/$fileName"
+        }} else {{
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                "ChuThaiSonLa"
+            )
+            if (!dir.exists()) dir.mkdirs()
+            val outFile = File(dir, fileName)
+            FileOutputStream(outFile).use {{ it.write(imageBytes) }}
+            "Đã lưu ảnh vào ${{outFile.absolutePath}}"
+        }}
+    }}
+
+    private fun saveFontToDownloads(assetPath: String, fileName: String): String {{
+        val inputBytes = openFlutterAsset(assetPath).use {{ it.readBytes() }}
+        val savedPath = saveBytesToDownloads(fileName, "font/ttf", inputBytes)
+        return "Đã lưu font vào $savedPath"
+    }}
+
+    private fun shareFontFile(assetPath: String, fileName: String) {{
+        val inputBytes = openFlutterAsset(assetPath).use {{ it.readBytes() }}
+        val outFile = writeCacheFile(fileName, inputBytes)
         val uri = FileProvider.getUriForFile(
             this,
             "${{applicationContext.packageName}}.fileprovider",
@@ -384,10 +703,7 @@ class MainActivity : FlutterActivity() {{
     }}
 
     private fun shareTextDocument(content: String, fileName: String) {{
-        val docsDir = File(cacheDir, "fonts")
-        if (!docsDir.exists()) docsDir.mkdirs()
-        val outFile = File(docsDir, fileName)
-        outFile.writeText(content, Charsets.UTF_8)
+        val outFile = writeCacheFile(fileName, content.toByteArray(Charsets.UTF_8))
         val uri = FileProvider.getUriForFile(
             this,
             "${{applicationContext.packageName}}.fileprovider",
@@ -437,7 +753,7 @@ class TaiSonLaInputMethodService : InputMethodService() {{
         Pair("\uAA9A\uAAB1\uAA99", "bản"),
         Pair("\uAAB9\uAAA3\uAA89", "mương"),
         Pair("\uAA99\uAABE", "nặm"),
-        Pair("\uAA9A\uAAAE\uAA80", "bók"),
+        Pair("\uAA9A\uAAAE\uAA80", "bóc"),
         Pair("\uAABC\uAA95", "Táy"),
         Pair("\uAA92\uAABE", "Đăm"),
         Pair("\uAAB9\uAA8E\uAAB7\uAA99", "Sơn"),
@@ -954,6 +1270,8 @@ object OfflineTaiOcrEngine {{
 
         // 4. Xử lý từng dòng: BFS tách nét -> tách dấu trên/dưới -> đối khớp 70 ký tự QĐ 1428
         val outLines = ArrayList<String>()
+        val vietLines = ArrayList<String>()
+        val detectedNumbers = ArrayList<String>()
         var totalGlyphs = 0
         var totalScore = 0f
         val visited = ByteArray(w * h)
@@ -1068,55 +1386,126 @@ object OfflineTaiOcrEngine {{
             val medGap = if (gaps.isEmpty()) (medH * 0.25f) else gaps[gaps.size / 2].toFloat()
             val spaceThresh = max(medH * 0.42f, medGap * 1.85f)
 
-            val lineSb = StringBuilder()
+            // Nhóm các ký tự liên tiếp thành từng TỪ để phân biệt: Chữ Thái QĐ 1428 | Chữ số (0-9) | Chữ tiếng Việt
+            val words = ArrayList<MutableList<Comp>>()
             for (i in merged.indices) {{
                 val c = merged[i]
-                if (i > 0) {{
-                    val g = c.x0 - merged[i - 1].x1
-                    if (g > spaceThresh) lineSb.append(' ')
+                if (words.isEmpty() || (c.x0 - merged[i - 1].x1) > spaceThresh) {{
+                    words.add(mutableListOf(c))
+                }} else {{
+                    words.last().add(c)
                 }}
-                val (chBase, scBase) = matchComp(c, w, templates, setOf("base", "special"))
-                if (chBase != null && scBase >= 0.45f) {{
-                    lineSb.append(chBase)
-                    totalGlyphs++
-                    totalScore += scBase
+            }}
 
-                    // Tìm dấu nguyên âm/thanh điệu phía trên phụ âm này
-                    val myAbove = aboveMarks.filter {{ m ->
-                        m.cx >= c.x0 - medH * 0.25f && m.cx <= c.x1 + medH * 0.25f
-                    }}.sortedByDescending {{ it.cy }} // dấu nguyên âm gần thân trước, dấu thanh cao hơn sau
-                    for (m in myAbove) {{
-                        val (chA, scA) = matchComp(m, w, templates, setOf("above", "tone"))
-                        if (chA != null && scA >= 0.48f) {{
-                            lineSb.append(chA)
+            val taiLineSb = StringBuilder()
+            val vietLineSb = StringBuilder()
+
+            for (wIdx in words.indices) {{
+                val wComps = words[wIdx]
+                val taiChars = ArrayList<String>()
+                val digitChars = ArrayList<String>()
+                val vietChars = ArrayList<String>()
+                var sumTai = 0f
+                var sumDigit = 0f
+                var sumViet = 0f
+
+                for (c in wComps) {{
+                    val (chT, scT) = matchComp(c, w, templates, setOf("base", "special"))
+                    val (chD, scD) = matchComp(c, w, templates, setOf("digit"))
+                    val (chV, scV) = matchComp(c, w, templates, setOf("viet"))
+                    taiChars.add(chT ?: "")
+                    digitChars.add(chD ?: "")
+                    vietChars.add(chV ?: "")
+                    sumTai += max(0f, scT)
+                    sumDigit += max(0f, scD)
+                    sumViet += max(0f, scV)
+                }}
+
+                val nC = max(1, wComps.size)
+                val avgTai = sumTai / nC
+                val avgDigit = sumDigit / nC
+                val avgViet = sumViet / nC
+
+                // Phân loại từ:
+                // 1) Số (0-9): ưu tiên nếu điểm digit cao nhất và đủ rõ (>= 0.60)
+                val isNumber = avgDigit >= 0.60f && avgDigit >= avgTai - 0.01f && avgDigit >= avgViet - 0.01f
+                // 2) Chữ tiếng Việt: từ >= 2 ký tự có điểm tiếng Việt cao hơn chữ Thái rõ rệt (+0.045)
+                val isVietnamese = !isNumber && wComps.size >= 2 && avgViet >= 0.60f && avgViet > avgTai + 0.045f
+
+                if (isNumber) {{
+                    val numStr = digitChars.joinToString("")
+                    if (numStr.isNotEmpty()) {{
+                        if (taiLineSb.isNotEmpty()) taiLineSb.append(' ')
+                        taiLineSb.append(numStr)
+                        detectedNumbers.add(numStr)
+                        totalGlyphs += numStr.length
+                        totalScore += sumDigit
+                    }}
+                }} else if (isVietnamese) {{
+                    val vStr = vietChars.joinToString("")
+                    if (vStr.isNotEmpty()) {{
+                        if (vietLineSb.isNotEmpty()) vietLineSb.append(' ')
+                        vietLineSb.append(vStr)
+                    }}
+                }} else {{
+                    // Chữ Thái cổ truyền Sơn La (QĐ 1428/2013) + gắn dấu nguyên âm/thanh điệu trên & dưới
+                    val wordSb = StringBuilder()
+                    for (j in wComps.indices) {{
+                        val c = wComps[j]
+                        val chBase = taiChars[j]
+                        if (chBase.isNotEmpty()) {{
+                            wordSb.append(chBase)
                             totalGlyphs++
-                            totalScore += scA
+                            totalScore += avgTai
+
+                            val myAbove = aboveMarks.filter {{ m ->
+                                m.cx >= c.x0 - medH * 0.25f && m.cx <= c.x1 + medH * 0.25f
+                            }}.sortedByDescending {{ it.cy }}
+                            for (m in myAbove) {{
+                                val (chA, scA) = matchComp(m, w, templates, setOf("above", "tone"))
+                                if (chA != null && scA >= 0.48f) {{
+                                    wordSb.append(chA)
+                                    totalGlyphs++
+                                    totalScore += scA
+                                }}
+                            }}
+
+                            val myBelow = belowMarks.filter {{ m ->
+                                m.cx >= c.x0 - medH * 0.25f && m.cx <= c.x1 + medH * 0.25f
+                            }}
+                            if (myBelow.isNotEmpty()) {{
+                                val (chB, scB) = matchComp(myBelow.first(), w, templates, setOf("below"))
+                                if (chB != null && scB >= 0.45f) {{
+                                    wordSb.append(chB)
+                                    totalGlyphs++
+                                    totalScore += scB
+                                }}
+                            }}
                         }}
                     }}
-
-                    // Tìm dấu may cu phía dưới phụ âm này
-                    val myBelow = belowMarks.filter {{ m ->
-                        m.cx >= c.x0 - medH * 0.25f && m.cx <= c.x1 + medH * 0.25f
-                    }}
-                    if (myBelow.isNotEmpty()) {{
-                        val (chB, scB) = matchComp(myBelow.first(), w, templates, setOf("below"))
-                        if (chB != null && scB >= 0.45f) {{
-                            lineSb.append(chB)
-                            totalGlyphs++
-                            totalScore += scB
-                        }}
+                    val wOut = wordSb.toString()
+                    if (wOut.isNotEmpty()) {{
+                        if (taiLineSb.isNotEmpty()) taiLineSb.append(' ')
+                        taiLineSb.append(wOut)
                     }}
                 }}
             }}
-            val lineStr = lineSb.toString().trim()
-            if (lineStr.isNotEmpty()) {{
-                outLines.add(lineStr)
+
+            val taiStr = taiLineSb.toString().trim()
+            if (taiStr.isNotEmpty()) {{
+                outLines.add(taiStr)
+            }}
+            val vietStr = vietLineSb.toString().trim()
+            if (vietStr.isNotEmpty()) {{
+                vietLines.add(vietStr)
             }}
         }}
 
         val avgConf = if (totalGlyphs > 0) ((totalScore / totalGlyphs) * 100f).toInt().coerceIn(0, 99) else 0
         return mapOf(
             "taiScript" to outLines.joinToString("\\n"),
+            "vietnameseDetected" to vietLines.joinToString("\\n"),
+            "numbersDetected" to detectedNumbers.joinToString(", "),
             "glyphCount" to totalGlyphs,
             "lineCount" to outLines.size,
             "confidence" to avgConf

@@ -216,10 +216,10 @@ class OcrResult {
       ..writeln('[1. CHỮ THÁI SƠN LA (QĐ 1428/2013)]')
       ..writeln(taiScript)
       ..writeln()
-      ..writeln('[2. PHIÊN ÂM CHUẨN QĐ 1428/2013]')
+      ..writeln('[2. PHIÊN ÂM CÁCH ĐỌC TIẾNG VIỆT (QĐ 1428/2013)]')
       ..writeln(transliteration)
       ..writeln()
-      ..writeln('[3. BẢN DỊCH TIẾNG VIỆT (TAI DAM SƠN LA)]')
+      ..writeln('[3. BẢN DỊCH TIẾNG VIỆT (SƠN LA - QĐ 1428)]')
       ..writeln(vietnameseTranslation);
     if (breakdown.isNotEmpty) {
       sb.writeln();

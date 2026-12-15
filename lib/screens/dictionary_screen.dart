@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../data/tai_dam_dictionary.dart';
 import '../models/app_models.dart';
+import '../services/native_bridge_service.dart';
 import '../services/tai_speech_service.dart';
 import '../services/tai_transliterator.dart';
 import '../theme/app_theme.dart';
@@ -47,7 +48,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                 controller: romanCtrl,
                 decoration: const InputDecoration(
                   labelText: 'Phiên âm tiếng Thái *',
-                  hintText: 'VD: bók ban, nặm ma...',
+                  hintText: 'VD: bóc ban, nặm ma...',
                 ),
                 onChanged: (v) {
                   if (v.trim().isNotEmpty) {
@@ -128,9 +129,9 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
         return false;
       }
       if (q.isEmpty) return true;
-      return (e['tai'] as String).contains(q) ||
-          (e['roman'] as String).toLowerCase().contains(q) ||
-          (e['viet'] as String).toLowerCase().contains(q);
+      final rLow = (e['roman'] as String).toLowerCase();
+      final vLow = (e['viet'] as String).toLowerCase();
+      return rLow.contains(q) || vLow.contains(q);
     }).toList();
 
     return Column(
@@ -144,7 +145,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                   onChanged: (v) => setState(() => _query = v),
                   decoration: const InputDecoration(
                     prefixIcon: Icon(Icons.search),
-                    hintText: 'Tìm chữ Thái, phiên âm hoặc tiếng Việt...',
+                    hintText: 'Tra theo cách đọc (VD: mương hau, óc nóc) hoặc nghĩa Việt...',
                   ),
                 ),
               ),
@@ -180,10 +181,18 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
           child: Row(
             children: [
-              Text(
-                'Tìm thấy ${filtered.length} mục từ (${widget.customEntries.length} từ tự thêm)',
-                style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+              Expanded(
+                child: Text(
+                  'Tìm thấy ${filtered.length} mục từ theo cách đọc (${widget.customEntries.length} từ tự thêm)',
+                  style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                ),
               ),
+              if (q.isNotEmpty)
+                TextButton.icon(
+                  onPressed: () => NativeBridgeService.searchGoogleReading(_query),
+                  icon: const Icon(Icons.travel_explore_rounded, size: 16, color: Color(0xFF1A73E8)),
+                  label: const Text('Tra Google', style: TextStyle(fontSize: 12, color: Color(0xFF1A73E8))),
+                ),
             ],
           ),
         ),

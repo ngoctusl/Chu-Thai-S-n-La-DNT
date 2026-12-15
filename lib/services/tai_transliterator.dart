@@ -35,7 +35,7 @@ class OfflineTranslationResult {
   });
 }
 
-/// Bộ máy phiên âm 2 chiều, đánh vần chuẩn Trang 5 QĐ 1428/2013 và dịch 2 chiều Thái ↔ Việt (Tai Dam)
+/// Bộ máy phiên âm 2 chiều, đánh vần chuẩn Trang 5 QĐ 1428/2013 và dịch 2 chiều Thái Sơn La ↔ Tiếng Việt
 class TaiTransliterator {
   TaiTransliterator._();
 
@@ -93,7 +93,7 @@ class TaiTransliterator {
     0xAA89: ['ng', 'ngŏ'],
     0xAA9A: ['p', 'bo'],
     0xAAA5: ['i', 'dŏ'],
-    0xAA80: ['k', 'co'],
+    0xAA80: ['c', 'co'],
     0xAA92: ['t', 'đo'],
     0xAAAB: ['o', 'vŏ'],
   };
@@ -115,7 +115,7 @@ class TaiTransliterator {
 
   static bool _isTaiVietChar(int cp) => cp >= 0xAA80 && cp <= 0xAADF;
 
-  /// Phiên âm toàn bộ đoạn văn bản chữ Thái Sơn La sang Latinh theo QĐ 1428/2013
+  /// Phiên âm toàn bộ đoạn văn bản chữ Thái Sơn La sang cách đọc tiếng Việt theo QĐ 1428/2013
   static String taiToRoman(String input) {
     final analyzed = analyzeText(input);
     return analyzed.map((s) => s.roman).join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -130,7 +130,7 @@ class TaiTransliterator {
         .join('; ');
   }
 
-  /// Dịch chiều 1: Chữ Thái (hoặc phiên âm) → Tiếng Việt (Tai Dam Offline)
+  /// Dịch chiều 1: Chữ Thái (hoặc phiên âm) → Tiếng Việt (Sơn La Offline)
   static OfflineTranslationResult translateOffline(String input) {
     final trimmed = input.trim();
     if (trimmed.isEmpty) {
@@ -171,7 +171,7 @@ class TaiTransliterator {
     }
   }
 
-  /// Dịch chiều 2 (Dịch ngược): Tiếng Việt → Chữ Thái cổ Sơn La (Tai Dam Offline)
+  /// Dịch chiều 2 (Dịch ngược): Tiếng Việt → Chữ Thái cổ Sơn La (Sơn La Offline)
   static OfflineTranslationResult translateVietnameseToTaiOffline(String vietInput) {
     final trimmed = vietInput.trim();
     if (trimmed.isEmpty) {
@@ -219,7 +219,7 @@ class TaiTransliterator {
         breakdown.add(SyllableAnalysis(
           tai: bestMatch.tai,
           roman: bestMatch.roman,
-          series: 'Từ điển Tai Dam',
+          series: 'Từ điển Thái Sơn La',
           toneDesc: cleanedWords.sublist(i, i + bestLen).join(' '),
           spelling: spell,
           vietGloss: bestMatch.viet,
@@ -836,21 +836,46 @@ class TaiTransliterator {
     }
   }
 
+  /// Tra nghĩa CHỈ THEO CÁCH ĐỌC TIẾNG VIỆT (không phụ thuộc mặt chữ viết Thái),
+  /// hỗ trợ khớp chính xác có dấu -> khớp không dấu thanh -> khớp phiên âm tương đương (-c/-k, x/s, i/y).
   static String lookupWordGloss(String taiWord, String romanWord) {
-    final tTrim = taiWord.trim();
-    final rLower = romanWord.trim().toLowerCase();
-    final rNorm = _normalizeLatin(rLower);
+    final rLower = romanWord.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    if (rLower.isEmpty) return '';
+    final rToneFree = _stripTonesKeepVowels(rLower);
+    final rPhonetic = _normalizePhonetic(rLower);
 
+    // 1. Khớp chính xác cách đọc có dấu
     for (final e in _allEntries) {
-      if (e.tai == tTrim) return e.viet;
+      final er = e.roman.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+      if (er == rLower) return e.viet;
     }
+    // 2. Khớp cách đọc bỏ dấu thanh (giữ nguyên nguyên âm ă/â/ê/ô/ơ/ư)
     for (final e in _allEntries) {
-      if (e.roman.toLowerCase() == rLower) return e.viet;
+      final er = _stripTonesKeepVowels(e.roman);
+      if (er == rToneFree) return e.viet;
     }
+    // 3. Khớp ngữ âm mềm (-c/-k, x/s, i/y, bỏ toàn bộ dấu)
     for (final e in _allEntries) {
-      if (_normalizeLatin(e.roman) == rNorm) return e.viet;
+      if (_normalizePhonetic(e.roman) == rPhonetic) return e.viet;
     }
     return '';
+  }
+
+  static String _stripTonesKeepVowels(String s) {
+    final lower = s.toLowerCase().trim().replaceAll(RegExp(r'\s+'), ' ');
+    final sb = StringBuffer();
+    for (final ch in lower.split('')) {
+      sb.write(_stripTone(ch)[0]);
+    }
+    return sb.toString();
+  }
+
+  static String _normalizePhonetic(String s) {
+    var norm = _normalizeLatin(s).replaceAll(RegExp(r'\s+'), ' ');
+    norm = norm.replaceAll(RegExp(r'k\b'), 'c');
+    norm = norm.replaceAll('s', 'x');
+    norm = norm.replaceAll('y', 'i');
+    return norm;
   }
 
   static String _lookupSentenceOffline(String taiText, List<SyllableAnalysis> syllables) {

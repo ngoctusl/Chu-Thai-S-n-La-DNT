@@ -8,9 +8,9 @@ class AiOcrService {
   AiOcrService._();
 
   static const String _sonLaSystemPrompt = '''
-Bạn là chuyên gia hàng đầu về ngôn ngữ và chữ Thái cổ truyền tỉnh Sơn La (phê chuẩn theo Quyết định số 1428/QĐ-UBND ngày 09/7/2013 của UBND tỉnh Sơn La) và tiếng Thái Đen Tây Bắc (Tai Dam - ISO 639-3: blt).
+Bạn là chuyên gia hàng đầu về ngôn ngữ và chữ Thái cổ truyền tỉnh Sơn La (phê chuẩn theo Quyết định số 1428/QĐ-UBND ngày 09/7/2013 của UBND tỉnh Sơn La) và bộ chữ cổ truyền dân tộc Thái tỉnh Sơn La (QĐ 1428/2013).
 
-QUY TẮC BẮT BUỘC KHI ĐỌC CHỮ THÁI SƠN LA (UNICODE TAI VIET U+AA80–U+AADF):
+QUY TẮC BẮT BUỘC KHI ĐỌC CHỮ THÁI SƠN LA (BỘ CHỮ THÁI CỔ TRUYỀN SƠN LA QĐ 1428/2013):
 1. 24 cặp phụ âm (Tổ thấp / Tổ cao):
    - bo/bŏ: ꪚ/ꪛ (b) | co/cŏ: ꪀ/ꪁ (c,k,q) | do/dŏ: ꪤ/ꪥ (d) | đo/đŏ: ꪒ/ꪓ (đ)
    - ho/hŏ: ꪬ/ꪭ (h) | lo/lŏ: ꪨ/ꪩ (l) | mo/mŏ: ꪢ/ꪣ (m) | no/nŏ: ꪘ/ꪙ (n)
@@ -26,14 +26,14 @@ QUY TẮC BẮT BUỘC KHI ĐỌC CHỮ THÁI SƠN LA (UNICODE TAI VIET U+AA80�
 4. 5 Ký tự đặc biệt: ꫛ (côn = người), ꫜ (nưng = một), ꫝ (nhắc lại từ trước), ꫞ (mở đầu thơ/hát), ꫟ (kết thúc thơ/hát).
 
 NHIỆM VỤ:
-Hãy nhận diện chính xác toàn bộ chữ Thái trong ảnh, xuất đúng mã Unicode Tai Viet, phiên âm theo chuẩn QĐ 1428/2013 tỉnh Sơn La và dịch trực tiếp sang tiếng Việt tự nhiên theo tiếng Thái Đen Sơn La (Tai Dam).
+Hãy nhận diện chính xác toàn bộ chữ Thái trong ảnh, xuất đúng mã Bộ chữ Thái Sơn La (QĐ 1428), phiên âm theo chuẩn QĐ 1428/2013 tỉnh Sơn La và dịch trực tiếp sang tiếng Việt tự nhiên theo tiếng Thái Đen Sơn La (Sơn La).
 Nếu văn bản cổ không có dấu thanh điệu, hãy dựa vào ngữ cảnh tiếng Thái Đen Sơn La để xác định phiên âm và nghĩa chính xác nhất, đồng thời ghi chú ngắn ở trường "notes".
 
 CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
 {
-  "tai_script": "văn bản chữ Thái Unicode Tai Viet trích xuất được",
-  "transliteration": "phiên âm Latinh chuẩn QĐ 1428/2013 Sơn La",
-  "vietnamese_translation": "bản dịch tiếng Việt mượt mà theo tiếng Thái Đen Sơn La (Tai Dam)",
+  "tai_script": "văn bản chữ Thái Bộ chữ Thái Sơn La (QĐ 1428) trích xuất được",
+  "transliteration": "phiên âm theo cách đọc tiếng Việt chuẩn QĐ 1428/2013 Sơn La",
+  "vietnamese_translation": "bản dịch tiếng Việt mượt mà theo tiếng Thái Đen Sơn La (Sơn La)",
   "breakdown": [
     {"tai": "từ chữ Thái", "transliteration": "phiên âm", "vietnamese": "nghĩa tiếng Việt", "note": "ghi chú ngắn nếu có"}
   ],
@@ -133,7 +133,7 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
     return _parseOcrJson(rawJsonText, sourceLabel);
   }
 
-  /// Dịch văn bản chữ Thái / phiên âm bằng AI ngữ cảnh Tai Dam Sơn La
+  /// Dịch văn bản chữ Thái / phiên âm bằng AI ngữ cảnh chữ Thái Sơn La (QĐ 1428/2013)
   static Future<OcrResult> translateTextWithAi({
     required String inputText,
     required AppSettings settings,
@@ -142,7 +142,7 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
       throw Exception('Chưa nhập API Key AI trong tab "Font & Cài đặt".');
     }
     final userPrompt =
-        'Hãy phân tích, chuẩn hóa chữ Thái Sơn La (Unicode Tai Viet), phiên âm theo QĐ 1428/2013 và dịch sang tiếng Việt theo tiếng Thái Đen Sơn La (Tai Dam) cho đoạn sau:\n\n$inputText';
+        'Hãy phân tích, chuẩn hóa chữ Thái Sơn La (Bộ chữ Thái Sơn La (QĐ 1428)), phiên âm theo QĐ 1428/2013 và dịch sang tiếng Việt theo tiếng Thái Đen Sơn La (Sơn La) cho đoạn sau:\n\n$inputText';
 
     final rawJsonText = settings.apiProvider == 'gemini'
         ? await _callGeminiText(
@@ -159,11 +159,11 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
             prompt: userPrompt,
           );
 
-    return _parseOcrJson(rawJsonText, 'Dịch AI Tai Dam');
+    return _parseOcrJson(rawJsonText, 'Dịch AI Thái Sơn La');
   }
 
 
-  /// Dịch ngược từ Tiếng Việt sang tiếng Thái Đen Sơn La (Tai Dam) và chữ Thái cổ truyền QĐ 1428/2013
+  /// Dịch ngược từ Tiếng Việt sang tiếng Thái Đen Sơn La (Sơn La) và chữ Thái cổ truyền QĐ 1428/2013
   static Future<OcrResult> translateVietnameseToTaiWithAi({
     required String vietText,
     required AppSettings settings,
@@ -172,7 +172,7 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
       throw Exception('Chưa nhập API Key AI trong tab "Font & IME".');
     }
     final userPrompt =
-        'Hãy dịch câu tiếng Việt sau sang tiếng Thái Đen Sơn La (Tai Dam) tự nhiên, viết chuẩn bằng Bộ chữ Thái cổ truyền tỉnh Sơn La (Unicode Tai Viet U+AA80–U+AADF theo QĐ 1428/2013), kèm phiên âm chuẩn Sơn La và phân tích từng từ:\n\n$vietText';
+        'Hãy dịch câu tiếng Việt sau sang tiếng Thái Đen Sơn La (Sơn La) tự nhiên, viết chuẩn bằng Bộ chữ Thái cổ truyền tỉnh Sơn La (theo bộ chữ QĐ 1428/2013 Sơn La), kèm phiên âm chuẩn Sơn La và phân tích từng từ:\n\n$vietText';
 
     final rawJsonText = settings.apiProvider == 'gemini'
         ? await _callGeminiText(
@@ -269,7 +269,7 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
             'parts': [
               {
                 'text':
-                    'Đọc toàn bộ chữ Thái Sơn La trong ảnh này, phiên âm chuẩn QĐ 1428/2013 và dịch sang tiếng Việt theo tiếng Thái Đen Sơn La (Tai Dam). Trả về JSON.'
+                    'Đọc toàn bộ chữ Thái Sơn La trong ảnh này, phiên âm chuẩn QĐ 1428/2013 và dịch sang tiếng Việt theo tiếng Thái Đen Sơn La (Sơn La). Trả về JSON.'
               },
               {
                 'inline_data': {
@@ -365,7 +365,7 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
               {
                 'type': 'text',
                 'text':
-                    'Đọc toàn bộ chữ Thái Sơn La trong ảnh này, phiên âm chuẩn QĐ 1428/2013 và dịch sang tiếng Việt theo tiếng Thái Đen Sơn La (Tai Dam). Chỉ trả về JSON.'
+                    'Đọc toàn bộ chữ Thái Sơn La trong ảnh này, phiên âm chuẩn QĐ 1428/2013 và dịch sang tiếng Việt theo tiếng Thái Đen Sơn La (Sơn La). Chỉ trả về JSON.'
               },
               {
                 'type': 'image_url',

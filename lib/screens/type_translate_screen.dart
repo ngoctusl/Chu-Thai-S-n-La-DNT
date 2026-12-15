@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/app_models.dart';
 import '../services/ai_ocr_service.dart';
+import '../services/native_bridge_service.dart';
 import '../services/tai_speech_service.dart';
 import '../services/tai_transliterator.dart';
 import '../theme/app_theme.dart';
+import '../widgets/tai_image_card_exporter.dart';
 import '../widgets/tai_inapp_keyboard.dart';
 
 class TypeTranslateScreen extends StatefulWidget {
@@ -32,10 +34,10 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
 
   static const List<Map<String, String>> _taiSamples = [
     {'label': 'mương hau', 'val': '\uAAB9\uAAA3\uAA89 \uAAAC\uAAB9\uAAB1'},
-    {'label': 'ok nok', 'val': '\uAAAE\uAAAE\uAA80 \uAA99\uAAAE\uAA80'},
+    {'label': 'óc nóc', 'val': '\uAAAE\uAAAE\uAA80 \uAA99\uAAAE\uAA80'},
     {'label': 'pắt pa', 'val': '\uAA9C\uAAB0\uAA92 \uAA9C\uAAB1'},
     {'label': 'Táy Đăm', 'val': '\uAABC\uAA95 \uAA92\uAABE'},
-    {'label': 'bók ban', 'val': '\uAA9A\uAAAE\uAA80 \uAA9A\uAAB1\uAA99'},
+    {'label': 'bóc ban', 'val': '\uAA9A\uAAAE\uAA80 \uAA9A\uAAB1\uAA99'},
   ];
 
   static const List<Map<String, String>> _vietSamples = [
@@ -266,7 +268,7 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
               ),
               const SizedBox(height: 10),
 
-              // Hàng nút thao tác: Copy chữ Thái + Đọc + Dịch AI
+              // Hàng nút thao tác: Copy chữ Thái + Xuất ảnh PNG + Dịch AI
               Row(
                 children: [
                   Expanded(
@@ -274,8 +276,24 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
                       onPressed: result.taiScript.isEmpty
                           ? null
                           : () => _copy(_ancientNoTone ? TaiTransliterator.stripToneMarks(result.taiScript) : result.taiScript, 'chữ Thái'),
-                      icon: const Icon(Icons.copy, size: 16),
-                      label: const Text('Copy Thái', style: TextStyle(fontSize: 12)),
+                      icon: const Icon(Icons.copy, size: 15),
+                      label: const Text('Copy', style: TextStyle(fontSize: 11.5)),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: result.taiScript.isEmpty
+                          ? null
+                          : () => TaiImageCardExporter.show(
+                                context,
+                                taiText: _ancientNoTone ? TaiTransliterator.stripToneMarks(result.taiScript) : result.taiScript,
+                                fontFamily: widget.settings.taiFontFamily,
+                                readingText: result.transliteration,
+                                meaningText: result.vietnamese,
+                              ),
+                      icon: const Icon(Icons.image_rounded, size: 15),
+                      label: const Text('Ảnh PNG', style: TextStyle(fontSize: 11.5)),
                     ),
                   ),
                   const SizedBox(width: 6),
@@ -290,10 +308,10 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
                               height: 14,
                               child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                             )
-                          : const Icon(Icons.auto_awesome, size: 16),
+                          : const Icon(Icons.auto_awesome, size: 15),
                       label: Text(
-                        _isVietToTai ? 'Dịch AI → Thái' : 'Dịch AI → Việt',
-                        style: const TextStyle(fontSize: 12),
+                        _isVietToTai ? 'AI → Thái' : 'AI → Việt',
+                        style: const TextStyle(fontSize: 11.5),
                       ),
                     ),
                   ),
@@ -359,7 +377,7 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
                           children: [
                             const Expanded(
                               child: Text(
-                                'Phiên âm chuẩn QĐ 1428/2013',
+                                'Cách đọc tiếng Việt (QĐ 1428/2013)',
                                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textMuted),
                               ),
                             ),
@@ -406,9 +424,14 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
                             children: [
                               const Expanded(
                                 child: Text(
-                                  'Dịch tiếng Việt (Từ điển Tai Dam Offline)',
+                                  'Tra nghĩa theo cách đọc (Từ điển ngoại tuyến)',
                                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF1B6E3D)),
                                 ),
+                              ),
+                              TextButton.icon(
+                                onPressed: () => NativeBridgeService.searchGoogleReading(result.transliteration),
+                                icon: const Icon(Icons.travel_explore_rounded, size: 16, color: Color(0xFF1A73E8)),
+                                label: const Text('Tra Google', style: TextStyle(fontSize: 12, color: Color(0xFF1A73E8))),
                               ),
                               IconButton(
                                 tooltip: 'Đọc tiếng Việt',

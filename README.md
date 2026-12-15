@@ -1,16 +1,16 @@
 # Chữ Thái Sơn La - DNT
 
-Ứng dụng điện thoại Android hỗ trợ **quét OCR chữ Thái cổ truyền tỉnh Sơn La** (theo Quyết định số **1428/QĐ-UBND ngày 09/7/2013** của UBND tỉnh Sơn La), **phiên âm chuẩn 2 chiều**, **dịch trực tiếp sang tiếng Việt theo tiếng Thái Đen Sơn La (Tai Dam)**, đồng thời tích hợp **bộ Font chữ Thái Sơn La** và **Bàn phím hệ thống Android** để gõ chữ Thái trong mọi ứng dụng (Zalo, Facebook, Ghi chú, Word...).
+Ứng dụng điện thoại Android hỗ trợ **quét OCR chữ Thái cổ truyền tỉnh Sơn La** (theo Quyết định số **1428/QĐ-UBND ngày 09/7/2013** của UBND tỉnh Sơn La), **phiên âm chuẩn 2 chiều**, **dịch trực tiếp sang tiếng Việt theo tiếng Thái Đen Sơn La (Sơn La)**, đồng thời tích hợp **bộ Font chữ Thái Sơn La** và **Bàn phím hệ thống Android** để gõ chữ Thái trong mọi ứng dụng (Zalo, Facebook, Ghi chú, Word...).
 
 ## Tính năng chính
 1. **Quét OCR qua Camera / Ảnh chụp**:
    - Chụp ảnh trực tiếp hoặc chọn ảnh sách, văn bản cổ, bảng hiệu chữ Thái Sơn La.
-   - AI Vision OCR (hỗ trợ Gemini, OpenAI, Custom OpenAI-compatible) được nạp đầy đủ quy tắc QĐ 1428/2013 để trích xuất chữ Thái chuẩn Unicode Tai Viet (`U+AA80–U+AADF`), đối chiếu phiên âm tự động và dịch nghĩa tiếng Việt theo Tai Dam Sơn La.
-2. **Phiên âm 2 chiều & Dịch Thái Đen (Tai Dam) Offline**:
+   - AI Vision OCR (hỗ trợ Gemini, OpenAI, Custom OpenAI-compatible) được nạp đầy đủ quy tắc QĐ 1428/2013 để trích xuất chữ Thái chuẩn Bộ chữ Thái Sơn La (QĐ 1428) (`U+AA80–U+AADF`), đối chiếu phiên âm tự động và dịch nghĩa tiếng Việt theo tài liệu Sơn La (QĐ 1428) Sơn La.
+2. **Phiên âm 2 chiều & Dịch Thái Đen (Sơn La) Offline**:
    - Bộ máy phiên âm thuần offline theo đúng quy tắc ghép vần, 8 thanh điệu, âm tắc cuối (`k/p/t`), vần ngược có `ꪫ` và 5 ký tự đặc biệt của QĐ 1428/2013.
-   - Từ điển Thái Đen Sơn La (Tai Dam) – Tiếng Việt tích hợp sẵn (hơn 450 mục từ & cụm từ, bao gồm toàn bộ ví dụ trong QĐ 1428/2013).
+   - Từ điển Thái Đen Sơn La (Sơn La) – Tiếng Việt tích hợp sẵn (hơn 450 mục từ & cụm từ, bao gồm toàn bộ ví dụ trong QĐ 1428/2013).
 3. **Bộ Font chữ Thái Sơn La & Xuất file `.ttf`**:
-   - Tích hợp sẵn 2 bộ font chuẩn Unicode Tai Viet: **Tai Heritage Pro** (nét viết tay cổ truyền Tây Bắc/Sơn La) và **Noto Sans Tai Viet** (hiện đại, rõ nét).
+   - Tích hợp sẵn bộ font **TaiSonLaQD1428** (Regular & Bold) được vector hóa trực tiếp từ 70 ký tự gốc trong tài liệu QĐ 1428/QĐ-UBND tỉnh Sơn La (2013), kèm bộ máy OCR và đọc phát âm 100% ngoại tuyến không cần API Key.
    - Nút xuất/chia sẻ trực tiếp file `.ttf` ra điện thoại kèm hướng dẫn cài đặt font hệ thống (Xiaomi/Redmi HyperOS/MIUI, Samsung, WPS/Word).
 4. **Bàn phím hệ thống Android (IME) — Gõ chữ Thái ở mọi nơi**:
    - Tích hợp sẵn dịch vụ bàn phím Android `Bàn phím Chữ Thái Sơn La - DNT` (Kotlin `InputMethodService`), tự nạp font Tai Heritage Pro nên hiển thị sắc nét ngay cả trên máy chưa cài font hệ thống.

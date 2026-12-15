@@ -190,8 +190,8 @@ class TaiSonLaData {
     TaiToneRule(toneNumber: 4, title: 'Thanh 4 (Tổ cao không dấu)', consonantSeries: 'Tổ cao', markChar: 'Không dấu', vietToneEquiv: 'Thanh ngang cao', exampleTai: '\uAAA3\uAAB1', exampleRead: 'ma', exampleMeaning: 'về'),
     TaiToneRule(toneNumber: 5, title: 'Thanh 5 (Mai siêng 1 + Tổ cao)', consonantSeries: 'Tổ cao', markChar: '\uAABF (mai siêng 1)', vietToneEquiv: 'Dấu huyền / hạ giọng (`)', exampleTai: '\uAAA3\uAABF\uAAB1', exampleRead: 'mà', exampleMeaning: 'nặm ma (ngâm)'),
     TaiToneRule(toneNumber: 6, title: 'Thanh 6 (Mai siêng 2 + Tổ cao)', consonantSeries: 'Tổ cao', markChar: '\uAAC1 (mai siêng 2)', vietToneEquiv: 'Dấu nặng (.)', exampleTai: '\uAAA3\uAAC1\uAAB1', exampleRead: 'mạ', exampleMeaning: 'ngựa'),
-    TaiToneRule(toneNumber: 7, title: 'Thanh 7 (Âm tắc cuối + Tổ thấp)', consonantSeries: 'Tổ thấp', markChar: 'Cuối ꪀ / ꪚ / ꪒ', vietToneEquiv: 'Bán sắc (không cần dấu)', exampleTai: '\uAAA2\uAAB1\uAA80', exampleRead: 'mák (mak)', exampleMeaning: 'quả'),
-    TaiToneRule(toneNumber: 8, title: 'Thanh 8 (Âm tắc cuối + Tổ cao)', consonantSeries: 'Tổ cao', markChar: 'Cuối ꪀ / ꪚ / ꪒ', vietToneEquiv: 'Bán nặng (không cần dấu)', exampleTai: '\uAAA3\uAAB1\uAA80', exampleRead: 'mạk (mak)', exampleMeaning: 'mẩy, chắc'),
+    TaiToneRule(toneNumber: 7, title: 'Thanh 7 (Âm tắc cuối + Tổ thấp)', consonantSeries: 'Tổ thấp', markChar: 'Cuối ꪀ / ꪚ / ꪒ', vietToneEquiv: 'Bán sắc (không cần dấu)', exampleTai: '\uAAA2\uAAB1\uAA80', exampleRead: 'mác', exampleMeaning: 'quả'),
+    TaiToneRule(toneNumber: 8, title: 'Thanh 8 (Âm tắc cuối + Tổ cao)', consonantSeries: 'Tổ cao', markChar: 'Cuối ꪀ / ꪚ / ꪒ', vietToneEquiv: 'Bán nặng (không cần dấu)', exampleTai: '\uAAA3\uAAB1\uAA80', exampleRead: 'mạc', exampleMeaning: 'mẩy, chắc'),
   ];
 
   /// 8 PHỤ ÂM THƯỜNG ĐỨNG ĐẰNG SAU (PHỤ ÂM CUỐI) — Trang 11–12 QĐ 1428/2013
@@ -201,7 +201,7 @@ class TaiSonLaData {
     {'char': '\uAA89', 'name': 'ngŏ (tổ cao)', 'sound': '-ng', 'note': 'Phụ âm cuối ng'},
     {'char': '\uAA9A', 'name': 'bo (tổ thấp)', 'sound': '-p', 'note': 'Đứng cuối đọc thành p (âm tắc, không cần dấu thanh)'},
     {'char': '\uAAA5', 'name': 'dŏ (tổ cao)', 'sound': '-i / -y', 'note': 'Bán nguyên âm cuối i/y'},
-    {'char': '\uAA80', 'name': 'co (tổ thấp)', 'sound': '-c / -k', 'note': 'Âm tắc (không dấu) hoặc âm thường (có dấu thanh)'},
+    {'char': '\uAA80', 'name': 'co (tổ thấp)', 'sound': '-c', 'note': 'Âm tắc (không dấu) hoặc âm thường (có dấu thanh)'},
     {'char': '\uAA92', 'name': 'đo (tổ thấp)', 'sound': '-t', 'note': 'Đứng cuối đọc thành t (âm tắc, không cần dấu thanh)'},
     {'char': '\uAAAB', 'name': 'vŏ (tổ cao)', 'sound': '-o / -u', 'note': 'Bán nguyên âm cuối o/u; đứng giữa tạo vần ngược oa/uê/uy'},
   ];
@@ -215,7 +215,7 @@ class TaiSonLaData {
       {'tai': '...\uAAB1\uAAA5', 'read': 'ai'},
       {'tai': '...\uAAB1\uAA9A', 'read': 'ap'},
       {'tai': '...\uAAB1\uAA92', 'read': 'at'},
-      {'tai': '...\uAAB1\uAA80', 'read': 'ac, ak'},
+      {'tai': '...\uAAB1\uAA80', 'read': 'ac'},
       {'tai': '...\uAAB1\uAAAB', 'read': 'ao'},
       {'tai': '...\uAAAB\uAAB1', 'read': 'oa'},
       {'tai': '...\uAAAB\uAAB1\uAA99', 'read': 'oan'},
@@ -223,7 +223,7 @@ class TaiSonLaData {
       {'tai': '...\uAAAB\uAAB1\uAA89', 'read': 'oang'},
       {'tai': '...\uAAAB\uAAB1\uAA92', 'read': 'oat'},
       {'tai': '...\uAAAB\uAAB1\uAAA5', 'read': 'oai'},
-      {'tai': '...\uAAAB\uAAB1\uAA80', 'read': 'oac, oak'},
+      {'tai': '...\uAAAB\uAAB1\uAA80', 'read': 'oac'},
     ]),
     TaiRhymeGroup(index: 2, vowelPattern: '...\uAABE / \uAAB0 / \uAABD', vowelRead: 'ă', rhymes: [
       {'tai': '...\uAABE', 'read': 'ăm'},

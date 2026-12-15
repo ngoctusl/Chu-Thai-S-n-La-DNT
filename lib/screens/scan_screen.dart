@@ -8,6 +8,7 @@ import '../services/ai_ocr_service.dart';
 import '../services/native_bridge_service.dart';
 import '../services/offline_ocr_service.dart';
 import '../widgets/image_crop_dialog.dart';
+import '../widgets/tai_image_card_exporter.dart';
 import '../services/tai_speech_service.dart';
 import '../services/tai_transliterator.dart';
 import '../theme/app_theme.dart';
@@ -164,7 +165,7 @@ class _ScanScreenState extends State<ScanScreen> {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Nhận diện trực tiếp bằng bộ 70 ký tự trích xuất từ tài liệu QĐ 1428/2013 Sơn La, tự động phiên âm, đánh vần, đọc phát âm và dịch sang tiếng Việt (Tai Dam).',
+                  'Nhận diện ngoại tuyến chữ Thái QĐ 1428/2013 cùng chữ số (0–9), tự phân biệt văn bản tiếng Việt nếu có trong ảnh, phiên âm sang cách đọc tiếng Việt, đánh vần, đọc phát âm và tra nghĩa.',
                   style: TextStyle(fontSize: 12.5, color: AppTheme.textDark),
                 ),
                 const SizedBox(height: 10),
@@ -393,7 +394,20 @@ class _ScanScreenState extends State<ScanScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 4),
+                if (res.taiScript.isNotEmpty)
+                  IconButton(
+                    tooltip: 'Xuất ảnh PNG chữ Thái gửi Zalo',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => TaiImageCardExporter.show(
+                      context,
+                      taiText: res.taiScript,
+                      fontFamily: widget.settings.taiFontFamily,
+                      readingText: res.transliteration,
+                      meaningText: res.vietnameseTranslation,
+                    ),
+                    icon: const Icon(Icons.image_rounded, size: 19, color: AppTheme.primaryIndigo),
+                  ),
                 TextButton.icon(
                   onPressed: () => widget.onSendToTranslator(
                     res.taiScript.isNotEmpty ? res.taiScript : res.transliteration,
@@ -429,7 +443,7 @@ class _ScanScreenState extends State<ScanScreen> {
             const SizedBox(height: 12),
 
             // 2. Phiên âm QĐ 1428/2013
-            _sectionHeader('2. Phiên âm chuẩn QĐ 1428/2013 Sơn La', () => _copy(res.transliteration, 'phiên âm')),
+            _sectionHeader('2. Phiên âm cách đọc tiếng Việt (QĐ 1428/2013)', () => _copy(res.transliteration, 'phiên âm')),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(12),
@@ -517,6 +531,11 @@ class _ScanScreenState extends State<ScanScreen> {
                   onPressed: () => TaiSpeechService.speakVietnamese(res.vietnameseTranslation),
                 ),
                 ActionChip(
+                  avatar: const Icon(Icons.travel_explore_rounded, size: 17, color: Color(0xFF1A73E8)),
+                  label: const Text('Tra Google theo cách đọc', style: TextStyle(fontSize: 12)),
+                  onPressed: () => NativeBridgeService.searchGoogleReading(res.transliteration),
+                ),
+                ActionChip(
                   avatar: const Icon(Icons.add_a_photo_outlined, size: 16, color: AppTheme.primaryIndigo),
                   label: const Text('Nối trang tiếp', style: TextStyle(fontSize: 12)),
                   onPressed: _isScanning ? null : () => _pickAndScan(ImageSource.camera, appendPage: true),
@@ -542,8 +561,8 @@ class _ScanScreenState extends State<ScanScreen> {
 
             const SizedBox(height: 10),
 
-            // 3. Bản dịch trực tiếp tiếng Việt (Tai Dam Sơn La)
-            _sectionHeader('3. Dịch tiếng Việt (Tai Dam Sơn La)', () => _copy(res.vietnameseTranslation, 'bản dịch tiếng Việt')),
+            // 3. Bản dịch trực tiếp tiếng Việt (Sơn La - QĐ 1428)
+            _sectionHeader('3. Dịch tiếng Việt (Sơn La - QĐ 1428)', () => _copy(res.vietnameseTranslation, 'bản dịch tiếng Việt')),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(12),
