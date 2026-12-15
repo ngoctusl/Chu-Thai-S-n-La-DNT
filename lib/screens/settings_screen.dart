@@ -21,7 +21,7 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObserver {
   late String _provider;
   late TextEditingController _apiKeyCtrl;
   late TextEditingController _modelCtrl;
@@ -42,6 +42,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _imeEnabled = false;
   bool _busyFontPkg = false;
   Map<String, dynamic> _deviceInfo = {};
+  bool _sysFontActive = false;
+  int _sysFontMatched = 0;
+  int _sysFontTotal = 8;
+  bool _fontGuardEnabled = false;
+  bool _checkingSysFont = false;
 
   @override
   void initState() {
@@ -56,12 +61,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _ttsSpeed = widget.settings.ttsSpeed;
     _ancientNoToneMode = widget.settings.ancientNoToneMode;
     _useOnlineAiOcr = widget.settings.useOnlineAiOcr;
+    WidgetsBinding.instance.addObserver(this);
     _refreshImeStatus();
     _loadDeviceInfo();
+    _refreshSystemFontStatus();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshImeStatus();
+      _refreshSystemFontStatus();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _apiKeyCtrl.dispose();
     _modelCtrl.dispose();
     _baseUrlCtrl.dispose();
@@ -77,6 +93,255 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _loadDeviceInfo() async {
     final info = await NativeBridgeService.getDeviceBrandInfo();
     if (mounted) setState(() => _deviceInfo = info);
+  }
+
+  Future<void> _refreshSystemFontStatus() async {
+    if (mounted) setState(() => _checkingSysFont = true);
+    final st = await NativeBridgeService.checkSystemFontStatus();
+    if (!mounted) return;
+    setState(() {
+      _sysFontActive = st['active'] == true;
+      _sysFontMatched = (st['matchedGlyphs'] as num?)?.toInt() ?? 0;
+      _sysFontTotal = (st['totalGlyphs'] as num?)?.toInt() ?? 8;
+      _fontGuardEnabled = st['guardEnabled'] == true;
+      _checkingSysFont = false;
+    });
+  }
+
+  Future<void> _toggleFontGuard(bool value) async {
+    final ok = await NativeBridgeService.setFontGuardEnabled(value);
+    if (!mounted) return;
+    setState(() => _fontGuardEnabled = value && ok);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          value
+              ? 'Đã bật tự động kiểm tra Font hệ thống (mỗi 6 giờ & sau khi khởi động lại máy)'
+              : 'Đã tắt chế độ tự động kiểm tra Font hệ thống',
+        ),
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  }
+
+  String get _deviceFamily => (_deviceInfo['deviceFamily'] ?? 'generic_android').toString();
+  bool get _isRootedDevice => _deviceInfo['isRooted'] == true;
+  String get _displayModel {
+    final dm = (_deviceInfo['displayModel'] ?? '').toString().trim();
+    return dm.isNotEmpty ? dm : _detectedBrandLabel;
+  }
+
+  String get _autoMethodSummary {
+    if (_isRootedDevice) return 'Phát hiện máy đã Root → Cài trực tiếp qua Module Magisk / KernelSU (.zip)';
+    switch (_deviceFamily) {
+      case 'xiaomi_hyperos':
+        return 'Phát hiện Xiaomi / Redmi / HyperOS → Tạo gói Sao lưu (.bak) không cần zFont 3';
+      case 'samsung_oneui':
+        return 'Phát hiện Samsung One UI → Xuất font .ttf & mở cài đặt Phông chữ / zFont 3';
+      case 'oppo_realme_oneplus':
+        return 'Phát hiện OPPO / Realme / OnePlus → Xuất font .ttf & hỗ trợ vùng Myanmar (ký tự Dai)';
+      case 'vivo_iqoo':
+        return 'Phát hiện Vivo / iQOO → Xuất font .ttf & áp dụng qua iTheme / zFont 3';
+      case 'huawei_honor':
+        return 'Phát hiện Huawei / Honor → Xuất font .ttf & áp dụng qua Chủ đề / zFont 3';
+      default:
+        return 'Tự động xuất bộ font TaiSonLaQD1428 (.ttf) kèm hướng dẫn cho máy Android';
+    }
+  }
+
+  Future<void> _autoInstallFontForDetectedDevice() async {
+    if (_busyFontPkg) return;
+    if (_isRootedDevice) {
+      await _runFontInstallerAction(() => NativeBridgeService.exportMagiskModule(shareAfter: true));
+      return;
+    }
+    switch (_deviceFamily) {
+      case 'xiaomi_hyperos':
+        await _installHyperOsBackupFont();
+        return;
+      case 'samsung_oneui':
+        await _runGuidedBrandInstall(
+          title: 'Cài Font tự động cho Samsung ($_displayModel)',
+          steps: '1. Font TaiSonLaQD1428-Regular.ttf đã được lưu vào Download/ThaiSonLa_Fonts.
+'
+              '2. Bấm "Mở zFont 3" (hoặc cài zFont 3 miễn phí) → chọn mục Local → chọn file TaiSonLaQD1428-Regular.ttf → Apply → chọn One UI (Samsung Cloud Backup).
+'
+              '3. Hoặc bấm "Cài đặt Phông chữ" để chọn font đã cài trên máy.',
+          primaryLabel: _hasZFont ? 'Gửi thẳng zFont 3' : 'Mở Cài đặt Phông chữ',
+          onPrimary: () => _hasZFont
+              ? NativeBridgeService.openFontInZFontOrShare('assets/fonts/TaiSonLaQD1428-Regular.ttf', 'TaiSonLaQD1428-Regular.ttf')
+              : NativeBridgeService.openSystemFontSettings(),
+          secondaryLabel: 'Cài đặt Phông chữ',
+          onSecondary: () => NativeBridgeService.openSystemFontSettings(),
+        );
+        return;
+      case 'oppo_realme_oneplus':
+        await _runGuidedBrandInstall(
+          title: 'Cài Font tự động cho $_displayModel (ColorOS)',
+          steps: '1. Font TaiSonLaQD1428-Regular.ttf đã được lưu vào Download/ThaiSonLa_Fonts.
+'
+              '2. Gửi font sang zFont 3 → chọn Apply (Method Support Dai Characters).
+'
+              '3. Vào Cài đặt → Ngôn ngữ & Khu vực → đổi Khu vực sang Myanmar → bật "Hỗ trợ ký tự Dai" trong Cài đặt Màn hình.',
+          primaryLabel: _hasZFont ? 'Gửi thẳng zFont 3' : 'Mở Ngôn ngữ & Khu vực',
+          onPrimary: () => _hasZFont
+              ? NativeBridgeService.openFontInZFontOrShare('assets/fonts/TaiSonLaQD1428-Regular.ttf', 'TaiSonLaQD1428-Regular.ttf')
+              : NativeBridgeService.openRegionSettings(),
+          secondaryLabel: 'Mở Ngôn ngữ & Khu vực',
+          onSecondary: () => NativeBridgeService.openRegionSettings(),
+        );
+        return;
+      case 'vivo_iqoo':
+      case 'huawei_honor':
+        await _runGuidedBrandInstall(
+          title: 'Cài Font tự động cho $_displayModel',
+          steps: '1. Font TaiSonLaQD1428-Regular.ttf đã được lưu vào Download/ThaiSonLa_Fonts.
+'
+              '2. Bấm nút bên dưới để gửi thẳng sang zFont 3 (tự tạo gói iTheme / Chủ đề cho máy) và bấm Áp dụng.',
+          primaryLabel: _hasZFont ? 'Gửi thẳng zFont 3' : 'Tải zFont 3',
+          onPrimary: () => _hasZFont
+              ? NativeBridgeService.openFontInZFontOrShare('assets/fonts/TaiSonLaQD1428-Regular.ttf', 'TaiSonLaQD1428-Regular.ttf')
+              : NativeBridgeService.openUrl('https://play.google.com/store/apps/details?id=com.htetznaing.zfont2'),
+          secondaryLabel: 'Cài đặt Phông chữ',
+          onSecondary: () => NativeBridgeService.openSystemFontSettings(),
+        );
+        return;
+      default:
+        await _runGuidedBrandInstall(
+          title: 'Cài Font cho $_displayModel',
+          steps: '1. Font TaiSonLaQD1428-Regular.ttf đã được lưu vào Download/ThaiSonLa_Fonts.
+'
+              '2. Android gốc cần dùng zFont 3 (nếu hãng hỗ trợ) hoặc Module Magisk (.zip) nếu máy đã Root.',
+          primaryLabel: _hasZFont ? 'Gửi thẳng zFont 3' : 'Mở Cài đặt Phông chữ',
+          onPrimary: () => _hasZFont
+              ? NativeBridgeService.openFontInZFontOrShare('assets/fonts/TaiSonLaQD1428-Regular.ttf', 'TaiSonLaQD1428-Regular.ttf')
+              : NativeBridgeService.openSystemFontSettings(),
+          secondaryLabel: 'Tạo Magisk .zip',
+          onSecondary: () => NativeBridgeService.exportMagiskModule(shareAfter: true),
+        );
+    }
+  }
+
+  Future<void> _runGuidedBrandInstall({
+    required String title,
+    required String steps,
+    required String primaryLabel,
+    required Future<dynamic> Function() onPrimary,
+    required String secondaryLabel,
+    required Future<dynamic> Function() onSecondary,
+  }) async {
+    setState(() => _busyFontPkg = true);
+    try {
+      await NativeBridgeService.saveFontToDownloads('assets/fonts/TaiSonLaQD1428-Regular.ttf', 'TaiSonLaQD1428-Regular.ttf');
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(title, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold)),
+          content: Text(steps, style: const TextStyle(fontSize: 12.5, height: 1.45)),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Đóng')),
+            OutlinedButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                onSecondary();
+              },
+              child: Text(secondaryLabel),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                onPrimary();
+              },
+              child: Text(primaryLabel),
+            ),
+          ],
+        ),
+      );
+      await _refreshSystemFontStatus();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Lỗi xuất font: ${e.toString().replaceFirst("Exception: ", "")}')),
+      );
+    } finally {
+      if (mounted) setState(() => _busyFontPkg = false);
+    }
+  }
+
+  Future<void> _installHyperOsBackupFont() async {
+    if (_busyFontPkg) return;
+    setState(() => _busyFontPkg = true);
+    try {
+      final res = await NativeBridgeService.exportHyperOsBackupPackage();
+      if (!mounted) return;
+      final savedPath = (res['savedPath'] ?? '').toString();
+      final inAllBackup = res['inAllBackup'] == true;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text(
+            'Đã tạo gói Sao lưu Font HyperOS / MIUI',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  inAllBackup
+                      ? 'Gói sao lưu (.bak) đã được ghi thẳng vào thư mục MIUI/backup/AllBackup/ChuThaiSonLa_Font.'
+                      : 'Gói sao lưu (.bak) đã lưu tại:
+$savedPath
+(Nếu máy Android 11+ chặn ghi trực tiếp vào MIUI/backup, hãy chép thư mục ChuThaiSonLa_Font vào Bộ nhớ trong/MIUI/backup/AllBackup/).',
+                  style: const TextStyle(fontSize: 12.5, height: 1.4),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  '3 bước áp dụng (không cần zFont 3, không cần Root):',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  '1. Mở Cài đặt máy → Giới thiệu điện thoại → Sao lưu & khôi phục → Thiết bị di động.
+'
+                  '2. Chọn bản sao lưu "ChuThaiSonLa_Font" → tích "Chủ đề" → bấm Khôi phục.
+'
+                  '3. Mở ứng dụng Chủ đề → Phông chữ → Phông chữ của tôi → Áp dụng "Chữ Thái Sơn La - DNT" (khởi động lại nếu máy yêu cầu).',
+                  style: TextStyle(fontSize: 12.5, height: 1.45),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Đóng')),
+            OutlinedButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                NativeBridgeService.openThemesApp();
+              },
+              child: const Text('Mở Chủ đề'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                NativeBridgeService.openMiuiBackupSettings();
+              },
+              child: const Text('Mở Sao lưu máy'),
+            ),
+          ],
+        ),
+      );
+      await _refreshSystemFontStatus();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Lỗi tạo gói sao lưu: ${e.toString().replaceFirst("Exception: ", "")}')),
+      );
+    } finally {
+      if (mounted) setState(() => _busyFontPkg = false);
+    }
   }
 
   String get _detectedBrandLabel {
@@ -336,97 +601,262 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const SizedBox(height: 10),
 
-                // Xiaomi / Redmi / POCO (MIUI & HyperOS)
-                SizedBox(
+                // Trạng thái Font hệ thống trực tiếp + Duy trì chống HyperOS tự reset
+                Container(
                   width: double.infinity,
-                  child: (_isXiaomiDevice
-                      ? ElevatedButton.icon(
-                          onPressed: _busyFontPkg
-                              ? null
-                              : () => _runFontInstallerAction(
-                                    () => NativeBridgeService.exportXiaomiMtz(openAfter: true),
-                                  ),
-                          icon: _busyFontPkg
-                              ? const SizedBox(
-                                  width: 15,
-                                  height: 15,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                )
-                              : const Icon(Icons.palette_rounded, size: 18),
-                          label: const Text('Xiaomi / Redmi / HyperOS: Tạo & Mở gói .mtz'),
-                        )
-                      : OutlinedButton.icon(
-                          onPressed: _busyFontPkg
-                              ? null
-                              : () => _runFontInstallerAction(
-                                    () => NativeBridgeService.exportXiaomiMtz(openAfter: true),
-                                  ),
-                          icon: const Icon(Icons.palette_rounded, size: 18),
-                          label: const Text('Xiaomi / Redmi / HyperOS: Tạo & Mở gói .mtz'),
-                        )),
-                ),
-                const SizedBox(height: 8),
-
-                // Samsung / OPPO / Realme / Vivo (zFont 3 + Cài đặt Phông chữ)
-                Row(
-                  children: [
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF136F3A),
-                          foregroundColor: Colors.white,
-                        ),
-                        onPressed: _busyFontPkg
-                            ? null
-                            : () => _runFontInstallerAction(
-                                  () => NativeBridgeService.openFontInZFontOrShare(
-                                    'assets/fonts/TaiSonLaQD1428-Regular.ttf',
-                                    'TaiSonLaQD1428-Regular.ttf',
-                                  ),
-                                ),
-                        icon: const Icon(Icons.auto_fix_high_rounded, size: 17),
-                        label: Text(
-                          _hasZFont ? 'Gửi thẳng zFont 3' : 'Cài qua zFont 3',
-                          style: const TextStyle(fontSize: 12.5),
-                        ),
-                      ),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: _sysFontActive ? const Color(0xFFEAF7EE) : const Color(0xFFFFF7E6),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: _sysFontActive ? const Color(0xFF81C784) : const Color(0xFFFFCC80),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => NativeBridgeService.openSystemFontSettings(),
-                        icon: const Icon(Icons.text_fields_rounded, size: 17),
-                        label: const Text('Cài đặt Phông chữ', style: TextStyle(fontSize: 12.5)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            _sysFontActive ? Icons.verified_rounded : Icons.warning_amber_rounded,
+                            color: _sysFontActive ? const Color(0xFF1B7A3E) : const Color(0xFFC66900),
+                            size: 20,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _sysFontActive
+                                  ? 'Font hệ thống đang hiển thị Chữ Thái ($_sysFontMatched/$_sysFontTotal)'
+                                  : 'Hệ thống chưa có Font Chữ Thái ($_sysFontMatched/$_sysFontTotal)',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: _sysFontActive ? const Color(0xFF1B7A3E) : const Color(0xFF9A5000),
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Kiểm tra lại ngay',
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                            icon: _checkingSysFont
+                                ? const SizedBox(
+                                    width: 15,
+                                    height: 15,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.refresh_rounded, size: 19),
+                            onPressed: _checkingSysFont ? null : _refreshSystemFontStatus,
+                          ),
+                        ],
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-
-                // Máy đã Root (Magisk / KernelSU) + link tải zFont 3 nếu chưa cài
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _busyFontPkg
-                            ? null
-                            : () => _runFontInstallerAction(
-                                  () => NativeBridgeService.exportMagiskModule(shareAfter: true),
-                                ),
-                        icon: const Icon(Icons.security_rounded, size: 17),
-                        label: const Text('Root: Tạo Magisk .zip', style: TextStyle(fontSize: 12)),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('Hiển thị thực tế ngoài Zalo:', style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted)),
+                                  SizedBox(height: 2),
+                                  Text(
+                                    'ꪹꪣꪉ ꪬꪹꪱ • ꪚꪮꪀ ꪚꪱꪙ',
+                                    style: TextStyle(fontSize: 18, color: AppTheme.textDark),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('Font chuẩn trong app:', style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted)),
+                                  SizedBox(height: 2),
+                                  Text(
+                                    'ꪹꪣꪉ ꪬꪹꪱ • ꪚꪮꪀ ꪚꪱꪙ',
+                                    style: TextStyle(fontFamily: 'TaiSonLaQD1428', fontSize: 18, color: AppTheme.primaryIndigo),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                    if (!_hasZFont) ...[
-                      const SizedBox(width: 8),
-                      TextButton.icon(
-                        onPressed: () => NativeBridgeService.openUrl(
-                          'https://play.google.com/store/apps/details?id=com.htetznaing.zfont2',
+                      const SizedBox(height: 6),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: const Text(
+                          'Duy trì & tự kiểm tra Font hệ thống',
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                         ),
-                        icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                        label: const Text('Tải zFont 3', style: TextStyle(fontSize: 12)),
+                        subtitle: const Text(
+                          'Tự kiểm tra mỗi 6 giờ và sau khi khởi động lại; báo ngay để khôi phục 1 chạm nếu HyperOS tự đặt lại font gốc.',
+                          style: TextStyle(fontSize: 11.5),
+                        ),
+                        value: _fontGuardEnabled,
+                        onChanged: _toggleFontGuard,
                       ),
                     ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+
+                // Tự động nhận diện hãng/dòng máy & chọn đúng phương pháp cài Font 1 chạm
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppTheme.softIndigo.withOpacity(0.55),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.smartphone_rounded, size: 16, color: AppTheme.primaryIndigo),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'Thiết bị: $_displayModel (Android ${(_deviceInfo['androidRelease'] ?? '').toString()})',
+                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        _autoMethodSummary,
+                        style: const TextStyle(fontSize: 12, color: AppTheme.textDark, height: 1.35),
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.primaryIndigo,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 13),
+                          ),
+                          onPressed: _busyFontPkg ? null : _autoInstallFontForDetectedDevice,
+                          icon: _busyFontPkg
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                )
+                              : const Icon(Icons.auto_awesome_rounded, size: 19),
+                          label: Text(
+                            'Cài Font tự động cho $_displayModel',
+                            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 6),
+
+                // Tùy chọn cài thủ công cho các hãng khác (thu gọn cho gọn gàng)
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: const EdgeInsets.only(bottom: 6),
+                  title: const Text(
+                    'Tùy chọn cài thủ công / hãng khác',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.textMuted),
+                  ),
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _busyFontPkg ? null : _installHyperOsBackupFont,
+                            icon: const Icon(Icons.backup_rounded, size: 16),
+                            label: const Text('Gói .bak HyperOS', style: TextStyle(fontSize: 11.5)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _busyFontPkg
+                                ? null
+                                : () => _runFontInstallerAction(() => NativeBridgeService.exportXiaomiMtz(openAfter: true)),
+                            icon: const Icon(Icons.palette_rounded, size: 16),
+                            label: const Text('Gói .mtz Xiaomi', style: TextStyle(fontSize: 11.5)),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _busyFontPkg
+                                ? null
+                                : () => _runFontInstallerAction(
+                                      () => NativeBridgeService.openFontInZFontOrShare(
+                                        'assets/fonts/TaiSonLaQD1428-Regular.ttf',
+                                        'TaiSonLaQD1428-Regular.ttf',
+                                      ),
+                                    ),
+                            icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
+                            label: Text(_hasZFont ? 'Gửi zFont 3' : 'Chia sẻ .ttf', style: const TextStyle(fontSize: 11.5)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _busyFontPkg
+                                ? null
+                                : () => _runFontInstallerAction(() => NativeBridgeService.exportMagiskModule(shareAfter: true)),
+                            icon: const Icon(Icons.security_rounded, size: 16),
+                            label: const Text('Root Magisk .zip', style: TextStyle(fontSize: 11.5)),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextButton.icon(
+                            onPressed: () => NativeBridgeService.openMiuiBackupSettings(),
+                            icon: const Icon(Icons.restore_rounded, size: 15),
+                            label: const Text('Sao lưu máy', style: TextStyle(fontSize: 11.5)),
+                          ),
+                        ),
+                        Expanded(
+                          child: TextButton.icon(
+                            onPressed: () => NativeBridgeService.openThemesApp(),
+                            icon: const Icon(Icons.palette_outlined, size: 15),
+                            label: const Text('Chủ đề', style: TextStyle(fontSize: 11.5)),
+                          ),
+                        ),
+                        Expanded(
+                          child: TextButton.icon(
+                            onPressed: () => NativeBridgeService.openSystemFontSettings(),
+                            icon: const Icon(Icons.text_fields_rounded, size: 15),
+                            label: const Text('Phông chữ', style: TextStyle(fontSize: 11.5)),
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
                 ),
                 const SizedBox(height: 6),

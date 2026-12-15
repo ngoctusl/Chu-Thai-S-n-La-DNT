@@ -117,6 +117,67 @@ class NativeBridgeService {
     }
   }
 
+  /// Kiểm tra trực tiếp xem font hệ thống Android hiện tại có hiển thị được chữ Thái Sơn La không
+  static Future<Map<String, dynamic>> checkSystemFontStatus() async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('checkSystemFontStatus');
+      if (res is Map) {
+        return Map<String, dynamic>.from(res);
+      }
+    } catch (_) {}
+    return const {
+      'active': false,
+      'matchedGlyphs': 0,
+      'totalGlyphs': 8,
+      'guardEnabled': false,
+      'backupExists': false,
+    };
+  }
+
+  /// Bật/tắt chế độ duy trì & tự kiểm tra font định kỳ (sau khi khởi động lại hoặc mỗi 6 giờ)
+  static Future<bool> setFontGuardEnabled(bool enabled) async {
+    try {
+      final res = await _channel.invokeMethod<bool>('setFontGuardEnabled', {'enabled': enabled});
+      return res ?? enabled;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Tạo gói Sao lưu HyperOS / MIUI (.bak) giống zFont 3 (không cần cài zFont 3)
+  static Future<Map<String, dynamic>> exportHyperOsBackupPackage() async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('exportHyperOsBackupPackage');
+      if (res is Map) {
+        return Map<String, dynamic>.from(res);
+      }
+      throw Exception('Không tạo được gói Sao lưu HyperOS/MIUI');
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'Không tạo được gói Sao lưu HyperOS/MIUI');
+    }
+  }
+
+  /// Mở thẳng mục Sao lưu & Khôi phục cục bộ trên Xiaomi / HyperOS
+  static Future<void> openMiuiBackupSettings() async {
+    try {
+      await _channel.invokeMethod('openMiuiBackupSettings');
+    } catch (_) {}
+  }
+
+  /// Mở thẳng ứng dụng Chủ đề (Themes) của Xiaomi / HyperOS
+  static Future<void> openThemesApp() async {
+    try {
+      await _channel.invokeMethod('openThemesApp');
+    } catch (_) {}
+  }
+
+  /// Mở cài đặt Ngôn ngữ & Khu vực (dùng cho OPPO / Realme / OnePlus chọn vùng Myanmar)
+  static Future<void> openRegionSettings() async {
+    try {
+      await _channel.invokeMethod('openRegionSettings');
+    } catch (_) {}
+  }
+
   /// Mở màn hình cài đặt Phông chữ / Hiển thị của điện thoại
   static Future<void> openSystemFontSettings() async {
     try {

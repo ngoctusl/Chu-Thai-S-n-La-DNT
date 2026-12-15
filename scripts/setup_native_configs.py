@@ -64,6 +64,8 @@ def configure_android():
         '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />',
         '<uses-permission android:name="android.permission.CAMERA" />',
         '<uses-permission android:name="android.permission.RECORD_AUDIO" />',
+        '<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />',
+        '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
         '<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />',
         '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
         '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />',
@@ -110,8 +112,17 @@ def configure_android():
                 android:name="android.view.im"
                 android:resource="@xml/tai_sonla_ime" />
         </service>
+
+        <receiver
+            android:name=".FontWatchdogReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="com.dnt.thaisonla.ACTION_CHECK_SYSTEM_FONT" />
+            </intent-filter>
+        </receiver>
     </application>"""
-        content = content.replace("    </application>", components_xml, 1)
+        content = content.replace("</application>", components_xml.lstrip(), 1)
 
     if "android.intent.action.TTS_SERVICE" not in content:
         tts_query = (
@@ -121,6 +132,7 @@ def configure_android():
             '        </intent>\n'
             '        <package android:name="com.htetznaing.zfont2" />\n'
             '        <package android:name="com.android.thememanager" />\n'
+            '        <package android:name="com.miui.backup" />\n'
             '    </queries>\n'
             '</manifest>'
         )
@@ -371,13 +383,32 @@ class MainActivity : FlutterActivity() {{
                         }}
                     }}
                     "getDeviceBrandInfo" -> {{
+                        val manu = (Build.MANUFACTURER ?: "").trim()
+                        val brand = (Build.BRAND ?: "").trim()
+                        val model = (Build.MODEL ?: "").trim()
+                        val combined = "$manu $brand $model".lowercase()
+                        val hasXiaomiThemes = isPackageInstalled("com.android.thememanager")
+                        val family = when {{
+                            combined.contains("xiaomi") || combined.contains("redmi") || combined.contains("poco") || hasXiaomiThemes -> "xiaomi_hyperos"
+                            combined.contains("samsung") -> "samsung_oneui"
+                            combined.contains("oppo") || combined.contains("realme") || combined.contains("oneplus") -> "oppo_realme_oneplus"
+                            combined.contains("vivo") || combined.contains("iqoo") -> "vivo_iqoo"
+                            combined.contains("huawei") || combined.contains("honor") -> "huawei_honor"
+                            else -> "generic_android"
+                        }}
+                        val isRooted = listOf("/system/bin/su", "/system/xbin/su", "/sbin/su", "/data/adb/magisk", "/data/adb/ksu").any {{ File(it).exists() }}
+                        val displayModel = if (model.lowercase().startsWith(manu.lowercase())) model else "$manu $model".trim()
                         val info = hashMapOf<String, Any>(
-                            "manufacturer" to (Build.MANUFACTURER ?: ""),
-                            "brand" to (Build.BRAND ?: ""),
-                            "model" to (Build.MODEL ?: ""),
+                            "manufacturer" to manu,
+                            "brand" to brand,
+                            "model" to model,
+                            "displayModel" to displayModel,
+                            "androidRelease" to (Build.VERSION.RELEASE ?: ""),
                             "sdkInt" to Build.VERSION.SDK_INT,
+                            "deviceFamily" to family,
+                            "isRooted" to isRooted,
                             "hasZFont" to isPackageInstalled("com.htetznaing.zfont2"),
-                            "hasXiaomiThemes" to isPackageInstalled("com.android.thememanager")
+                            "hasXiaomiThemes" to hasXiaomiThemes
                         )
                         result.success(info)
                     }}
@@ -408,6 +439,42 @@ class MainActivity : FlutterActivity() {{
                         }} catch (e: Exception) {{
                             result.error("ZFONT_ERR", e.message ?: "Không thể mở tệp font", null)
                         }}
+                    }}
+                    "checkSystemFontStatus" -> {{
+                        result.success(FontWatchdogReceiver.getSystemFontStatus(this))
+                    }}
+                    "setFontGuardEnabled" -> {{
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {{
+                            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {{
+                                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4105)
+                            }}
+                        }}
+                        FontWatchdogReceiver.setGuardEnabled(this, enabled)
+                        result.success(true)
+                    }}
+                    "exportHyperOsBackupPackage" -> {{
+                        try {{
+                            result.success(exportHyperOsBackupPackage())
+                        }} catch (e: Exception) {{
+                            result.error("BACKUP_ERR", e.message ?: "Không tạo được gói Sao lưu HyperOS/MIUI", null)
+                        }}
+                    }}
+                    "openMiuiBackupSettings" -> {{
+                        openMiuiBackupSettings()
+                        result.success(true)
+                    }}
+                    "openThemesApp" -> {{
+                        openThemesApp()
+                        result.success(true)
+                    }}
+                    "openRegionSettings" -> {{
+                        try {{
+                            startActivity(Intent(Settings.ACTION_LOCALE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }} catch (_: Exception) {{
+                            try {{ startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }} catch (_: Exception) {{}}
+                        }}
+                        result.success(true)
                     }}
                     "openSystemFontSettings" -> {{
                         openSystemFontSettings()
@@ -623,7 +690,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode=26")
+            appendLine("versionCode=28")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -969,6 +1036,115 @@ class MainActivity : FlutterActivity() {{
         try {{
             res.success(payload)
         }} catch (_: Exception) {{}}
+    }}
+
+    private fun exportHyperOsBackupPackage(): Map<String, Any> {{
+        val regularBytes = readFlutterAsset("assets/fonts/TaiSonLaQD1428-Regular.ttf")
+        val boldBytes = readFlutterAsset("assets/fonts/TaiSonLaQD1428-Bold.ttf")
+
+        // 1. Tạo gói .bak tráo font cho ứng dụng Chủ đề (com.android.thememanager) theo chuẩn MIUI / HyperOS Backup
+        val bakBaos = ByteArrayOutputStream()
+        ZipOutputStream(bakBaos).use {{ zos ->
+            val descXml = buildString {{
+                appendLine("<?xml version=\"1.0\" encoding=\"utf-8\"?>")
+                appendLine("<MIUI-Theme>")
+                appendLine("    <title>Chữ Thái Sơn La - DNT (QĐ 1428)</title>")
+                appendLine("    <designer>DNT Sơn La</designer>")
+                appendLine("    <author>DNT Sơn La</author>")
+                appendLine("    <version>1.0.26</version>")
+                appendLine("    <uiVersion>15</uiVersion>")
+                appendLine("    <description>Bộ chữ Thái cổ truyền Sơn La theo QĐ 1428/2013 kèm đầy đủ tiếng Việt có dấu</description>")
+                appendLine("</MIUI-Theme>")
+            }}.toByteArray(Charsets.UTF_8)
+            zos.putNextEntry(ZipEntry("description.xml"))
+            zos.write(descXml)
+            zos.closeEntry()
+
+            val fontTargets = listOf(
+                "fonts/Roboto-Regular.ttf" to regularBytes,
+                "fonts/MiLanProVF.ttf" to regularBytes,
+                "fonts/MiSans-Regular.ttf" to regularBytes,
+                "fonts/TaiSonLaQD1428-Regular.ttf" to regularBytes,
+                "fonts/Roboto-Bold.ttf" to boldBytes,
+                "fonts/MiSans-Bold.ttf" to boldBytes,
+            )
+            for ((entryName, bytes) in fontTargets) {{
+                zos.putNextEntry(ZipEntry(entryName))
+                zos.write(bytes)
+                zos.closeEntry()
+            }}
+        }}
+        val bakBytes = bakBaos.toByteArray()
+
+        val descriptXml = buildString {{
+            appendLine("<?xml version=\"1.0\" encoding=\"utf-8\"?>")
+            appendLine("<MIUI_backup>")
+            appendLine("    <version>2</version>")
+            appendLine("    <device>${{Build.MODEL}}</device>")
+            appendLine("    <app>")
+            appendLine("        <packageName>com.android.thememanager</packageName>")
+            appendLine("        <name>Chủ đề</name>")
+            appendLine("        <file>ChuThaiSonLa_Themes(com.android.thememanager).bak</file>")
+            appendLine("    </app>")
+            appendLine("</MIUI_backup>")
+        }}.toByteArray(Charsets.UTF_8)
+
+        // 2. Luôn lưu bản sao vào Download/ThaiSonLa_Fonts/ChuThaiSonLa_Font
+        saveBytesToDownloads("ChuThaiSonLa_Themes(com.android.thememanager).bak", "application/octet-stream", bakBytes)
+        val savedDownload = saveBytesToDownloads("descript.xml", "application/xml", descriptXml)
+
+        // 3. Thử ghi trực tiếp vào Bộ nhớ trong/MIUI/backup/AllBackup/ChuThaiSonLa_Font (hoạt động ngay khi máy cho phép)
+        var inAllBackup = false
+        var finalPath = savedDownload
+        try {{
+            val extRoot = Environment.getExternalStorageDirectory()
+            val backupDir = File(extRoot, "MIUI/backup/AllBackup/ChuThaiSonLa_Font")
+            if (backupDir.exists() || backupDir.mkdirs()) {{
+                FileOutputStream(File(backupDir, "descript.xml")).use {{ it.write(descriptXml) }}
+                FileOutputStream(File(backupDir, "ChuThaiSonLa_Themes(com.android.thememanager).bak")).use {{ it.write(bakBytes) }}
+                inAllBackup = true
+                finalPath = backupDir.absolutePath
+            }}
+        }} catch (_: Exception) {{}}
+
+        return mapOf(
+            "inAllBackup" to inAllBackup,
+            "savedPath" to finalPath,
+            "sizeBytes" to bakBytes.size,
+        )
+    }}
+
+    private fun openMiuiBackupSettings() {{
+        val candidates = listOf(
+            Intent().setClassName("com.miui.backup", "com.miui.backup.BackupActivity"),
+            packageManager.getLaunchIntentForPackage("com.miui.backup"),
+            Intent(Settings.ACTION_PRIVACY_SETTINGS),
+            Intent(Settings.ACTION_SETTINGS),
+        )
+        for (intent in candidates) {{
+            if (intent == null) continue
+            try {{
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(intent)
+                return
+            }} catch (_: Exception) {{}}
+        }}
+    }}
+
+    private fun openThemesApp() {{
+        val candidates = listOf(
+            packageManager.getLaunchIntentForPackage("com.android.thememanager"),
+            Intent(Settings.ACTION_DISPLAY_SETTINGS),
+            Intent(Settings.ACTION_SETTINGS),
+        )
+        for (intent in candidates) {{
+            if (intent == null) continue
+            try {{
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(intent)
+                return
+            }} catch (_: Exception) {{}}
+        }}
     }}
 
     override fun onDestroy() {{
@@ -3016,7 +3192,159 @@ object OfflineTaiOcrEngine {{
 }}
 """
     (pkg_dir / "OfflineTaiOcrEngine.kt").write_text(offline_ocr_kt, encoding="utf-8")
-    print("[OK] Wrote MainActivity.kt, TaiSonLaInputMethodService.kt, and OfflineTaiOcrEngine.kt")
+
+    font_watchdog_kt = f"""package {pkg}
+
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.os.Build
+import android.os.Environment
+import android.os.SystemClock
+import androidx.core.app.NotificationCompat
+import java.io.File
+
+/**
+ * Bộ kiểm tra & duy trì trạng thái Font Chữ Thái Sơn La trên toàn hệ thống Android / HyperOS.
+ * - Kiểm tra trực tiếp bằng Paint(Typeface.DEFAULT).hasGlyph(...) trên 8 ký tự cốt lõi QĐ 1428.
+ * - Tự chạy lại sau khi khởi động lại máy (BOOT_COMPLETED) và định kỳ mỗi 6 giờ (AlarmManager tiết kiệm pin).
+ * - Nếu HyperOS/MIUI Chủ đề tự đặt lại font gốc, gửi thông báo nhắc khôi phục 1 chạm.
+ */
+class FontWatchdogReceiver : BroadcastReceiver() {{
+    companion object {{
+        private const val PREFS_NAME = "chu_thai_font_guard"
+        private const val KEY_GUARD_ENABLED = "guard_enabled"
+        private const val ACTION_CHECK = "com.dnt.thaisonla.ACTION_CHECK_SYSTEM_FONT"
+        private const val CHANNEL_ID = "tai_sonla_font_guard"
+        private const val NOTIF_ID = 7428
+
+        private val CORE_TAI_GLYPHS = listOf(
+            "\uAA80", // ko
+            "\uAA82", // kho
+            "\uAA9A", // bo
+            "\uAAA3", // mo
+            "\uAA99", // no
+            "\uAAA9", // lo
+            "\uAAB9", // mai kua
+            "\uAAB1"  // mai ka
+        )
+
+        fun getSystemFontStatus(context: Context): Map<String, Any> {{
+            val paint = Paint().apply {{
+                typeface = Typeface.DEFAULT
+                textSize = 36f
+            }}
+            var matched = 0
+            for (g in CORE_TAI_GLYPHS) {{
+                val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {{
+                    paint.hasGlyph(g)
+                }} else {{
+                    paint.measureText(g) > 0f
+                }}
+                if (ok) matched++
+            }}
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val guardEnabled = prefs.getBoolean(KEY_GUARD_ENABLED, false)
+            val backupExists = try {{
+                File(Environment.getExternalStorageDirectory(), "MIUI/backup/AllBackup/ChuThaiSonLa_Font/descript.xml").exists()
+            }} catch (_: Exception) {{
+                false
+            }}
+            return mapOf(
+                "active" to (matched >= 6),
+                "matchedGlyphs" to matched,
+                "totalGlyphs" to CORE_TAI_GLYPHS.size,
+                "guardEnabled" to guardEnabled,
+                "backupExists" to backupExists
+            )
+        }}
+
+        fun setGuardEnabled(context: Context, enabled: Boolean) {{
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().putBoolean(KEY_GUARD_ENABLED, enabled).apply()
+            val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val pi = buildPendingIntent(context)
+            am.cancel(pi)
+            if (enabled) {{
+                val sixHoursMs = 6L * 60L * 60L * 1000L
+                am.setInexactRepeating(
+                    AlarmManager.ELAPSED_REALTIME,
+                    SystemClock.elapsedRealtime() + sixHoursMs,
+                    sixHoursMs,
+                    pi
+                )
+            }}
+        }}
+
+        private fun buildPendingIntent(context: Context): PendingIntent {{
+            val intent = Intent(context, FontWatchdogReceiver::class.java).apply {{
+                action = ACTION_CHECK
+            }}
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+            return PendingIntent.getBroadcast(context, 7428, intent, flags)
+        }}
+    }}
+
+    override fun onReceive(context: Context, intent: Intent?) {{
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val guardEnabled = prefs.getBoolean(KEY_GUARD_ENABLED, false)
+        if (!guardEnabled) return
+
+        if (intent?.action == Intent.ACTION_BOOT_COMPLETED) {{
+            setGuardEnabled(context, true)
+        }}
+
+        val st = getSystemFontStatus(context)
+        val active = st["active"] as? Boolean ?: false
+        if (!active) {{
+            showResetAlert(context)
+        }}
+    }}
+
+    private fun showResetAlert(context: Context) {{
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+            val ch = NotificationChannel(
+                CHANNEL_ID,
+                "Duy trì Font Chữ Thái Sơn La",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {{
+                description = "Thông báo ngay khi HyperOS/MIUI đặt lại font hệ thống về mặc định"
+            }}
+            nm.createNotificationChannel(ch)
+        }}
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {{
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }}
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        val contentPi = if (launchIntent != null) {{
+            PendingIntent.getActivity(context, 7429, launchIntent, flags)
+        }} else null
+
+        val notif = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Font Chữ Thái Sơn La đã bị hệ thống đặt lại")
+            .setContentText("Chạm để mở app và khôi phục lại font hiển thị trên Zalo / toàn máy.")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .apply {{ if (contentPi != null) setContentIntent(contentPi) }}
+            .build()
+        try {{
+            nm.notify(NOTIF_ID, notif)
+        }} catch (_: SecurityException) {{}}
+    }}
+}}
+"""
+    (pkg_dir / "FontWatchdogReceiver.kt").write_text(font_watchdog_kt, encoding="utf-8")
+    print("[OK] Wrote MainActivity.kt, FontWatchdogReceiver.kt, TaiSonLaInputMethodService.kt, and OfflineTaiOcrEngine.kt")
 
 
 def configure_app_icons():
