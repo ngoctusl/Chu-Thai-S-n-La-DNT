@@ -286,12 +286,13 @@ class MainActivity : FlutterActivity() {{
                     "detectTextQuad" -> {{
                         val imageBytes = call.argument<ByteArray>("imageBytes")
                         val quarterTurns = call.argument<Int>("quarterTurns") ?: 0
+                        val mode = call.argument<String>("mode") ?: "text"
                         if (imageBytes == null || imageBytes.isEmpty()) {{
                             result.success(listOf(0.06, 0.08, 0.94, 0.08, 0.94, 0.92, 0.06, 0.92))
                         }} else {{
                             Thread {{
                                 try {{
-                                    val quad = OfflineTaiOcrEngine.detectTextQuad(imageBytes, quarterTurns)
+                                    val quad = OfflineTaiOcrEngine.detectTextQuad(imageBytes, quarterTurns, mode)
                                     runOnUiThread {{ result.success(quad) }}
                                 }} catch (_: Exception) {{
                                     runOnUiThread {{ result.success(listOf(0.06, 0.08, 0.94, 0.08, 0.94, 0.92, 0.06, 0.92)) }}
@@ -509,7 +510,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("    <title>Chu Thai Son La QD 1428 - DNT</title>")
             appendLine("    <designer>DNT</designer>")
             appendLine("    <author>DNT</author>")
-            appendLine("    <version>1.0.14</version>")
+            appendLine("    <version>1.0.15</version>")
             appendLine("    <uiVersion>14</uiVersion>")
             appendLine("    <description>Font Chu Thai Son La QD 1428/2013 + Tieng Viet co dau + So 0-9</description>")
             appendLine("</MIUI-Theme>")
@@ -571,8 +572,8 @@ class MainActivity : FlutterActivity() {{
         val moduleProp = buildString {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
-            appendLine("version=v1.0.14")
-            appendLine("versionCode=15")
+            appendLine("version=v1.0.15")
+            appendLine("versionCode=16")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -1243,27 +1244,29 @@ object OfflineTaiOcrEngine {{
             }}
         }}
 
-        var maxLogit = Float.NEGATIVE_INFINITY
+        // GLOBAL softmax tren toan bo 80 lop de chu so (10 lop) KHONG the cuop xac suat cua chu Thai (70 lop)
+        var globalMax = Float.NEGATIVE_INFINITY
+        for (k in 0 until dOut) {{
+            if (logits[k] > globalMax) globalMax = logits[k]
+        }}
+        var globalSumExp = 0.0
+        for (k in 0 until dOut) {{
+            globalSumExp += exp((logits[k] - globalMax).toDouble())
+        }}
+
         var bestIdx = -1
+        var bestLogit = Float.NEGATIVE_INFINITY
         for (k in 0 until dOut) {{
             val rc = model.roles[k].toInt()
             if (rc in 0..5 && allowedCodes[rc]) {{
-                if (logits[k] > maxLogit) {{
-                    maxLogit = logits[k]
+                if (logits[k] > bestLogit) {{
+                    bestLogit = logits[k]
                     bestIdx = k
                 }}
             }}
         }}
-        if (bestIdx < 0) return Pair(null, 0f)
-
-        var sumExp = 0.0
-        for (k in 0 until dOut) {{
-            val rc = model.roles[k].toInt()
-            if (rc in 0..5 && allowedCodes[rc]) {{
-                sumExp += exp((logits[k] - maxLogit).toDouble())
-            }}
-        }}
-        val prob = if (sumExp > 1e-9) (1.0 / sumExp).toFloat() else 0f
+        if (bestIdx < 0 || globalSumExp <= 1e-9) return Pair(null, 0f)
+        val prob = (exp((bestLogit - globalMax).toDouble()) / globalSumExp).toFloat()
         val ch = String(Character.toChars(model.cps[bestIdx]))
         return Pair(ch, prob)
     }}
@@ -1314,18 +1317,209 @@ object OfflineTaiOcrEngine {{
         return out
     }}
 
+    private data class CleanedPaper(
+        val cleanInv: FloatArray,
+        val bg: FloatArray,
+        val bw: ByteArray,
+        val floorT: Float,
+        val paperBg: Float
+    )
+
+    // O(1)/pixel 1D sliding-window min/max using monotonic deque (for fast morphological grid removal)
+    private fun morph1D(src: FloatArray, len: Int, k: Int, isMax: Boolean, out: FloatArray) {{
+        if (len <= 0) return
+        val half = k / 2
+        val dq = IntArray(len + k + 2)
+        var head = 0
+        var tail = 0
+        for (i in 0 until len + half) {{
+            val idx = i.coerceIn(0, len - 1)
+            val v = src[idx]
+            if (isMax) {{
+                while (tail > head && src[dq[tail - 1]] <= v) tail--
+            }} else {{
+                while (tail > head && src[dq[tail - 1]] >= v) tail--
+            }}
+            dq[tail++] = idx
+            val outPos = i - half
+            if (outPos >= 0) {{
+                val minValid = max(0, outPos - half)
+                while (head < tail && dq[head] < minValid && i < len) head++
+                out[outPos] = src[dq[head]]
+            }}
+        }}
+    }}
+
+    private fun morphH(src: FloatArray, w: Int, h: Int, k: Int, isMax: Boolean): FloatArray {{
+        val out = FloatArray(w * h)
+        val rowIn = FloatArray(w)
+        val rowOut = FloatArray(w)
+        for (y in 0 until h) {{
+            val off = y * w
+            System.arraycopy(src, off, rowIn, 0, w)
+            morph1D(rowIn, w, k, isMax, rowOut)
+            System.arraycopy(rowOut, 0, out, off, w)
+        }}
+        return out
+    }}
+
+    private fun morphV(src: FloatArray, w: Int, h: Int, k: Int, isMax: Boolean): FloatArray {{
+        val out = FloatArray(w * h)
+        val colIn = FloatArray(h)
+        val colOut = FloatArray(h)
+        for (x in 0 until w) {{
+            for (y in 0 until h) colIn[y] = src[y * w + x]
+            morph1D(colIn, h, k, isMax, colOut)
+            for (y in 0 until h) out[y * w + x] = colOut[y]
+        }}
+        return out
+    }}
+
     /**
-     * Tự động tìm vùng chứa chữ viết/in trong ảnh (bỏ lề bàn, bỏ đường kẻ ô ly xanh nhạt)
+     * Bộ tiền xử lý tự động kiểu CamScanner:
+     * 1) Chuẩn hóa ánh sáng (chia nền box-blur 2D O(1)/pixel -> giấy trắng đều, mất bóng đổ)
+     * 2) Tự động phát hiện & xóa đường kẻ ô ly ngang/dọc (cả xanh lẫn xám, chịu nghiêng ±3°)
+     *    nhưng giữ nguyên nét mực viết tay tại điểm giao cắt và không ảnh hưởng ảnh in sạch.
+     * 3) Ngưỡng mực thích nghi theo phân vị p90 loại sạch chấm nhiễu ô ly mờ.
+     */
+    private fun cleanNotebookPaper(pixels: IntArray, w: Int, h: Int): CleanedPaper {{
+        val n = w * h
+        val gray = FloatArray(n)
+        val integ = DoubleArray((w + 1) * (h + 1))
+        for (y in 0 until h) {{
+            var rowSum = 0.0
+            val yOff = y * w
+            val iyOff = (y + 1) * (w + 1)
+            val iyPrev = y * (w + 1)
+            for (x in 0 until w) {{
+                val p = pixels[yOff + x]
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                val lum = 0.299f * r + 0.587f * g + 0.114f * b
+                gray[yOff + x] = lum
+                rowSum += lum.toDouble()
+                integ[iyOff + x + 1] = integ[iyPrev + x + 1] + rowSum
+            }}
+        }}
+
+        val rad = max(12, min(w, h) / 18)
+        val bg = FloatArray(n)
+        val inv = FloatArray(n)
+        val bgHist = IntArray(256)
+        for (y in 0 until h) {{
+            val y1 = max(0, y - rad)
+            val y2 = min(h - 1, y + rad)
+            val yOff = y * w
+            for (x in 0 until w) {{
+                val x1 = max(0, x - rad)
+                val x2 = min(w - 1, x + rad)
+                val cnt = (x2 - x1 + 1) * (y2 - y1 + 1)
+                val sum = integ[(y2 + 1) * (w + 1) + (x2 + 1)] -
+                    integ[y1 * (w + 1) + (x2 + 1)] -
+                    integ[(y2 + 1) * (w + 1) + x1] +
+                    integ[y1 * (w + 1) + x1]
+                val localBg = max(1f, (sum / cnt).toFloat())
+                bg[yOff + x] = localBg
+                bgHist[localBg.toInt().coerceIn(0, 255)]++
+
+                val p = pixels[yOff + x]
+                val r = (p shr 16) and 0xFF
+                val b = p and 0xFF
+                val lum = gray[yOff + x]
+                // Đường kẻ xanh nhạt đặc trưng của vở học sinh -> xóa nhẹ về nền giấy
+                if (lum > 132f && (b - r) > 14) {{
+                    inv[yOff + x] = 0f
+                }} else {{
+                    val norm = ((lum / localBg) * 255f).coerceIn(0f, 255f)
+                    inv[yOff + x] = 255f - norm
+                }}
+            }}
+        }}
+
+        // Ước lượng độ sáng nền giấy (phân vị 85% của bg)
+        var accBg = 0
+        val targetBg = (n * 0.85).toInt()
+        var paperBg = 220f
+        for (v in 0..255) {{
+            accBg += bgHist[v]
+            if (accBg >= targetBg) {{
+                paperBg = v.toFloat()
+                break
+            }}
+        }}
+
+        // Khử đường kẻ ngang/dọc hình thái học (tự động với cả vở ô ly xám & xanh, chịu nghiêng ±3°)
+        val lh = max(18, w / 18)
+        val lv = max(18, h / 15)
+        val hGrid = morphH(morphH(morphV(inv, w, h, 3, true), w, h, lh, false), w, h, lh, true)
+        val vGrid = morphV(morphV(morphH(inv, w, h, 3, true), w, h, lv, false), w, h, lv, true)
+
+        val cleanInv = FloatArray(n)
+        val inkHist = IntArray(256)
+        var inkCount = 0
+        val yA = (h * 0.08f).toInt()
+        val yB = (h * 0.92f).toInt()
+        val xA = (w * 0.08f).toInt()
+        val xB = (w * 0.92f).toInt()
+
+        for (y in 0 until h) {{
+            val off = y * w
+            val inCenterY = y in yA until yB
+            for (x in 0 until w) {{
+                val i = off + x
+                val iv = inv[i]
+                val g = max(hGrid[i], vGrid[i])
+                val ci = if (iv > g * 1.45f + 14f) {{
+                    max(0f, iv - g * 0.55f)
+                }} else {{
+                    max(0f, iv - g * 1.50f)
+                }}
+                cleanInv[i] = ci
+                if (inCenterY && x in xA until xB && ci > 25f) {{
+                    inkHist[ci.toInt().coerceIn(0, 255)]++
+                    inkCount++
+                }}
+            }}
+        }}
+
+        // Ngưỡng sàn mực thích nghi theo p90 của nét mực thật
+        var p90 = 105f
+        if (inkCount > 40) {{
+            var acc = 0
+            val target90 = (inkCount * 0.90).toInt()
+            for (v in 0..255) {{
+                acc += inkHist[v]
+                if (acc >= target90) {{
+                    p90 = v.toFloat()
+                    break
+                }}
+            }}
+        }}
+        val floorT = (p90 * 0.36f).coerceIn(36f, 74f)
+        val bw = ByteArray(n)
+        for (i in 0 until n) {{
+            if (cleanInv[i] >= floorT) {{
+                bw[i] = 1
+            }} else {{
+                cleanInv[i] = 0f
+            }}
+        }}
+        return CleanedPaper(cleanInv, bg, bw, floorT, paperBg)
+    }}
+
+    /**
+     * Tự động tìm vùng chữ (mode="text") hoặc 4 góc trang giấy kiểu CamScanner (mode="page").
      * Trả về 8 tọa độ chuẩn hóa [tlX, tlY, trX, trY, brX, brY, blX, blY].
      */
-    fun detectTextQuad(imageBytes: ByteArray, quarterTurns: Int): List<Double> {{
+    fun detectTextQuad(imageBytes: ByteArray, quarterTurns: Int, mode: String = "text"): List<Double> {{
         val raw = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
             ?: return listOf(0.06, 0.08, 0.94, 0.08, 0.94, 0.92, 0.06, 0.92)
         val rot = rotateBitmap(raw, quarterTurns)
-        val targetMax = 380
+        val targetMax = 400
         val sc = min(1f, min(targetMax.toFloat() / max(1, rot.width), targetMax.toFloat() / max(1, rot.height)))
-        val sw = max(24, (rot.width * sc).toInt())
-        val sh = max(24, (rot.height * sc).toInt())
+        val sw = max(32, (rot.width * sc).toInt())
+        val sh = max(32, (rot.height * sc).toInt())
         val small = Bitmap.createScaledBitmap(rot, sw, sh, true)
         if (small != rot) rot.recycle()
 
@@ -1333,84 +1527,267 @@ object OfflineTaiOcrEngine {{
         small.getPixels(px, 0, sw, 0, 0, sw, sh)
         small.recycle()
 
-        val gray = IntArray(sw * sh)
-        val integ = LongArray((sw + 1) * (sh + 1))
-        for (y in 0 until sh) {{
-            var rowSum = 0L
-            val yOff = y * sw
-            val iyOff = (y + 1) * (sw + 1)
-            val iyPrev = y * (sw + 1)
-            for (x in 0 until sw) {{
-                val p = px[yOff + x]
-                val r = (p shr 16) and 0xFF
-                val g = (p shr 8) and 0xFF
-                val b = p and 0xFF
-                val lum = (299 * r + 587 * g + 114 * b) / 1000
-                gray[yOff + x] = lum
-                rowSum += lum
-                integ[iyOff + x + 1] = integ[iyPrev + x + 1] + rowSum
-            }}
+        if (mode == "page") {{
+            return detectPageQuad(px, sw, sh)
         }}
 
-        val rowInk = IntArray(sh)
-        val colInk = IntArray(sw)
-        val rad = max(8, min(sw, sh) / 20)
-        // Bỏ qua 3% viền mép ngoài dễ dính bóng bàn / viền ảnh chụp
-        val mx = max(2, (sw * 0.03f).toInt())
-        val my = max(2, (sh * 0.03f).toInt())
+        // Chế độ "text" (mặc định): xóa ô ly + loại nền bàn tối + gom cụm khối chữ viết tay chính
+        val cleaned = cleanNotebookPaper(px, sw, sh)
+        val bw = cleaned.bw
+        val bg = cleaned.bg
+        val paperFloor = max(125f, cleaned.paperBg * 0.74f)
+
+        val visited = ByteArray(sw * sh)
+        val queue = IntArray(sw * sh)
+        data class Box(val x0: Int, val y0: Int, val x1: Int, val y1: Int, val cx: Float, val cy: Float)
+        val chars = ArrayList<Box>()
+        val mx = max(2, (sw * 0.025f).toInt())
+        val my = max(2, (sh * 0.025f).toInt())
+
         for (y in my until sh - my) {{
-            val y1 = max(0, y - rad)
-            val y2 = min(sh - 1, y + rad)
-            val yOff = y * sw
+            val off = y * sw
             for (x in mx until sw - mx) {{
-                val p = px[yOff + x]
-                val r = (p shr 16) and 0xFF
-                val b = p and 0xFF
-                val lum = gray[yOff + x]
-                // Bỏ qua đường kẻ ô ly xanh nhạt của vở học sinh
-                if (lum > 130 && (b - r) > 12) continue
-                val x1 = max(0, x - rad)
-                val x2 = min(sw - 1, x + rad)
-                val cnt = (x2 - x1 + 1) * (y2 - y1 + 1)
-                val sum = integ[(y2 + 1) * (sw + 1) + (x2 + 1)] -
-                    integ[y1 * (sw + 1) + (x2 + 1)] -
-                    integ[(y2 + 1) * (sw + 1) + x1] +
-                    integ[y1 * (sw + 1) + x1]
-                val localMean = sum.toFloat() / cnt
-                if (lum < localMean * 0.83f && (localMean - lum) >= 18f && lum < 185) {{
-                    rowInk[y]++
-                    colInk[x]++
+                val idx = off + x
+                if (bw[idx].toInt() == 1 && visited[idx].toInt() == 0) {{
+                    var head = 0
+                    var tail = 0
+                    queue[tail++] = idx
+                    visited[idx] = 1
+                    var x0 = x; var x1 = x; var y0 = y; var y1 = y
+                    var cnt = 0
+                    var bgSum = 0f
+                    while (head < tail) {{
+                        val cur = queue[head++]
+                        val cx = cur % sw
+                        val cy = cur / sw
+                        cnt++
+                        bgSum += bg[cur]
+                        if (cx < x0) x0 = cx; if (cx > x1) x1 = cx
+                        if (cy < y0) y0 = cy; if (cy > y1) y1 = cy
+                        for (dy in -1..1) {{
+                            val ny = cy + dy
+                            if (ny < 0 || ny >= sh) continue
+                            val nOff = ny * sw
+                            for (dx in -1..1) {{
+                                val nx = cx + dx
+                                if (nx < 0 || nx >= sw) continue
+                                val nIdx = nOff + nx
+                                if (bw[nIdx].toInt() == 1 && visited[nIdx].toInt() == 0) {{
+                                    visited[nIdx] = 1
+                                    queue[tail++] = nIdx
+                                }}
+                            }}
+                        }}
+                    }}
+                    val cw = x1 - x0 + 1
+                    val ch = y1 - y0 + 1
+                    // Bỏ khối chạm viền ảnh (mép bàn / gáy vở) hoặc nằm trên nền tối ngoài trang giấy
+                    if (x0 <= mx || x1 >= sw - mx - 1 || y0 <= my || y1 >= sh - my - 1) continue
+                    if (bgSum / max(1, cnt) < paperFloor) continue
+                    // Chỉ giữ nét cỡ ký tự thật (bỏ chấm nhiễu & mảng bóng lớn)
+                    if (cnt < 8 || ch < 4 || cw < 3 || cw > sw * 0.14f || ch > sh * 0.16f) continue
+                    val ar = cw.toFloat() / max(1, ch)
+                    if (ar > 3.5f || ar < 0.22f) continue
+                    chars.add(Box(x0, y0, x1, y1, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f))
                 }}
             }}
         }}
 
-        val rowThresh = max(3, (sw * 0.012f).toInt())
-        val colThresh = max(3, (sh * 0.012f).toInt())
-        var topY = my
-        var botY = sh - my - 1
-        var leftX = mx
-        var rightX = sw - mx - 1
-
-        while (topY < botY && rowInk[topY] < rowThresh) topY++
-        while (botY > topY && rowInk[botY] < rowThresh) botY--
-        while (leftX < rightX && colInk[leftX] < colThresh) leftX++
-        while (rightX > leftX && colInk[rightX] < colThresh) rightX--
-
-        if ((rightX - leftX) < sw * 0.15f || (botY - topY) < sh * 0.08f) {{
-            return listOf(0.06, 0.08, 0.94, 0.08, 0.94, 0.92, 0.06, 0.92)
+        if (chars.size < 4) {{
+            return detectPageQuad(px, sw, sh)
         }}
 
-        val padX = 0.035
-        val padY = 0.035
-        val l = (leftX.toDouble() / sw - padX).coerceIn(0.01, 0.45)
-        val r = (rightX.toDouble() / sw + padX).coerceIn(0.55, 0.99)
-        val t = (topY.toDouble() / sh - padY).coerceIn(0.01, 0.45)
-        val b = (botY.toDouble() / sh + padY).coerceIn(0.55, 0.99)
-        return listOf(l, t, r, t, r, b, l, b)
+        // Gom cụm các ký tự thành khối văn bản chính (bỏ nhiễu rời rạc ở trang bên cạnh / lề dưới)
+        val nC = chars.size
+        val seen = BooleanArray(nC)
+        val cQueue = IntArray(nC)
+        var bestCluster = ArrayList<Box>()
+        val linkX = sw * 0.085f
+        val linkY = sh * 0.135f
+        for (i in 0 until nC) {{
+            if (seen[i]) continue
+            var hq = 0; var tq = 0
+            cQueue[tq++] = i
+            seen[i] = true
+            val cl = ArrayList<Box>()
+            while (hq < tq) {{
+                val u = cQueue[hq++]
+                val bu = chars[u]
+                cl.add(bu)
+                for (v in 0 until nC) {{
+                    if (!seen[v]) {{
+                        val bv = chars[v]
+                        if (abs(bu.cx - bv.cx) <= linkX && abs(bu.cy - bv.cy) <= linkY) {{
+                            seen[v] = true
+                            cQueue[tq++] = v
+                        }}
+                    }}
+                }}
+            }}
+            if (cl.size > bestCluster.size) bestCluster = cl
+        }}
+
+        if (bestCluster.size < 4) {{
+            return detectPageQuad(px, sw, sh)
+        }}
+
+        var xMin = sw; var xMax = 0; var yMin = sh; var yMax = 0
+        for (b in bestCluster) {{
+            if (b.x0 < xMin) xMin = b.x0
+            if (b.x1 > xMax) xMax = b.x1
+            if (b.y0 < yMin) yMin = b.y0
+            if (b.y1 > yMax) yMax = b.y1
+        }}
+        val xSpan = max(1f, (xMax - xMin).toFloat())
+        // Ước lượng độ nghiêng dòng trên cùng theo 5 dải ngang để co 4 góc bám theo phối cảnh
+        val bins = 5
+        var topLeftY = yMin.toFloat()
+        var topRightY = yMin.toFloat()
+        var foundLeft = false
+        for (bi in 0 until bins) {{
+            val bx0 = xMin + bi * xSpan / bins
+            val bx1 = xMin + (bi + 1) * xSpan / bins
+            var binMinY = sh
+            for (b in bestCluster) {{
+                if (b.cx in bx0..bx1 && b.y0 < binMinY) binMinY = b.y0
+            }}
+            if (binMinY < sh) {{
+                if (!foundLeft) {{
+                    topLeftY = binMinY.toFloat()
+                    foundLeft = true
+                }}
+                topRightY = binMinY.toFloat()
+            }}
+        }}
+
+        val padX = 0.032
+        val padY = 0.042
+        val tlX = (xMin.toDouble() / sw - padX).coerceIn(0.01, 0.45)
+        val trX = (xMax.toDouble() / sw + padX).coerceIn(0.55, 0.99)
+        val tlY = (min(topLeftY, yMin + sh * 0.035f).toDouble() / sh - padY).coerceIn(0.01, 0.45)
+        val trY = (min(topRightY, yMin + sh * 0.035f).toDouble() / sh - padY).coerceIn(0.01, 0.45)
+        val botY = (yMax.toDouble() / sh + padY).coerceIn(0.55, 0.99)
+        return listOf(tlX, tlY, trX, trY, trX, botY, tlX, botY)
     }}
 
     /**
-     * Duỗi thẳng phối cảnh 4 góc (Matrix.setPolyToPoly) + tăng tương phản & xóa nền ô ly nhạt.
+     * Phát hiện 4 góc trang giấy kiểu CamScanner (Otsu + thành phần giấy trung tâm lớn nhất + bao lồi).
+     */
+    private fun detectPageQuad(px: IntArray, w: Int, h: Int): List<Double> {{
+        val n = w * h
+        val lum = FloatArray(n)
+        val hist = IntArray(256)
+        for (i in 0 until n) {{
+            val p = px[i]
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            val v = (299 * r + 587 * g + 114 * b) / 1000
+            lum[i] = v.toFloat()
+            hist[v.coerceIn(0, 255)]++
+        }}
+        // Ngưỡng Otsu tìm vùng giấy sáng tách khỏi nền bàn
+        var sumAll = 0.0
+        for (t in 0..255) sumAll += t * hist[t]
+        var sumB = 0.0
+        var wB = 0
+        var maxVar = -1.0
+        var thresh = 150
+        for (t in 0..255) {{
+            wB += hist[t]
+            if (wB == 0) continue
+            val wF = n - wB
+            if (wF == 0) break
+            sumB += t * hist[t]
+            val mB = sumB / wB
+            val mF = (sumAll - sumB) / wF
+            val v = wB.toDouble() * wF.toDouble() * (mB - mF) * (mB - mF)
+            if (v > maxVar) {{
+                maxVar = v
+                thresh = t
+            }}
+        }}
+        val paperT = thresh.coerceIn(115, 210)
+        val mask = ByteArray(n)
+        for (i in 0 until n) {{
+            if (lum[i] >= paperT) mask[i] = 1
+        }}
+
+        // Chọn vùng giấy sáng lớn nhất ưu tiên gần trung tâm ảnh
+        val visited = ByteArray(n)
+        val queue = IntArray(n)
+        var bestPts = IntArray(0)
+        var bestCount = 0
+        var bestScore = -1.0
+        val tmpPts = IntArray(n)
+        for (y in 0 until h step 2) {{
+            for (x in 0 until w step 2) {{
+                val start = y * w + x
+                if (mask[start].toInt() == 1 && visited[start].toInt() == 0) {{
+                    var head = 0; var tail = 0; var cnt = 0
+                    queue[tail++] = start
+                    visited[start] = 1
+                    var sx = 0.0; var sy = 0.0
+                    while (head < tail) {{
+                        val cur = queue[head++]
+                        tmpPts[cnt++] = cur
+                        val cx = cur % w; val cy = cur / w
+                        sx += cx; sy += cy
+                        if (cx + 1 < w && mask[cur + 1].toInt() == 1 && visited[cur + 1].toInt() == 0) {{ visited[cur + 1] = 1; queue[tail++] = cur + 1 }}
+                        if (cx - 1 >= 0 && mask[cur - 1].toInt() == 1 && visited[cur - 1].toInt() == 0) {{ visited[cur - 1] = 1; queue[tail++] = cur - 1 }}
+                        if (cy + 1 < h && mask[cur + w].toInt() == 1 && visited[cur + w].toInt() == 0) {{ visited[cur + w] = 1; queue[tail++] = cur + w }}
+                        if (cy - 1 >= 0 && mask[cur - w].toInt() == 1 && visited[cur - w].toInt() == 0) {{ visited[cur - w] = 1; queue[tail++] = cur - w }}
+                    }}
+                    if (cnt < n * 0.12) continue
+                    val mx = sx / cnt; val my = sy / cnt
+                    val dx = (mx - w * 0.5) / (w * 0.5)
+                    val dy = (my - h * 0.5) / (h * 0.5)
+                    val score = cnt * (1.25 - 0.45 * (dx * dx + dy * dy))
+                    if (score > bestScore) {{
+                        bestScore = score
+                        bestCount = cnt
+                        bestPts = tmpPts.copyOf(cnt)
+                    }}
+                }}
+            }}
+        }}
+
+        if (bestCount < n * 0.12) {{
+            return listOf(0.05, 0.06, 0.95, 0.06, 0.95, 0.94, 0.05, 0.94)
+        }}
+
+        // 4 góc cực trị phối cảnh (TL=min(x+y), TR=max(x-y), BR=max(x+y), BL=min(x-y))
+        var tlX = w; var tlY = h; var minSum = Int.MAX_VALUE
+        var brX = 0; var brY = 0; var maxSum = Int.MIN_VALUE
+        var trX = 0; var trY = h; var maxDiff = Int.MIN_VALUE
+        var blX = w; var blY = 0; var minDiff = Int.MAX_VALUE
+        for (i in 0 until bestCount) {{
+            val p = bestPts[i]
+            val x = p % w; val y = p / w
+            val s = x + y; val d = x - y
+            if (s < minSum) {{ minSum = s; tlX = x; tlY = y }}
+            if (s > maxSum) {{ maxSum = s; brX = x; brY = y }}
+            if (d > maxDiff) {{ maxDiff = d; trX = x; trY = y }}
+            if (d < minDiff) {{ minDiff = d; blX = x; blY = y }}
+        }}
+        val inset = 0.015
+        val cx = (tlX + trX + brX + blX) / (4.0 * w)
+        val cy = (tlY + trY + brY + blY) / (4.0 * h)
+        fun pull(pxv: Double, pyv: Double): Pair<Double, Double> {{
+            return Pair(
+                (pxv + (cx - pxv) * inset * 2.0).coerceIn(0.01, 0.99),
+                (pyv + (cy - pyv) * inset * 2.0).coerceIn(0.01, 0.99)
+            )
+        }}
+        val p0 = pull(tlX.toDouble() / w, tlY.toDouble() / h)
+        val p1 = pull(trX.toDouble() / w, trY.toDouble() / h)
+        val p2 = pull(brX.toDouble() / w, brY.toDouble() / h)
+        val p3 = pull(blX.toDouble() / w, blY.toDouble() / h)
+        return listOf(p0.first, p0.second, p1.first, p1.second, p2.first, p2.second, p3.first, p3.second)
+    }}
+
+    /**
+     * Duỗi thẳng phối cảnh 4 góc (Matrix.setPolyToPoly) + tự động làm sạch giấy trắng & xóa ô ly vở kiểu CamScanner.
      */
     fun warpAndEnhanceDocument(
         imageBytes: ByteArray,
@@ -1440,7 +1817,7 @@ object OfflineTaiOcrEngine {{
 
         var outW = max(64, max(topW, botW).toInt())
         var outH = max(64, max(leftH, rightH).toInt())
-        val maxSide = 1400
+        val maxSide = 1450
         if (outW > maxSide || outH > maxSide) {{
             val s = min(maxSide.toFloat() / outW, maxSide.toFloat() / outH)
             outW = max(64, (outW * s).toInt())
@@ -1462,56 +1839,11 @@ object OfflineTaiOcrEngine {{
         if (enhance) {{
             val px = IntArray(outW * outH)
             warped.getPixels(px, 0, outW, 0, 0, outW, outH)
-            val gray = IntArray(outW * outH)
-            val integ = LongArray((outW + 1) * (outH + 1))
-            for (y in 0 until outH) {{
-                var rowSum = 0L
-                val yOff = y * outW
-                val iyOff = (y + 1) * (outW + 1)
-                val iyPrev = y * (outW + 1)
-                for (x in 0 until outW) {{
-                    val p = px[yOff + x]
-                    val r = (p shr 16) and 0xFF
-                    val g = (p shr 8) and 0xFF
-                    val b = p and 0xFF
-                    val lum = (299 * r + 587 * g + 114 * b) / 1000
-                    gray[yOff + x] = lum
-                    rowSum += lum
-                    integ[iyOff + x + 1] = integ[iyPrev + x + 1] + rowSum
-                }}
-            }}
-            val rad = max(14, min(outW, outH) / 24)
-            for (y in 0 until outH) {{
-                val y1b = max(0, y - rad)
-                val y2b = min(outH - 1, y + rad)
-                val yOff = y * outW
-                for (x in 0 until outW) {{
-                    val p = px[yOff + x]
-                    val r = (p shr 16) and 0xFF
-                    val b = p and 0xFF
-                    val lum = gray[yOff + x]
-                    // Xóa đường kẻ ô ly xanh nhạt trên vở
-                    if (lum > 130 && (b - r) > 12) {{
-                        px[yOff + x] = Color.WHITE
-                        continue
-                    }}
-                    val x1b = max(0, x - rad)
-                    val x2b = min(outW - 1, x + rad)
-                    val cnt = (x2b - x1b + 1) * (y2b - y1b + 1)
-                    val sum = integ[(y2b + 1) * (outW + 1) + (x2b + 1)] -
-                        integ[y1b * (outW + 1) + (x2b + 1)] -
-                        integ[(y2b + 1) * (outW + 1) + x1b] +
-                        integ[y1b * (outW + 1) + x1b]
-                    val localMean = max(1f, sum.toFloat() / cnt)
-                    val norm = ((lum / localMean) * 255f).toInt().coerceIn(0, 255)
-                    // Nền giấy sáng -> trắng tinh; nét chữ tối -> tăng độ sắc nét
-                    val outV = when {{
-                        norm >= 218 -> 255
-                        norm <= 135 -> (norm * 0.45f).toInt().coerceIn(0, 255)
-                        else -> ((norm - 135) * 255 / 83).coerceIn(0, 255)
-                    }}
-                    px[yOff + x] = Color.rgb(outV, outV, outV)
-                }}
+            val cleaned = cleanNotebookPaper(px, outW, outH)
+            val ci = cleaned.cleanInv
+            for (i in px.indices) {{
+                val v = (255f - ci[i] * 1.85f).toInt().coerceIn(0, 255)
+                px[i] = Color.rgb(v, v, v)
             }}
             warped.setPixels(px, 0, outW, 0, 0, outW, outH)
         }}
@@ -1528,7 +1860,7 @@ object OfflineTaiOcrEngine {{
         val rawBmp = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
             ?: throw IllegalArgumentException("Không giải mã được dữ liệu ảnh")
 
-        val maxDim = 1200
+        val maxDim = 1350
         val bmp = if (rawBmp.width > maxDim || rawBmp.height > maxDim) {{
             val sc = min(maxDim.toFloat() / rawBmp.width, maxDim.toFloat() / rawBmp.height)
             val nw = max(1, (rawBmp.width * sc).toInt())
@@ -1546,100 +1878,11 @@ object OfflineTaiOcrEngine {{
         bmp.getPixels(pixels, 0, w, 0, 0, w, h)
         bmp.recycle()
 
-        // 1. Grayscale & Integral Image (Bradley Adaptive Threshold)
-        val gray = IntArray(w * h)
-        val integ = LongArray((w + 1) * (h + 1))
-        for (y in 0 until h) {{
-            var rowSum = 0L
-            val yOff = y * w
-            val iyOff = (y + 1) * (w + 1)
-            val iyPrev = y * (w + 1)
-            for (x in 0 until w) {{
-                val p = pixels[yOff + x]
-                val r = (p shr 16) and 0xFF
-                val g = (p shr 8) and 0xFF
-                val b = p and 0xFF
-                val lum = (299 * r + 587 * g + 114 * b) / 1000
-                gray[yOff + x] = lum
-                rowSum += lum
-                integ[iyOff + x + 1] = integ[iyPrev + x + 1] + rowSum
-            }}
-        }}
+        // 1. Tự động chuẩn hóa ánh sáng + xóa 99% đường kẻ ô ly ngang/dọc + tách nét mực sạch
+        val cleaned = cleanNotebookPaper(pixels, w, h)
+        val bw = cleaned.bw
 
-        val bw = ByteArray(w * h)
-        val rad = max(12, min(w, h) / 26)
-        val tFactor = 0.83f
-        for (y in 0 until h) {{
-            val y1 = max(0, y - rad)
-            val y2 = min(h - 1, y + rad)
-            val yOff = y * w
-            for (x in 0 until w) {{
-                val p = pixels[yOff + x]
-                val r = (p shr 16) and 0xFF
-                val b = p and 0xFF
-                val lum = gray[yOff + x]
-                if (lum > 130 && (b - r) > 12) continue
-                val x1 = max(0, x - rad)
-                val x2 = min(w - 1, x + rad)
-                val cnt = (x2 - x1 + 1) * (y2 - y1 + 1)
-                val sum = integ[(y2 + 1) * (w + 1) + (x2 + 1)] -
-                    integ[y1 * (w + 1) + (x2 + 1)] -
-                    integ[(y2 + 1) * (w + 1) + x1] +
-                    integ[y1 * (w + 1) + x1]
-                val localMean = sum.toFloat() / cnt
-                // Chỉ giữ nét mực tối rõ hơn nền cục bộ & bỏ đường kẻ ô ly mờ
-                if (lum < localMean * tFactor && (localMean - lum) >= 18f && lum < 185) {{
-                    bw[yOff + x] = 1
-                }}
-            }}
-        }}
-
-        // 2. Khử đường kẻ ngang/dọc mỏng của vở ô ly (chỉ xóa nét mảnh 1-2px kéo dài >45%)
-        val rowCounts = IntArray(h)
-        val colCounts = IntArray(w)
-        for (y in 0 until h) {{
-            var c = 0
-            val off = y * w
-            for (x in 0 until w) {{
-                if (bw[off + x].toInt() == 1) {{
-                    c++
-                    colCounts[x]++
-                }}
-            }}
-            rowCounts[y] = c
-        }}
-        val hLineThresh = (w * 0.45f).toInt()
-        for (y in 1 until h - 1) {{
-            if (rowCounts[y] > hLineThresh) {{
-                val off = y * w
-                for (x in 0 until w) {{
-                    if (bw[off + x].toInt() == 1) {{
-                        val above = bw[(y - 1) * w + x].toInt()
-                        val below = bw[(y + 1) * w + x].toInt()
-                        if (above == 0 || below == 0) {{
-                            bw[off + x] = 0
-                        }}
-                    }}
-                }}
-            }}
-        }}
-        val vLineThresh = (h * 0.45f).toInt()
-        for (x in 1 until w - 1) {{
-            if (colCounts[x] > vLineThresh) {{
-                for (y in 0 until h) {{
-                    val idx = y * w + x
-                    if (bw[idx].toInt() == 1) {{
-                        val left = bw[idx - 1].toInt()
-                        val right = bw[idx + 1].toInt()
-                        if (left == 0 || right == 0) {{
-                            bw[idx] = 0
-                        }}
-                    }}
-                }}
-            }}
-        }}
-
-        // 2b. Nối liền nét bút bi bị đứt 1px do đường kẻ ô ly (1px morphological closing)
+        // 2. Nối liền nét bút bi bị đứt 1px (1px morphological closing)
         val bridged = bw.copyOf()
         for (y in 1 until h - 1) {{
             val off = y * w
@@ -1653,18 +1896,21 @@ object OfflineTaiOcrEngine {{
         }}
         System.arraycopy(bridged, 0, bw, 0, bw.size)
 
-        // 3. Tách dòng văn bản theo hình chiếu ngang
-        val lineRanges = ArrayList<Pair<Int, Int>>()
-        var inLine = false
-        var lineStart = 0
-        var emptyStreak = 0
+        // 3. Tách dòng văn bản theo hình chiếu ngang + tự tách dòng dính nhau theo thung lũng
+        val rowInk = IntArray(h)
         for (y in 0 until h) {{
             var ink = 0
             val off = y * w
-            for (x in 0 until w) {{
-                if (bw[off + x].toInt() == 1) ink++
-            }}
-            val hasInk = ink >= max(3, w / 250)
+            for (x in 0 until w) if (bw[off + x].toInt() == 1) ink++
+            rowInk[y] = ink
+        }}
+        val rawRanges = ArrayList<Pair<Int, Int>>()
+        var inLine = false
+        var lineStart = 0
+        var emptyStreak = 0
+        val lineInkMin = max(3, w / 220)
+        for (y in 0 until h) {{
+            val hasInk = rowInk[y] >= lineInkMin
             if (hasInk) {{
                 if (!inLine) {{
                     inLine = true
@@ -1676,7 +1922,7 @@ object OfflineTaiOcrEngine {{
                 if (emptyStreak >= 4) {{
                     val lineEnd = y - emptyStreak
                     if (lineEnd - lineStart >= 10) {{
-                        lineRanges.add(Pair(lineStart, lineEnd))
+                        rawRanges.add(Pair(lineStart, lineEnd))
                     }}
                     inLine = false
                     emptyStreak = 0
@@ -1684,7 +1930,38 @@ object OfflineTaiOcrEngine {{
             }}
         }}
         if (inLine && (h - 1 - lineStart) >= 10) {{
-            lineRanges.add(Pair(lineStart, h - 1))
+            rawRanges.add(Pair(lineStart, h - 1))
+        }}
+
+        // Tách các khối quá cao (> 2.1x chiều cao dòng trung vị) tại thung lũng mật độ ngang
+        val lineRanges = ArrayList<Pair<Int, Int>>()
+        val sortedLH = rawRanges.map {{ it.second - it.first + 1 }}.sorted()
+        val medLH = if (sortedLH.isEmpty()) 48 else max(22, sortedLH[sortedLH.size / 2])
+        for ((y0, y1) in rawRanges) {{
+            val lh = y1 - y0 + 1
+            if (lh > (medLH * 2.15f).toInt()) {{
+                var curStart = y0
+                while (y1 - curStart + 1 > (medLH * 1.85f).toInt()) {{
+                    val searchA = curStart + (medLH * 0.70f).toInt()
+                    val searchB = min(y1 - 12, curStart + (medLH * 1.55f).toInt())
+                    if (searchB <= searchA) break
+                    var bestY = -1
+                    var minV = Int.MAX_VALUE
+                    for (yy in searchA..searchB) {{
+                        if (rowInk[yy] < minV) {{
+                            minV = rowInk[yy]
+                            bestY = yy
+                        }}
+                    }}
+                    if (bestY > curStart + 10) {{
+                        lineRanges.add(Pair(curStart, bestY))
+                        curStart = bestY + 1
+                    }} else break
+                }}
+                if (y1 - curStart >= 10) lineRanges.add(Pair(curStart, y1))
+            }} else {{
+                lineRanges.add(Pair(y0, y1))
+            }}
         }}
 
         // 4. Xử lý từng dòng: BFS tách nét -> tách dấu trên/dưới -> đối khớp 70 ký tự QĐ 1428
@@ -1899,10 +2176,10 @@ object OfflineTaiOcrEngine {{
                 val avgViet = sumViet / nC
 
                 // Phân loại từ:
-                // 1) Số (0-9): ưu tiên nếu điểm digit cao nhất và đủ rõ (>= 0.60)
-                val isNumber = avgDigit >= 0.60f && avgDigit >= avgTai - 0.01f && avgDigit >= avgViet - 0.01f
-                // 2) Chữ tiếng Việt: từ >= 2 ký tự có điểm tiếng Việt cao hơn chữ Thái rõ rệt (+0.045)
-                val isVietnamese = !isNumber && wComps.size >= 2 && avgViet >= 0.60f && avgViet > avgTai + 0.045f
+                // 1) Số (0-9): chỉ nhận là số khi điểm chữ số vượt trội rõ rệt so với chữ Thái (Global Softmax)
+                val isNumber = avgDigit >= 0.58f && avgDigit > avgTai + 0.08f && avgDigit >= avgViet
+                // 2) Chữ tiếng Việt: từ >= 2 ký tự có điểm tiếng Việt cao hơn chữ Thái rõ rệt (+0.05)
+                val isVietnamese = !isNumber && wComps.size >= 2 && avgViet >= 0.60f && avgViet > avgTai + 0.05f
 
                 if (isNumber) {{
                     val numStr = digitChars.joinToString("")
@@ -2013,8 +2290,11 @@ object OfflineTaiOcrEngine {{
         }}
         val maxC = counts.maxOrNull() ?: 1f
         val normScale = if (maxC > 0f) 1f / maxC else 1f
+        // Tự động tăng độ đậm cho nét bút bi viết tay mảnh để khớp chuẩn với mẫu chữ & mạng nơ-ron
+        val inkDensity = comp.area.toFloat() / max(1, cw * ch).toFloat()
+        val strokeGain = if (inkDensity < 0.24f && cw >= 8 && ch >= 8) 1.85f else 1.40f
         for (i in 0 until 256) {{
-            canvas[i] = min(1f, counts[i] * normScale * 1.4f)
+            canvas[i] = min(1f, counts[i] * normScale * strokeGain)
         }}
 
         // 3x3 Gaussian-like blur

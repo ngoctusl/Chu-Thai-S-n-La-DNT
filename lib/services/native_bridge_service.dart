@@ -28,11 +28,13 @@ class NativeBridgeService {
   static Future<List<double>> detectTextQuad(
     Uint8List imageBytes, {
     int quarterTurns = 0,
+    String mode = 'text',
   }) async {
     try {
       final res = await _channel.invokeMethod<dynamic>('detectTextQuad', {
         'imageBytes': imageBytes,
         'quarterTurns': quarterTurns,
+        'mode': mode,
       });
       if (res is List && res.length == 8) {
         return res.map((e) => (e as num).toDouble()).toList();
