@@ -13,7 +13,7 @@
    - Tích hợp sẵn bộ font **TaiSonLaQD1428** (Regular & Bold) được vector hóa trực tiếp từ 70 ký tự gốc trong tài liệu QĐ 1428/QĐ-UBND tỉnh Sơn La (2013), kèm bộ máy OCR và đọc phát âm 100% ngoại tuyến không cần API Key.
    - Nút xuất/chia sẻ trực tiếp file `.ttf` ra điện thoại kèm hướng dẫn cài đặt font hệ thống (Xiaomi/Redmi HyperOS/MIUI, Samsung, WPS/Word).
 4. **Bàn phím hệ thống Android (IME) — Gõ chữ Thái ở mọi nơi**:
-   - Tích hợp sẵn dịch vụ bàn phím Android `Bàn phím Chữ Thái Sơn La - DNT` (Kotlin `InputMethodService`), tự nạp font Tai Heritage Pro nên hiển thị sắc nét ngay cả trên máy chưa cài font hệ thống.
+   - Tích hợp sẵn dịch vụ bàn phím Android `Bàn phím Chữ Thái Sơn La - DNT` (Kotlin `InputMethodService`), tự nạp font TaiSonLaQD1428 (trích xuất từ tài liệu QĐ 1428/2013) nên hiển thị sắc nét ngay cả trên máy chưa cài font hệ thống.
    - Đủ 4 tầng phím: **Tổ thấp (24)**, **Tổ cao (24)**, **Nguyên âm May (19) + Thanh điệu + 5 Ký tự đặc biệt**, và **Số/Dấu câu**.
 5. **Tra cứu toàn văn Bộ chữ QĐ 1428/2013**:
    - Đầy đủ 24 cặp phụ âm, 19 nguyên âm (May), 5 ký tự đặc biệt, 8 thanh điệu, 8 phụ âm cuối và bảng hệ thống vần.

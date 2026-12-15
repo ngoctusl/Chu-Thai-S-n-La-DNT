@@ -77,7 +77,7 @@ class AppSettings {
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
-    // Tự động chuyển đổi các cấu hình font cũ (TaiHeritagePro/NotoSansTaiViet) sang font QĐ 1428 trích xuất từ tài liệu
+    // Luôn dùng bộ font TaiSonLaQD1428 trích xuất trực tiếp từ tài liệu QĐ 1428/2013
     final rawFont = (json['taiFontFamily'] ?? 'TaiSonLaQD1428').toString();
     final safeFont = (rawFont == 'TaiSonLaQD1428') ? rawFont : 'TaiSonLaQD1428';
     return AppSettings(

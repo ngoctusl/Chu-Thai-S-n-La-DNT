@@ -473,7 +473,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("    <title>Chu Thai Son La QD 1428 - DNT</title>")
             appendLine("    <designer>DNT</designer>")
             appendLine("    <author>DNT</author>")
-            appendLine("    <version>1.0.09</version>")
+            appendLine("    <version>1.0.10</version>")
             appendLine("    <uiVersion>14</uiVersion>")
             appendLine("    <description>Font Chu Thai Son La QD 1428/2013 + Tieng Viet co dau + So 0-9</description>")
             appendLine("</MIUI-Theme>")
@@ -535,8 +535,8 @@ class MainActivity : FlutterActivity() {{
         val moduleProp = buildString {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
-            appendLine("version=v1.0.09")
-            appendLine("versionCode=10")
+            appendLine("version=v1.0.10")
+            appendLine("versionCode=11")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -571,7 +571,6 @@ class MainActivity : FlutterActivity() {{
             addEntry("system/fonts/Roboto-Regular.ttf", regBytes)
             addEntry("system/fonts/Roboto-Bold.ttf", boldBytes)
             addEntry("system/fonts/Roboto-Medium.ttf", regBytes)
-            addEntry("system/fonts/NotoSansTaiViet-Regular.ttf", regBytes)
         }}
         val zipBytes = baos.toByteArray()
         val fileName = "TaiSonLaQD1428_Magisk_Module.zip"

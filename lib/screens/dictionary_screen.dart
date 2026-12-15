@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../data/tai_dam_dictionary.dart';
+import '../data/tai_sonla_dictionary.dart';
 import '../models/app_models.dart';
 import '../services/native_bridge_service.dart';
 import '../services/tai_speech_service.dart';
@@ -102,7 +102,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final allCategories = ['Tất cả', 'Từ địa phương tự thêm', ...TaiDamDictionary.categories.skip(1)];
+    final allCategories = ['Tất cả', 'Từ địa phương tự thêm', ...TaiSonLaDictionary.categories.skip(1)];
     final q = _query.trim().toLowerCase();
 
     final combined = <Map<String, dynamic>>[
@@ -114,7 +114,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
             'category': c.category,
             'isCustom': true,
           }),
-      ...TaiDamDictionary.entries.map((e) => {
+      ...TaiSonLaDictionary.entries.map((e) => {
             'id': '',
             'tai': e.tai,
             'roman': e.roman,

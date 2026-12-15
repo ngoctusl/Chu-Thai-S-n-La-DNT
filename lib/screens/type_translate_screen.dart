@@ -36,7 +36,7 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
     {'label': 'mương hau', 'val': '\uAAB9\uAAA3\uAA89 \uAAAC\uAAB9\uAAB1'},
     {'label': 'óc nóc', 'val': '\uAAAE\uAAAE\uAA80 \uAA99\uAAAE\uAA80'},
     {'label': 'pắt pa', 'val': '\uAA9C\uAAB0\uAA92 \uAA9C\uAAB1'},
-    {'label': 'Táy Đăm', 'val': '\uAABC\uAA95 \uAA92\uAABE'},
+    {'label': 'chữ Thái', 'val': '\uAA94\uAAB6 \uAABC\uAA95'},
     {'label': 'bóc ban', 'val': '\uAA9A\uAAAE\uAA80 \uAA9A\uAAB1\uAA99'},
   ];
 
@@ -46,7 +46,7 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
     {'label': 'bắt cá', 'val': 'bắt cá'},
     {'label': 'ăn cơm rồi', 'val': 'ăn cơm rồi'},
     {'label': 'cảm ơn', 'val': 'cảm ơn'},
-    {'label': 'người Thái Đen', 'val': 'người Thái Đen'},
+    {'label': 'người Thái Sơn La', 'val': 'người Thái Sơn La'},
   ];
 
   @override

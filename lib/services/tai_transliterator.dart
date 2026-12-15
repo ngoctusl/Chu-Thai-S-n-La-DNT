@@ -1,4 +1,4 @@
-import '../data/tai_dam_dictionary.dart';
+import '../data/tai_sonla_dictionary.dart';
 import '../models/app_models.dart';
 
 class SyllableAnalysis {
@@ -50,7 +50,7 @@ class TaiTransliterator {
 
   static Iterable<TaiDictEntry> get _allEntries sync* {
     yield* _customEntries;
-    yield* TaiDamDictionary.entries;
+    yield* TaiSonLaDictionary.entries;
   }
 
   /// Bỏ dấu thanh Mai siêng (꪿, ꫀ, ꫁, ꫂ) để hiển thị theo dạng chữ Thái cổ truyền thống
@@ -113,7 +113,7 @@ class TaiTransliterator {
   static bool _isToneMark(int cp) =>
       cp == 0xAABF || cp == 0xAAC0 || cp == 0xAAC1 || cp == 0xAAC2;
 
-  static bool _isTaiVietChar(int cp) => cp >= 0xAA80 && cp <= 0xAADF;
+  static bool _isTaiSonLaChar(int cp) => cp >= 0xAA80 && cp <= 0xAADF;
 
   /// Phiên âm toàn bộ đoạn văn bản chữ Thái Sơn La sang cách đọc tiếng Việt theo QĐ 1428/2013
   static String taiToRoman(String input) {
@@ -143,7 +143,7 @@ class TaiTransliterator {
       );
     }
 
-    final hasTai = trimmed.runes.any(_isTaiVietChar);
+    final hasTai = trimmed.runes.any(_isTaiSonLaChar);
     if (hasTai) {
       final syllables = analyzeText(trimmed);
       final romanFull = syllables.map((s) => s.roman).join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -307,87 +307,266 @@ class TaiTransliterator {
     return null;
   }
 
+  static bool _isSpecialSymbol(int cp) =>
+      cp == 0xAADB || cp == 0xAADC || cp == 0xAADD || cp == 0xAADE || cp == 0xAADF;
+
+  /// Xóa sạch mọi ký tự chữ Thái lạc (U+AA80..U+AADF) để đảm bảo phần phiên âm & dịch Việt
+  /// không bao giờ hiển thị ký tự thô hoặc rơi về font hệ thống khác.
+  static String _stripRawTaiChars(String s) =>
+      s.replaceAll(RegExp(r'[\uAA80-\uAADF]+'), '').trim();
+
+  /// Tách chuỗi chữ Thái viết liền không dấu cách (hoặc từ OCR) thành từng âm tiết QĐ 1428 hợp lệ.
+  /// Hỗ trợ đầy đủ cả 2 cách đặt dấu nguyên âm trên/dưới theo Trang 5–6 & Trang 11 QĐ 1428/2013:
+  /// - Trên/dưới phụ âm đầu (từ mở: bi, bu, bơ, bê...)
+  /// - Trên/dưới phụ âm cuối (từ khép: bin, bun, pắt, pắc, băng...)
+  static List<String> _segmentTaiWord(String rawWord) {
+    final cps = rawWord.runes.toList();
+    final out = <String>[];
+    int i = 0;
+
+    while (i < cps.length) {
+      final cp = cps[i];
+
+      // Ký tự đặc biệt Trang 4 QĐ 1428 (côn, nưng, xặm, ho hoi, koi koi)
+      if (_isSpecialSymbol(cp)) {
+        out.add(String.fromCharCode(cp));
+        i++;
+        continue;
+      }
+
+      // Ký tự không phải chữ Thái (số 0-9, dấu câu, chữ Latinh) -> gom thành 1 cụm riêng
+      if (!_isTaiSonLaChar(cp)) {
+        final buf = StringBuffer();
+        while (i < cps.length && !_isTaiSonLaChar(cps[i])) {
+          buf.writeCharCode(cps[i]);
+          i++;
+        }
+        final tok = buf.toString().trim();
+        if (tok.isNotEmpty) out.add(tok);
+        continue;
+      }
+
+      // Bắt đầu 1 âm tiết chữ Thái: [May đứng trước?] + [Phụ âm đầu]
+      final syl = <int>[];
+      int? preV;
+      if (_isPreposedVowel(cp)) {
+        // Nếu có may đứng trước nhưng phía sau không có phụ âm đầu -> bỏ dấu lạc (nhiễu OCR)
+        if (i + 1 >= cps.length || !_isConsonant(cps[i + 1])) {
+          i++;
+          continue;
+        }
+        preV = cp;
+        syl.add(cp);
+        i++;
+      }
+
+      if (i >= cps.length || !_isConsonant(cps[i])) {
+        // Dấu nguyên âm/thanh điệu lạc không có phụ âm đi kèm -> bỏ qua
+        i++;
+        continue;
+      }
+
+      // Phụ âm đầu (tô chính)
+      syl.add(cps[i]);
+      i++;
+
+      bool hasVowel = preV != null;
+      bool hasMedialW = false;
+
+      // Âm đệm giữa vŏ (ꪫ) theo Quy tắc 1.2 Trang 5 QĐ 1428 (VD: Quang, Khoan, Que, Hùy)
+      if (i < cps.length && cps[i] == 0xAAAB && i + 1 < cps.length) {
+        final next = cps[i + 1];
+        if (_isFollowingVowel(next) ||
+            _isCombiningVowel(next) ||
+            _isToneMark(next) ||
+            _finals.containsKey(next)) {
+          hasMedialW = true;
+          syl.add(cps[i]);
+          i++;
+        }
+      }
+
+      // Gom dấu thanh điệu & nguyên âm trên/dưới/sau gắn trực tiếp vào phụ âm đầu
+      while (i < cps.length) {
+        final cur = cps[i];
+        if (_isToneMark(cur)) {
+          syl.add(cur);
+          i++;
+        } else if (_isCombiningVowel(cur)) {
+          syl.add(cur);
+          hasVowel = true;
+          i++;
+        } else if (_isFollowingVowel(cur)) {
+          // May ca (ꪱ), may cua (ꪺ), may căn (ꪽ)
+          // Lưu ý: may cơ/kê/cau lọm có thể kết hợp preV=ꪹ + ꪱ (au)
+          if (hasVowel && !(preV == 0xAAB9 && cur == 0xAAB1)) break;
+          syl.add(cur);
+          hasVowel = true;
+          i++;
+        } else if (cur == 0xAAAE && !hasVowel && i + 1 < cps.length && _finals.containsKey(cps[i + 1])) {
+          // Quy tắc 2.5 Trang 6: May o (ꪯ) đứng giữa khi từ có 3 ký tự (bon, mon, óc)
+          syl.add(cur);
+          hasVowel = true;
+          i++;
+        } else {
+          break;
+        }
+      }
+
+      // Kiểm tra phụ âm cuối (8 phụ âm cuối chuẩn Trang 11–12 QĐ 1428)
+      // Không lấy phụ âm cuối nếu nguyên âm là may cay (ꪼ), may cau (ꪻ), may căn (ꪽ), hoặc may cau lọm (ꪹ...ꪱ)
+      final bool isClosedByVowel =
+          preV == 0xAABC || preV == 0xAABB || syl.contains(0xAABD) || (preV == 0xAAB9 && syl.contains(0xAAB1));
+
+      if (!isClosedByVowel && i < cps.length && _finals.containsKey(cps[i])) {
+        final cand = cps[i];
+        final next = (i + 1 < cps.length) ? cps[i + 1] : -1;
+
+        // Lookahead quyết định cand là phụ âm cuối của âm tiết này hay phụ âm đầu của âm tiết sau:
+        // - Nếu sau cand là may đứng sau (ꪱ/ꪺ/ꪽ) hoặc dấu thanh -> cand là phụ âm đầu của âm tiết sau!
+        // - Nếu sau cand là may trên/dưới (ꪲ/ꪸ/ꪳ/ꪴ/ꪰ/ꪷ/ꪾ):
+        //   + Nếu âm tiết hiện tại CHƯA có nguyên âm (hasVowel == false), thì may trên/dưới đó đang đặt
+        //     trên phụ âm cuối đúng chuẩn Trang 6 & Trang 11 QĐ 1428 (bin, bun, pắt, băng)!
+        //   + Nếu âm tiết hiện tại ĐÃ có nguyên âm (hasVowel == true), thì cand + may trên/dưới là âm tiết mới!
+        bool candStartsNext = false;
+        if (next != -1) {
+          if (_isFollowingVowel(next) || _isToneMark(next)) {
+            candStartsNext = true;
+          } else if (_isCombiningVowel(next) && hasVowel) {
+            candStartsNext = true;
+          } else if (next == 0xAAAE && i + 2 < cps.length && _finals.containsKey(cps[i + 2])) {
+            candStartsNext = true;
+          } else if (next == 0xAAAB && i + 2 < cps.length && (_isFollowingVowel(cps[i + 2]) || _isCombiningVowel(cps[i + 2]))) {
+            candStartsNext = true;
+          }
+        }
+
+        // Chỉ nhận phụ âm cuối khi đã có nguyên âm HOẶC sắp nhận nguyên âm trên/dưới ở chính phụ âm cuối này
+        final bool vowelOnFinal = !hasVowel && next != -1 && _isCombiningVowel(next);
+        if (!candStartsNext && (hasVowel || vowelOnFinal || hasMedialW)) {
+          syl.add(cand);
+          i++;
+          // Nếu may trên/dưới (ki, kia, cư, cu, cắt/cắc/căng) đặt trên phụ âm cuối theo Trang 6 & 11
+          if (vowelOnFinal && i < cps.length && _isCombiningVowel(cps[i])) {
+            syl.add(cps[i]);
+            hasVowel = true;
+            i++;
+          }
+          // Một số văn bản đặt dấu thanh ở cuối âm tiết
+          if (i < cps.length && _isToneMark(cps[i])) {
+            syl.add(cps[i]);
+            i++;
+          }
+        }
+      }
+
+      if (syl.isNotEmpty) {
+        out.add(String.fromCharCodes(syl));
+      }
+    }
+
+    return out;
+  }
+
   /// Phân tích chi tiết từng âm tiết chữ Thái Sơn La kèm cách đánh vần Trang 5 QĐ 1428/2013
   static List<SyllableAnalysis> analyzeText(String text) {
     final results = <SyllableAnalysis>[];
-    final words = text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
+    final rawTokens = text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
 
     String lastWordRoman = '';
-    for (final rawWord in words) {
-      if (!rawWord.runes.any(_isTaiVietChar)) {
+    for (final rawToken in rawTokens) {
+      if (!rawToken.runes.any(_isTaiSonLaChar)) {
         results.add(SyllableAnalysis(
-          tai: rawWord,
-          roman: rawWord,
+          tai: rawToken,
+          roman: rawToken,
           series: 'Khác',
           toneDesc: '',
           spelling: '',
-          vietGloss: rawWord,
+          vietGloss: rawToken,
         ));
         continue;
       }
 
-      if (rawWord == '\uAADB') {
-        lastWordRoman = 'côn';
-        results.add(const SyllableAnalysis(
-          tai: '\uAADB',
-          roman: 'côn',
-          series: 'Đặc biệt',
-          toneDesc: 'Viết tắt chữ "người"',
-          spelling: 'cô - nŏ - co lò côn',
-          vietGloss: 'người',
-        ));
-        continue;
-      }
-      if (rawWord == '\uAADC') {
-        lastWordRoman = 'nưng';
-        results.add(const SyllableAnalysis(
-          tai: '\uAADC',
-          roman: 'nưng',
-          series: 'Đặc biệt',
-          toneDesc: 'Viết tắt chữ "một"',
-          spelling: 'cư - ngŏ - nŏ lò nưng',
-          vietGloss: 'một',
-        ));
-        continue;
-      }
-      if (rawWord == '\uAADD') {
-        final rep = lastWordRoman.isNotEmpty ? lastWordRoman : 'xặm';
-        results.add(SyllableAnalysis(
-          tai: '\uAADD',
-          roman: rep,
-          series: 'Đặc biệt',
-          toneDesc: 'Nhắc lại từ trước',
-          spelling: 'nhắc lại: $rep',
-          vietGloss: '(lặp lại)',
-        ));
-        continue;
-      }
-      if (rawWord == '\uAADE') {
-        results.add(const SyllableAnalysis(
-          tai: '\uAADE',
-          roman: '[mở bài]',
-          series: 'Đặc biệt',
-          toneDesc: 'Ho hoi — mở đầu bài thơ/hát',
-          spelling: 'ký tự mở đầu bài thơ/hát',
-          vietGloss: '(mở đầu bài thơ/hát)',
-        ));
-        continue;
-      }
-      if (rawWord == '\uAADF') {
-        results.add(const SyllableAnalysis(
-          tai: '\uAADF',
-          roman: '[kết bài]',
-          series: 'Đặc biệt',
-          toneDesc: 'Koi koi — kết thúc bài thơ/hát',
-          spelling: 'ký tự kết thúc bài thơ/hát',
-          vietGloss: '(kết thúc bài thơ/hát)',
-        ));
-        continue;
-      }
+      // Tách từ dính liền thành từng âm tiết QĐ 1428 chuẩn
+      final syllables = _segmentTaiWord(rawToken);
+      for (final rawWord in syllables) {
+        if (!rawWord.runes.any(_isTaiSonLaChar)) {
+          results.add(SyllableAnalysis(
+            tai: rawWord,
+            roman: rawWord,
+            series: 'Khác',
+            toneDesc: '',
+            spelling: '',
+            vietGloss: rawWord,
+          ));
+          continue;
+        }
 
-      final parsed = _parseSingleSyllable(rawWord);
-      lastWordRoman = parsed.roman;
-      results.add(parsed);
+        if (rawWord == '\uAADB') {
+          lastWordRoman = 'côn';
+          results.add(const SyllableAnalysis(
+            tai: '\uAADB',
+            roman: 'côn',
+            series: 'Đặc biệt',
+            toneDesc: 'Viết tắt chữ "người"',
+            spelling: 'cô - nŏ - co lò côn',
+            vietGloss: 'người',
+          ));
+          continue;
+        }
+        if (rawWord == '\uAADC') {
+          lastWordRoman = 'nưng';
+          results.add(const SyllableAnalysis(
+            tai: '\uAADC',
+            roman: 'nưng',
+            series: 'Đặc biệt',
+            toneDesc: 'Viết tắt chữ "một"',
+            spelling: 'cư - ngŏ - nŏ lò nưng',
+            vietGloss: 'một',
+          ));
+          continue;
+        }
+        if (rawWord == '\uAADD') {
+          final rep = lastWordRoman.isNotEmpty ? lastWordRoman : 'xặm';
+          results.add(SyllableAnalysis(
+            tai: '\uAADD',
+            roman: rep,
+            series: 'Đặc biệt',
+            toneDesc: 'Nhắc lại từ trước',
+            spelling: 'nhắc lại: $rep',
+            vietGloss: '(lặp lại)',
+          ));
+          continue;
+        }
+        if (rawWord == '\uAADE') {
+          results.add(const SyllableAnalysis(
+            tai: '\uAADE',
+            roman: '[mở bài]',
+            series: 'Đặc biệt',
+            toneDesc: 'Ho hoi — mở đầu bài thơ/hát',
+            spelling: 'ký tự mở đầu bài thơ/hát',
+            vietGloss: '(mở đầu bài thơ/hát)',
+          ));
+          continue;
+        }
+        if (rawWord == '\uAADF') {
+          results.add(const SyllableAnalysis(
+            tai: '\uAADF',
+            roman: '[kết bài]',
+            series: 'Đặc biệt',
+            toneDesc: 'Koi koi — kết thúc bài thơ/hát',
+            spelling: 'ký tự kết thúc bài thơ/hát',
+            vietGloss: '(kết thúc bài thơ/hát)',
+          ));
+          continue;
+        }
+
+        final parsed = _parseSingleSyllable(rawWord);
+        if (parsed.roman.isNotEmpty) {
+          lastWordRoman = parsed.roman;
+          results.add(parsed);
+        }
+      }
     }
     return results;
   }
@@ -409,9 +588,10 @@ class TaiTransliterator {
     }
 
     if (initialCp == null) {
+      final safe = _stripRawTaiChars(word);
       return SyllableAnalysis(
         tai: word,
-        roman: word,
+        roman: safe,
         series: 'Khác',
         toneDesc: '',
       );
@@ -427,7 +607,7 @@ class TaiTransliterator {
     String? clusterSecondSpell;
     if (i < cps.length && cps[i] == 0xAAAB && (i + 1 < cps.length)) {
       final next = cps[i + 1];
-      if (_isFollowingVowel(next) || _isCombiningVowel(next) || _finals.containsKey(next)) {
+      if (_isFollowingVowel(next) || _isCombiningVowel(next) || _isToneMark(next) || _finals.containsKey(next)) {
         hasMedialW = true;
         i++;
       }
@@ -452,15 +632,15 @@ class TaiTransliterator {
     while (i < cps.length) {
       final cp = cps[i];
       if (_isToneMark(cp)) {
-        toneMark = cp;
+        toneMark ??= cp;
       } else if (_isCombiningVowel(cp)) {
-        combVowel = cp;
+        combVowel ??= cp;
       } else if (_isFollowingVowel(cp)) {
-        followVowel = cp;
+        followVowel ??= cp;
       } else if (cp == 0xAAAE && i < cps.length - 1 && followVowel == null && combVowel == null && preVowel == null) {
         followVowel = 0xAAAE;
       } else if (_finals.containsKey(cp)) {
-        finalCp = cp;
+        finalCp ??= cp;
       }
       i++;
     }
@@ -469,7 +649,7 @@ class TaiTransliterator {
     final String finalSpellName = finalCp != null ? (_finals[finalCp]?[1] ?? '') : '';
     final bool isDeadFinal = finalCp == 0xAA80 || finalCp == 0xAA9A || finalCp == 0xAA92;
 
-    // Xác định nguyên âm và tên gọi May để đánh vần (Trang 2–3 & Trang 5 QĐ 1428/2013)
+    // Xác định nguyên âm và tên gọi May chuẩn Trang 2–3 & Trang 5–6 QĐ 1428/2013
     String vowel = '';
     String maySpellName = '';
     if (preVowel == 0xAAB9 && combVowel == 0xAAB8) {
@@ -512,7 +692,11 @@ class TaiTransliterator {
       vowel = hasMedialW ? 'uy' : 'i';
       maySpellName = 'ki';
     } else if (combVowel == 0xAAB8) {
-      vowel = finalSound.isNotEmpty ? 'iê' : 'ia';
+      if (hasMedialW) {
+        vowel = finalSound.isNotEmpty ? 'uyê' : 'uya';
+      } else {
+        vowel = finalSound.isNotEmpty ? 'iê' : 'ia';
+      }
       maySpellName = 'kia';
     } else if (combVowel == 0xAABE) {
       vowel = finalSound.isEmpty ? 'ăm' : 'ă';
@@ -531,8 +715,16 @@ class TaiTransliterator {
       maySpellName = finalCp == 0xAA89
           ? 'căng'
           : (finalCp == 0xAA92 ? 'cắt' : 'cắc');
+    } else if (hasMedialW && finalCp == null) {
+      // Phụ âm + vŏ không có may -> âm o
+      vowel = 'o';
+      maySpellName = 'vŏ';
+    } else {
+      // Phụ âm đứng một mình theo bảng chữ cái QĐ 1428 (bo, co, đo, ho...)
+      vowel = 'o';
     }
 
+    // Điều chỉnh bán nguyên âm cuối vŏ (ꪫ) & dŏ (ꪥ) theo bảng vần Trang 5–6 & 11–16 QĐ 1428
     if (finalCp == 0xAAAB) {
       if (vowel == 'i' || vowel == 'iê' || vowel == 'ê' || vowel == 'e') {
         finalSound = vowel == 'e' ? 'o' : 'u';
@@ -541,9 +733,11 @@ class TaiTransliterator {
       }
     }
     if (finalCp == 0xAAA5 && (vowel == 'uy' || vowel == 'oe' || vowel == 'uê')) {
+      // Quy tắc Trang 5 (Que = ke - vŏ - dŏ - cŏ) & Trang 6 (Hùy = ki - vŏ - dŏ - hŏ)
       finalSound = '';
     }
 
+    // Quy tắc chính tả tiếng Việt cho cách đọc (c/k/q, ng/ngh)
     if (initialSound == 'c') {
       if (vowel.startsWith('oa') || vowel.startsWith('oe') || vowel.startsWith('uy') || vowel.startsWith('uê')) {
         initialSound = 'q';
@@ -609,17 +803,18 @@ class TaiTransliterator {
 
     final tonedVowel = _applyVietnameseTone(vowel, toneType);
     final onset = clusterSecond != null ? '$initialSound$clusterSecond' : initialSound;
-    final roman = '$onset$tonedVowel$finalSound';
+    final roman = _stripRawTaiChars('$onset$tonedVowel$finalSound');
 
     // Ghép cách đánh vần chuẩn Trang 5 QĐ 1428/2013:
-    // Nguyên âm (may) -> âm giữa (vŏ) -> phụ âm cuối -> phụ âm chính (tô) -> (dấu thanh) -> lò <tiếng>
+    // 1.1: Nguyên âm (may) - phụ âm cuối - phụ âm chính (tô) - (dấu thanh) lò <tiếng>
+    // 1.2: Nguyên âm (may) - phụ âm giữa (vŏ) - phụ âm cuối - phụ âm chính (tô) lò <tiếng>
     final spellParts = <String>[];
     if (maySpellName.isNotEmpty) spellParts.add(maySpellName);
-    if (hasMedialW) spellParts.add('vŏ');
+    if (hasMedialW && maySpellName != 'vŏ') spellParts.add('vŏ');
     if (finalSpellName.isNotEmpty) spellParts.add(finalSpellName);
-    if (toneSpell.isNotEmpty) spellParts.add(toneSpell);
     spellParts.add(initialSpellName);
     if (clusterSecondSpell != null) spellParts.add(clusterSecondSpell);
+    if (toneSpell.isNotEmpty) spellParts.add(toneSpell);
     final spelling = '${spellParts.join(' - ')} lò $roman';
 
     final gloss = lookupWordGloss(word, roman);
@@ -901,7 +1096,10 @@ class TaiTransliterator {
         if (s.vietGloss.isNotEmpty) {
           out.add(s.vietGloss.split(',').first.trim());
         } else {
-          out.add('[${s.roman}]');
+          final safeRoman = _stripRawTaiChars(s.roman);
+          if (safeRoman.isNotEmpty) {
+            out.add('[$safeRoman]');
+          }
         }
         idx++;
       }
