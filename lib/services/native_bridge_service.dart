@@ -24,6 +24,42 @@ class NativeBridgeService {
     }
   }
 
+  /// Tự động tìm vùng chứa chữ trong ảnh (trả về 8 tọa độ chuẩn hóa 4 góc TL, TR, BR, BL)
+  static Future<List<double>> detectTextQuad(
+    Uint8List imageBytes, {
+    int quarterTurns = 0,
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('detectTextQuad', {
+        'imageBytes': imageBytes,
+        'quarterTurns': quarterTurns,
+      });
+      if (res is List && res.length == 8) {
+        return res.map((e) => (e as num).toDouble()).toList();
+      }
+    } catch (_) {}
+    return const [0.06, 0.08, 0.94, 0.08, 0.94, 0.92, 0.06, 0.92];
+  }
+
+  /// Duỗi phẳng 4 góc phối cảnh (co góc) và làm sạch nền ô ly trước khi quét OCR
+  static Future<Uint8List> warpAndEnhanceDocument(
+    Uint8List imageBytes,
+    List<double> corners, {
+    int quarterTurns = 0,
+    bool enhance = true,
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<Uint8List>('warpAndEnhanceDocument', {
+        'imageBytes': imageBytes,
+        'corners': corners,
+        'quarterTurns': quarterTurns,
+        'enhance': enhance,
+      });
+      if (res != null && res.isNotEmpty) return res;
+    } catch (_) {}
+    return imageBytes;
+  }
+
   /// Lấy thông tin hãng máy và trạng thái cài đặt Chủ đề / zFont 3
   static Future<Map<String, dynamic>> getDeviceBrandInfo() async {
     try {

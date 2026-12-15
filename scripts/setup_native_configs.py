@@ -254,7 +254,10 @@ import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import kotlin.math.exp
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipEntry
@@ -279,6 +282,42 @@ class MainActivity : FlutterActivity() {{
                                     runOnUiThread {{ result.success(ocrMap) }}
                                 }} catch (e: Exception) {{
                                     runOnUiThread {{ result.error("OCR_ERR", e.message ?: "Lỗi OCR ngoại tuyến", null) }}
+                                }}
+                            }}.start()
+                        }}
+                    }}
+                    "detectTextQuad" -> {{
+                        val imageBytes = call.argument<ByteArray>("imageBytes")
+                        val quarterTurns = call.argument<Int>("quarterTurns") ?: 0
+                        if (imageBytes == null || imageBytes.isEmpty()) {{
+                            result.success(listOf(0.06, 0.08, 0.94, 0.08, 0.94, 0.92, 0.06, 0.92))
+                        }} else {{
+                            Thread {{
+                                try {{
+                                    val quad = OfflineTaiOcrEngine.detectTextQuad(imageBytes, quarterTurns)
+                                    runOnUiThread {{ result.success(quad) }}
+                                }} catch (_: Exception) {{
+                                    runOnUiThread {{ result.success(listOf(0.06, 0.08, 0.94, 0.08, 0.94, 0.92, 0.06, 0.92)) }}
+                                }}
+                            }}.start()
+                        }}
+                    }}
+                    "warpAndEnhanceDocument" -> {{
+                        val imageBytes = call.argument<ByteArray>("imageBytes")
+                        val cornersRaw = call.argument<List<Double>>("corners")
+                        val quarterTurns = call.argument<Int>("quarterTurns") ?: 0
+                        val enhance = call.argument<Boolean>("enhance") ?: true
+                        if (imageBytes == null || imageBytes.isEmpty() || cornersRaw == null || cornersRaw.size != 8) {{
+                            result.success(imageBytes)
+                        }} else {{
+                            Thread {{
+                                try {{
+                                    val outBytes = OfflineTaiOcrEngine.warpAndEnhanceDocument(
+                                        imageBytes, quarterTurns, cornersRaw, enhance
+                                    )
+                                    runOnUiThread {{ result.success(outBytes) }}
+                                }} catch (_: Exception) {{
+                                    runOnUiThread {{ result.success(imageBytes) }}
                                 }}
                             }}.start()
                         }}
@@ -473,7 +512,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("    <title>Chu Thai Son La QD 1428 - DNT</title>")
             appendLine("    <designer>DNT</designer>")
             appendLine("    <author>DNT</author>")
-            appendLine("    <version>1.0.10</version>")
+            appendLine("    <version>1.0.12</version>")
             appendLine("    <uiVersion>14</uiVersion>")
             appendLine("    <description>Font Chu Thai Son La QD 1428/2013 + Tieng Viet co dau + So 0-9</description>")
             appendLine("</MIUI-Theme>")
@@ -535,8 +574,8 @@ class MainActivity : FlutterActivity() {{
         val moduleProp = buildString {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
-            appendLine("version=v1.0.10")
-            appendLine("versionCode=11")
+            appendLine("version=v1.0.12")
+            appendLine("versionCode=13")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -1043,6 +1082,11 @@ class TaiSonLaInputMethodService : InputMethodService() {{
 import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import java.io.ByteArrayOutputStream
 import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -1088,6 +1132,142 @@ object OfflineTaiOcrEngine {{
         val cy: Float get() = (y0 + y1) * 0.5f
     }}
 
+    private class HwNnModel(
+        val dIn: Int,
+        val dHid: Int,
+        val dOut: Int,
+        val cps: IntArray,
+        val roles: ByteArray,
+        val sW1: Float,
+        val sW2: Float,
+        val b1: FloatArray,
+        val b2: FloatArray,
+        val qW1: ByteArray,
+        val qW2: ByteArray
+    )
+
+    @Volatile
+    private var cachedHwNn: HwNnModel? = null
+
+    private fun loadHwNn(assets: AssetManager): HwNnModel? {{
+        cachedHwNn?.let {{ return it }}
+        synchronized(this) {{
+            cachedHwNn?.let {{ return it }}
+            return try {{
+                DataInputStream(BufferedInputStream(assets.open("flutter_assets/assets/ocr/tai_sonla_hw_nn.bin"))).use {{ dis ->
+                    val m0 = dis.readByte().toInt()
+                    val m1 = dis.readByte().toInt()
+                    val m2 = dis.readByte().toInt()
+                    val m3 = dis.readByte().toInt()
+                    if (m0 != 'T'.code || m1 != 'H'.code || m2 != 'W'.code || m3 != '1'.code) return null
+                    val dIn = dis.readInt()
+                    val dHid = dis.readInt()
+                    val dOut = dis.readInt()
+                    val cps = IntArray(dOut)
+                    val roles = ByteArray(dOut)
+                    for (i in 0 until dOut) {{
+                        cps[i] = dis.readInt()
+                        roles[i] = dis.readByte()
+                    }}
+                    val sW1 = dis.readFloat()
+                    val sW2 = dis.readFloat()
+                    val b1 = FloatArray(dHid) {{ dis.readFloat() }}
+                    val b2 = FloatArray(dOut) {{ dis.readFloat() }}
+                    val qW1 = ByteArray(dIn * dHid)
+                    dis.readFully(qW1)
+                    val qW2 = ByteArray(dHid * dOut)
+                    dis.readFully(qW2)
+                    HwNnModel(dIn, dHid, dOut, cps, roles, sW1, sW2, b1, b2, qW1, qW2).also {{
+                        cachedHwNn = it
+                    }}
+                }}
+            }} catch (_: Exception) {{
+                null
+            }}
+        }}
+    }}
+
+    private fun roleNameToCode(role: String): Int = when (role) {{
+        "base" -> 0
+        "special" -> 1
+        "above" -> 2
+        "below" -> 3
+        "tone" -> 4
+        "digit" -> 5
+        else -> -1
+    }}
+
+    private fun predictHwNn(
+        model: HwNnModel,
+        feat: FloatArray,
+        allowedRoles: Set<String>
+    ): Pair<String?, Float> {{
+        if (feat.size != model.dIn) return Pair(null, 0f)
+        val allowedCodes = BooleanArray(6)
+        for (r in allowedRoles) {{
+            val c = roleNameToCode(r)
+            if (c in 0..5) allowedCodes[c] = true
+        }}
+
+        val dIn = model.dIn
+        val dHid = model.dHid
+        val dOut = model.dOut
+        val hid = FloatArray(dHid)
+        val qW1 = model.qW1
+        val sW1 = model.sW1
+        for (j in 0 until dHid) hid[j] = model.b1[j]
+        for (i in 0 until dIn) {{
+            val xv = feat[i]
+            if (xv == 0f) continue
+            val scaledX = xv * sW1
+            val rowOff = i * dHid
+            for (j in 0 until dHid) {{
+                hid[j] += scaledX * qW1[rowOff + j]
+            }}
+        }}
+        for (j in 0 until dHid) {{
+            if (hid[j] < 0f) hid[j] = 0f
+        }}
+
+        val logits = FloatArray(dOut)
+        val qW2 = model.qW2
+        val sW2 = model.sW2
+        for (k in 0 until dOut) logits[k] = model.b2[k]
+        for (j in 0 until dHid) {{
+            val hv = hid[j]
+            if (hv <= 0f) continue
+            val scaledH = hv * sW2
+            val rowOff = j * dOut
+            for (k in 0 until dOut) {{
+                logits[k] += scaledH * qW2[rowOff + k]
+            }}
+        }}
+
+        var maxLogit = Float.NEGATIVE_INFINITY
+        var bestIdx = -1
+        for (k in 0 until dOut) {{
+            val rc = model.roles[k].toInt()
+            if (rc in 0..5 && allowedCodes[rc]) {{
+                if (logits[k] > maxLogit) {{
+                    maxLogit = logits[k]
+                    bestIdx = k
+                }}
+            }}
+        }}
+        if (bestIdx < 0) return Pair(null, 0f)
+
+        var sumExp = 0.0
+        for (k in 0 until dOut) {{
+            val rc = model.roles[k].toInt()
+            if (rc in 0..5 && allowedCodes[rc]) {{
+                sumExp += exp((logits[k] - maxLogit).toDouble())
+            }}
+        }}
+        val prob = if (sumExp > 1e-9) (1.0 / sumExp).toFloat() else 0f
+        val ch = String(Character.toChars(model.cps[bestIdx]))
+        return Pair(ch, prob)
+    }}
+
     @Volatile
     private var cachedTemplates: List<GlyphTemplate>? = null
 
@@ -1124,8 +1304,227 @@ object OfflineTaiOcrEngine {{
         }}
     }}
 
+    private fun rotateBitmap(src: Bitmap, quarterTurns: Int): Bitmap {{
+        val q = ((quarterTurns % 4) + 4) % 4
+        if (q == 0) return src
+        val m = Matrix()
+        m.postRotate(q * 90f)
+        val out = Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+        if (out != src) src.recycle()
+        return out
+    }}
+
+    /**
+     * Tự động tìm vùng chứa chữ viết/in trong ảnh (bỏ lề bàn, bỏ đường kẻ ô ly xanh nhạt)
+     * Trả về 8 tọa độ chuẩn hóa [tlX, tlY, trX, trY, brX, brY, blX, blY].
+     */
+    fun detectTextQuad(imageBytes: ByteArray, quarterTurns: Int): List<Double> {{
+        val raw = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+            ?: return listOf(0.06, 0.08, 0.94, 0.08, 0.94, 0.92, 0.06, 0.92)
+        val rot = rotateBitmap(raw, quarterTurns)
+        val targetMax = 380
+        val sc = min(1f, min(targetMax.toFloat() / max(1, rot.width), targetMax.toFloat() / max(1, rot.height)))
+        val sw = max(24, (rot.width * sc).toInt())
+        val sh = max(24, (rot.height * sc).toInt())
+        val small = Bitmap.createScaledBitmap(rot, sw, sh, true)
+        if (small != rot) rot.recycle()
+
+        val px = IntArray(sw * sh)
+        small.getPixels(px, 0, sw, 0, 0, sw, sh)
+        small.recycle()
+
+        val gray = IntArray(sw * sh)
+        val integ = LongArray((sw + 1) * (sh + 1))
+        for (y in 0 until sh) {{
+            var rowSum = 0L
+            val yOff = y * sw
+            val iyOff = (y + 1) * (sw + 1)
+            val iyPrev = y * (sw + 1)
+            for (x in 0 until sw) {{
+                val p = px[yOff + x]
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                val lum = (299 * r + 587 * g + 114 * b) / 1000
+                gray[yOff + x] = lum
+                rowSum += lum
+                integ[iyOff + x + 1] = integ[iyPrev + x + 1] + rowSum
+            }}
+        }}
+
+        val rowInk = IntArray(sh)
+        val colInk = IntArray(sw)
+        val rad = max(8, min(sw, sh) / 20)
+        // Bỏ qua 3% viền mép ngoài dễ dính bóng bàn / viền ảnh chụp
+        val mx = max(2, (sw * 0.03f).toInt())
+        val my = max(2, (sh * 0.03f).toInt())
+        for (y in my until sh - my) {{
+            val y1 = max(0, y - rad)
+            val y2 = min(sh - 1, y + rad)
+            val yOff = y * sw
+            for (x in mx until sw - mx) {{
+                val p = px[yOff + x]
+                val r = (p shr 16) and 0xFF
+                val b = p and 0xFF
+                val lum = gray[yOff + x]
+                // Bỏ qua đường kẻ ô ly xanh nhạt của vở học sinh
+                if (lum > 130 && (b - r) > 12) continue
+                val x1 = max(0, x - rad)
+                val x2 = min(sw - 1, x + rad)
+                val cnt = (x2 - x1 + 1) * (y2 - y1 + 1)
+                val sum = integ[(y2 + 1) * (sw + 1) + (x2 + 1)] -
+                    integ[y1 * (sw + 1) + (x2 + 1)] -
+                    integ[(y2 + 1) * (sw + 1) + x1] +
+                    integ[y1 * (sw + 1) + x1]
+                val localMean = sum.toFloat() / cnt
+                if (lum < localMean * 0.83f && (localMean - lum) >= 18f && lum < 185) {{
+                    rowInk[y]++
+                    colInk[x]++
+                }}
+            }}
+        }}
+
+        val rowThresh = max(3, (sw * 0.012f).toInt())
+        val colThresh = max(3, (sh * 0.012f).toInt())
+        var topY = my
+        var botY = sh - my - 1
+        var leftX = mx
+        var rightX = sw - mx - 1
+
+        while (topY < botY && rowInk[topY] < rowThresh) topY++
+        while (botY > topY && rowInk[botY] < rowThresh) botY--
+        while (leftX < rightX && colInk[leftX] < colThresh) leftX++
+        while (rightX > leftX && colInk[rightX] < colThresh) rightX--
+
+        if ((rightX - leftX) < sw * 0.15f || (botY - topY) < sh * 0.08f) {{
+            return listOf(0.06, 0.08, 0.94, 0.08, 0.94, 0.92, 0.06, 0.92)
+        }}
+
+        val padX = 0.035
+        val padY = 0.035
+        val l = (leftX.toDouble() / sw - padX).coerceIn(0.01, 0.45)
+        val r = (rightX.toDouble() / sw + padX).coerceIn(0.55, 0.99)
+        val t = (topY.toDouble() / sh - padY).coerceIn(0.01, 0.45)
+        val b = (botY.toDouble() / sh + padY).coerceIn(0.55, 0.99)
+        return listOf(l, t, r, t, r, b, l, b)
+    }}
+
+    /**
+     * Duỗi thẳng phối cảnh 4 góc (Matrix.setPolyToPoly) + tăng tương phản & xóa nền ô ly nhạt.
+     */
+    fun warpAndEnhanceDocument(
+        imageBytes: ByteArray,
+        quarterTurns: Int,
+        corners: List<Double>,
+        enhance: Boolean
+    ): ByteArray {{
+        val raw = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+            ?: return imageBytes
+        val rot = rotateBitmap(raw, quarterTurns)
+        val rw = rot.width.toFloat()
+        val rh = rot.height.toFloat()
+
+        val x0 = (corners[0].toFloat() * rw).coerceIn(0f, rw)
+        val y0 = (corners[1].toFloat() * rh).coerceIn(0f, rh)
+        val x1 = (corners[2].toFloat() * rw).coerceIn(0f, rw)
+        val y1 = (corners[3].toFloat() * rh).coerceIn(0f, rh)
+        val x2 = (corners[4].toFloat() * rw).coerceIn(0f, rw)
+        val y2 = (corners[5].toFloat() * rh).coerceIn(0f, rh)
+        val x3 = (corners[6].toFloat() * rw).coerceIn(0f, rw)
+        val y3 = (corners[7].toFloat() * rh).coerceIn(0f, rh)
+
+        val topW = sqrt(((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)).toDouble()).toFloat()
+        val botW = sqrt(((x2 - x3) * (x2 - x3) + (y2 - y3) * (y2 - y3)).toDouble()).toFloat()
+        val leftH = sqrt(((x3 - x0) * (x3 - x0) + (y3 - y0) * (y3 - y0)).toDouble()).toFloat()
+        val rightH = sqrt(((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1)).toDouble()).toFloat()
+
+        var outW = max(64, max(topW, botW).toInt())
+        var outH = max(64, max(leftH, rightH).toInt())
+        val maxSide = 1400
+        if (outW > maxSide || outH > maxSide) {{
+            val s = min(maxSide.toFloat() / outW, maxSide.toFloat() / outH)
+            outW = max(64, (outW * s).toInt())
+            outH = max(64, (outH * s).toInt())
+        }}
+
+        val srcPts = floatArrayOf(x0, y0, x1, y1, x2, y2, x3, y3)
+        val dstPts = floatArrayOf(0f, 0f, outW.toFloat(), 0f, outW.toFloat(), outH.toFloat(), 0f, outH.toFloat())
+        val matrix = Matrix()
+        matrix.setPolyToPoly(srcPts, 0, dstPts, 0, 4)
+
+        val warped = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(warped)
+        canvas.drawColor(Color.WHITE)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(rot, matrix, paint)
+        rot.recycle()
+
+        if (enhance) {{
+            val px = IntArray(outW * outH)
+            warped.getPixels(px, 0, outW, 0, 0, outW, outH)
+            val gray = IntArray(outW * outH)
+            val integ = LongArray((outW + 1) * (outH + 1))
+            for (y in 0 until outH) {{
+                var rowSum = 0L
+                val yOff = y * outW
+                val iyOff = (y + 1) * (outW + 1)
+                val iyPrev = y * (outW + 1)
+                for (x in 0 until outW) {{
+                    val p = px[yOff + x]
+                    val r = (p shr 16) and 0xFF
+                    val g = (p shr 8) and 0xFF
+                    val b = p and 0xFF
+                    val lum = (299 * r + 587 * g + 114 * b) / 1000
+                    gray[yOff + x] = lum
+                    rowSum += lum
+                    integ[iyOff + x + 1] = integ[iyPrev + x + 1] + rowSum
+                }}
+            }}
+            val rad = max(14, min(outW, outH) / 24)
+            for (y in 0 until outH) {{
+                val y1b = max(0, y - rad)
+                val y2b = min(outH - 1, y + rad)
+                val yOff = y * outW
+                for (x in 0 until outW) {{
+                    val p = px[yOff + x]
+                    val r = (p shr 16) and 0xFF
+                    val b = p and 0xFF
+                    val lum = gray[yOff + x]
+                    // Xóa đường kẻ ô ly xanh nhạt trên vở
+                    if (lum > 130 && (b - r) > 12) {{
+                        px[yOff + x] = Color.WHITE
+                        continue
+                    }}
+                    val x1b = max(0, x - rad)
+                    val x2b = min(outW - 1, x + rad)
+                    val cnt = (x2b - x1b + 1) * (y2b - y1b + 1)
+                    val sum = integ[(y2b + 1) * (outW + 1) + (x2b + 1)] -
+                        integ[y1b * (outW + 1) + (x2b + 1)] -
+                        integ[(y2b + 1) * (outW + 1) + x1b] +
+                        integ[y1b * (outW + 1) + x1b]
+                    val localMean = max(1f, sum.toFloat() / cnt)
+                    val norm = ((lum / localMean) * 255f).toInt().coerceIn(0, 255)
+                    // Nền giấy sáng -> trắng tinh; nét chữ tối -> tăng độ sắc nét
+                    val outV = when {{
+                        norm >= 218 -> 255
+                        norm <= 135 -> (norm * 0.45f).toInt().coerceIn(0, 255)
+                        else -> ((norm - 135) * 255 / 83).coerceIn(0, 255)
+                    }}
+                    px[yOff + x] = Color.rgb(outV, outV, outV)
+                }}
+            }}
+            warped.setPixels(px, 0, outW, 0, 0, outW, outH)
+        }}
+
+        val baos = ByteArrayOutputStream()
+        warped.compress(Bitmap.CompressFormat.PNG, 95, baos)
+        warped.recycle()
+        return baos.toByteArray()
+    }}
+
     fun recognize(assets: AssetManager, imageBytes: ByteArray): Map<String, Any> {{
         val templates = loadTemplates(assets)
+        val hwNn = loadHwNn(assets)
         val rawBmp = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
             ?: throw IllegalArgumentException("Không giải mã được dữ liệu ảnh")
 
@@ -1169,12 +1568,17 @@ object OfflineTaiOcrEngine {{
 
         val bw = ByteArray(w * h)
         val rad = max(12, min(w, h) / 26)
-        val tFactor = 0.86f
+        val tFactor = 0.83f
         for (y in 0 until h) {{
             val y1 = max(0, y - rad)
             val y2 = min(h - 1, y + rad)
             val yOff = y * w
             for (x in 0 until w) {{
+                val p = pixels[yOff + x]
+                val r = (p shr 16) and 0xFF
+                val b = p and 0xFF
+                val lum = gray[yOff + x]
+                if (lum > 130 && (b - r) > 12) continue
                 val x1 = max(0, x - rad)
                 val x2 = min(w - 1, x + rad)
                 val cnt = (x2 - x1 + 1) * (y2 - y1 + 1)
@@ -1183,8 +1587,8 @@ object OfflineTaiOcrEngine {{
                     integ[(y2 + 1) * (w + 1) + x1] +
                     integ[y1 * (w + 1) + x1]
                 val localMean = sum.toFloat() / cnt
-                // Chỉ giữ nét mực tối rõ hơn nền cục bộ & loại nền sáng
-                if (gray[yOff + x] < localMean * tFactor && gray[yOff + x] < 195) {{
+                // Chỉ giữ nét mực tối rõ hơn nền cục bộ & bỏ đường kẻ ô ly mờ
+                if (lum < localMean * tFactor && (localMean - lum) >= 18f && lum < 185) {{
                     bw[yOff + x] = 1
                 }}
             }}
@@ -1234,6 +1638,20 @@ object OfflineTaiOcrEngine {{
                 }}
             }}
         }}
+
+        // 2b. Nối liền nét bút bi bị đứt 1px do đường kẻ ô ly (1px morphological closing)
+        val bridged = bw.copyOf()
+        for (y in 1 until h - 1) {{
+            val off = y * w
+            for (x in 1 until w - 1) {{
+                if (bw[off + x].toInt() == 0) {{
+                    val lr = bw[off + x - 1].toInt() == 1 && bw[off + x + 1].toInt() == 1
+                    val tb = bw[(y - 1) * w + x].toInt() == 1 && bw[(y + 1) * w + x].toInt() == 1
+                    if (lr || tb) bridged[off + x] = 1
+                }}
+            }}
+        }}
+        System.arraycopy(bridged, 0, bw, 0, bw.size)
 
         // 3. Tách dòng văn bản theo hình chiếu ngang
         val lineRanges = ArrayList<Pair<Int, Int>>()
@@ -1318,7 +1736,7 @@ object OfflineTaiOcrEngine {{
                         }}
                         val cw = maxX - minX + 1
                         val ch = maxY - minY + 1
-                        if (pix.size >= 10 && cw < w * 0.40f && ch >= 4) {{
+                        if (pix.size >= 16 && cw < w * 0.35f && ch >= 5) {{
                             comps.add(Comp(minX, minY, maxX, maxY, pix.size, pix))
                         }}
                     }}
@@ -1377,6 +1795,57 @@ object OfflineTaiOcrEngine {{
                 merged.add(c)
             }}
 
+            // Tách đôi ký tự viết tay bị dính liền nhau theo thung lũng mật độ nét dọc
+            val splitMerged = ArrayList<Comp>()
+            for (c in merged) {{
+                if (c.w > (medH * 1.42f).toInt() && c.w.toFloat() / max(1, c.h) > 1.35f) {{
+                    val colHist = IntArray(c.w)
+                    for (pIdx in c.pixels) {{
+                        val lx = (pIdx % w) - c.x0
+                        if (lx in 0 until c.w) colHist[lx]++
+                    }}
+                    val sFrom = (c.w * 0.30f).toInt().coerceAtLeast(2)
+                    val sTo = (c.w * 0.70f).toInt().coerceAtMost(c.w - 3)
+                    var bestX = -1
+                    var minInk = Int.MAX_VALUE
+                    for (lx in sFrom..sTo) {{
+                        if (colHist[lx] < minInk) {{
+                            minInk = colHist[lx]
+                            bestX = lx
+                        }}
+                    }}
+                    val avgInk = c.area.toFloat() / max(1, c.w)
+                    if (bestX > 0 && minInk <= max(2, (avgInk * 0.40f).toInt())) {{
+                        val cutX = c.x0 + bestX
+                        val pLeft = ArrayList<Int>()
+                        val pRight = ArrayList<Int>()
+                        var lx0 = Int.MAX_VALUE; var lx1 = -1; var ly0 = Int.MAX_VALUE; var ly1 = -1
+                        var rx0 = Int.MAX_VALUE; var rx1 = -1; var ry0 = Int.MAX_VALUE; var ry1 = -1
+                        for (pIdx in c.pixels) {{
+                            val px = pIdx % w
+                            val py = pIdx / w
+                            if (px < cutX) {{
+                                pLeft.add(pIdx)
+                                if (px < lx0) lx0 = px; if (px > lx1) lx1 = px
+                                if (py < ly0) ly0 = py; if (py > ly1) ly1 = py
+                            }} else if (px > cutX) {{
+                                pRight.add(pIdx)
+                                if (px < rx0) rx0 = px; if (px > rx1) rx1 = px
+                                if (py < ry0) ry0 = py; if (py > ry1) ry1 = py
+                            }}
+                        }}
+                        if (pLeft.size >= 14 && pRight.size >= 14) {{
+                            splitMerged.add(Comp(lx0, ly0, lx1, ly1, pLeft.size, pLeft))
+                            splitMerged.add(Comp(rx0, ry0, rx1, ry1, pRight.size, pRight))
+                            continue
+                        }}
+                    }}
+                }}
+                splitMerged.add(c)
+            }}
+            merged.clear()
+            merged.addAll(splitMerged)
+
             // Tính khoảng cách từ để chèn dấu cách chính xác
             val gaps = ArrayList<Int>()
             for (i in 1 until merged.size) {{
@@ -1404,6 +1873,7 @@ object OfflineTaiOcrEngine {{
             for (wIdx in words.indices) {{
                 val wComps = words[wIdx]
                 val taiChars = ArrayList<String>()
+                val taiScores = ArrayList<Float>()
                 val digitChars = ArrayList<String>()
                 val vietChars = ArrayList<String>()
                 var sumTai = 0f
@@ -1411,12 +1881,13 @@ object OfflineTaiOcrEngine {{
                 var sumViet = 0f
 
                 for (c in wComps) {{
-                    val (chT, scT) = matchComp(c, w, templates, setOf("base", "special"))
-                    val (chD, scD) = matchComp(c, w, templates, setOf("digit"))
-                    val (chV, scV) = matchComp(c, w, templates, setOf("viet"))
-                    taiChars.add(chT ?: "")
-                    digitChars.add(chD ?: "")
-                    vietChars.add(chV ?: "")
+                    val (chT, scT) = matchComp(c, w, templates, hwNn, setOf("base", "special"))
+                    val (chD, scD) = matchComp(c, w, templates, hwNn, setOf("digit"))
+                    val (chV, scV) = matchComp(c, w, templates, null, setOf("viet"))
+                    taiChars.add(if (scT >= 0.46f) (chT ?: "") else "")
+                    taiScores.add(max(0f, scT))
+                    digitChars.add(if (scD >= 0.50f) (chD ?: "") else "")
+                    vietChars.add(if (scV >= 0.50f) (chV ?: "") else "")
                     sumTai += max(0f, scT)
                     sumDigit += max(0f, scD)
                     sumViet += max(0f, scV)
@@ -1457,13 +1928,13 @@ object OfflineTaiOcrEngine {{
                         if (chBase.isNotEmpty()) {{
                             wordSb.append(chBase)
                             totalGlyphs++
-                            totalScore += avgTai
+                            totalScore += taiScores[j]
 
                             val myAbove = aboveMarks.filter {{ m ->
-                                m.cx >= c.x0 - medH * 0.25f && m.cx <= c.x1 + medH * 0.25f
+                                m.cx >= c.x0 - medH * 0.30f && m.cx <= c.x1 + medH * 0.34f
                             }}.sortedByDescending {{ it.cy }}
                             for (m in myAbove) {{
-                                val (chA, scA) = matchComp(m, w, templates, setOf("above", "tone"))
+                                val (chA, scA) = matchComp(m, w, templates, hwNn, setOf("above", "tone"))
                                 if (chA != null && scA >= 0.48f) {{
                                     wordSb.append(chA)
                                     totalGlyphs++
@@ -1472,10 +1943,10 @@ object OfflineTaiOcrEngine {{
                             }}
 
                             val myBelow = belowMarks.filter {{ m ->
-                                m.cx >= c.x0 - medH * 0.25f && m.cx <= c.x1 + medH * 0.25f
+                                m.cx >= c.x0 - medH * 0.30f && m.cx <= c.x1 + medH * 0.34f
                             }}
                             if (myBelow.isNotEmpty()) {{
-                                val (chB, scB) = matchComp(myBelow.first(), w, templates, setOf("below"))
+                                val (chB, scB) = matchComp(myBelow.first(), w, templates, hwNn, setOf("below"))
                                 if (chB != null && scB >= 0.45f) {{
                                     wordSb.append(chB)
                                     totalGlyphs++
@@ -1517,6 +1988,7 @@ object OfflineTaiOcrEngine {{
         comp: Comp,
         imgW: Int,
         templates: List<GlyphTemplate>,
+        hwNn: HwNnModel?,
         allowedRoles: Set<String>
     ): Pair<String?, Float> {{
         val cw = comp.w
@@ -1566,6 +2038,26 @@ object OfflineTaiOcrEngine {{
             }}
         }}
 
+        // Hình chiếu ngang & dọc (16+16) cho mạng nơ-ron chữ viết tay
+        val hProj = FloatArray(16)
+        val vProj = FloatArray(16)
+        var hpMax = 0f
+        var vpMax = 0f
+        for (y in 0 until 16) {{
+            var rs = 0f
+            for (x in 0 until 16) rs += blur[y * 16 + x]
+            hProj[y] = rs / 16f
+            if (hProj[y] > hpMax) hpMax = hProj[y]
+        }}
+        for (x in 0 until 16) {{
+            var cs = 0f
+            for (y in 0 until 16) cs += blur[y * 16 + x]
+            vProj[x] = cs / 16f
+            if (vProj[x] > vpMax) vpMax = vProj[x]
+        }}
+        if (hpMax > 1e-6f) for (i in 0 until 16) hProj[i] /= hpMax
+        if (vpMax > 1e-6f) for (i in 0 until 16) vProj[i] /= vpMax
+
         // L2 normalize grid
         var gNorm = 0f
         for (v in blur) gNorm += v * v
@@ -1612,6 +2104,24 @@ object OfflineTaiOcrEngine {{
                 if (score > bestScore) {{
                     bestScore = score
                     bestCh = tpl.ch
+                }}
+            }}
+        }}
+        // Kết hợp (Ensemble) Mạng nơ-ron viết tay (THW1 int8) + Đối khớp HOG/lưới
+        if (hwNn != null) {{
+            val feat = FloatArray(354)
+            System.arraycopy(blur, 0, feat, 0, 256)
+            System.arraycopy(hog, 0, feat, 256, 64)
+            System.arraycopy(hProj, 0, feat, 320, 16)
+            System.arraycopy(vProj, 0, feat, 336, 16)
+            feat[352] = aspect.coerceIn(0.2f, 3.0f) / 3.0f
+            feat[353] = comp.area.toFloat() / max(1, cw * ch).toFloat()
+            val (nnCh, nnProb) = predictHwNn(hwNn, feat, allowedRoles)
+            if (nnCh != null) {{
+                if (nnCh == bestCh) {{
+                    return Pair(nnCh, (0.60f * nnProb + 0.40f * max(0f, bestScore)).coerceIn(0f, 0.99f))
+                }} else if (nnProb >= 0.58f && nnProb > bestScore + 0.06f) {{
+                    return Pair(nnCh, (0.72f * nnProb + 0.28f * max(0f, bestScore)).coerceIn(0f, 0.99f))
                 }}
             }}
         }}
