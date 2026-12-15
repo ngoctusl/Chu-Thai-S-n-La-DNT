@@ -62,6 +62,7 @@ class TaiSonLaDictionary {
   static final Map<String, TaiDictEntry> _byRomanExact = {};
   static final Map<String, TaiDictEntry> _byRomanToneFree = {};
   static final Map<String, TaiDictEntry> _byRomanPhonetic = {};
+  static final Map<String, TaiDictEntry> _byRomanBridge = {};
   static final Map<String, TaiDictEntry> _byVietExact = {};
   static final Map<String, TaiDictEntry> _byVietNorm = {};
   static final Map<String, TaiDictEntry> _byVietCore = {};
@@ -81,6 +82,7 @@ class TaiSonLaDictionary {
       _byRomanExact.clear();
       _byRomanToneFree.clear();
       _byRomanPhonetic.clear();
+      _byRomanBridge.clear();
       _byVietExact.clear();
       _byVietNorm.clear();
       _byVietCore.clear();
@@ -106,6 +108,8 @@ class TaiSonLaDictionary {
         _byRomanToneFree.putIfAbsent(rTf, () => entry);
         final rPh = normalizePhonetic(rKey);
         _byRomanPhonetic.putIfAbsent(rPh, () => entry);
+        final rBr = normalizeBridge(rKey);
+        _byRomanBridge.putIfAbsent(rBr, () => entry);
         if (entry.wordCount > 0) {
           _byWordCount.putIfAbsent(entry.wordCount, () => <TaiDictEntry>[]).add(entry);
         }
@@ -143,6 +147,7 @@ class TaiSonLaDictionary {
   static TaiDictEntry? lookupRomanExact(String rLower) => _byRomanExact[rLower];
   static TaiDictEntry? lookupRomanToneFree(String rToneFree) => _byRomanToneFree[rToneFree];
   static TaiDictEntry? lookupRomanPhonetic(String rPhonetic) => _byRomanPhonetic[rPhonetic];
+  static TaiDictEntry? lookupRomanBridge(String rBridge) => _byRomanBridge[rBridge];
   static TaiDictEntry? lookupVietExact(String vLower) => _byVietExact[vLower];
   static TaiDictEntry? lookupVietNorm(String vNorm) => _byVietNorm[vNorm];
   static TaiDictEntry? lookupVietCore(String vLower) => _byVietCore[vLower];
@@ -202,6 +207,43 @@ class TaiSonLaDictionary {
     norm = norm.replaceAll('s', 'x');
     norm = norm.replaceAll('y', 'i');
     return norm;
+  }
+
+  /// Chuẩn hóa cầu nối ngữ âm giữa phát âm Sơn La (QĐ 1428) và từ điển Mường So
+  /// giúp khớp trọn cụm 2–5 từ thay vì tách rời từng âm tiết.
+  static String normalizeBridge(String s) {
+    var p = normalizePhonetic(s);
+    p = p.replaceAll('uong', 'ong').replaceAll('uon', 'on').replaceAll('uom', 'om');
+    p = p.replaceAll('uoc', 'oc').replaceAll('uot', 'ot').replaceAll('uo', 'o');
+    p = p.replaceAll('ie', 'ia');
+    p = p.replaceAll(RegExp(r'\bcun\b'), 'con');
+    p = p.replaceAll(RegExp(r'\bhon\b'), 'huon');
+    return p;
+  }
+
+  /// So khớp mờ tốc độ cao dành riêng cho cụm 2–4 âm tiết (ngưỡng chặt >= 0.84)
+  static TaiDictEntry? fuzzyLookupMultiWord(String phrase) {
+    final targetLoose = loosePhonetic(phrase);
+    final words = targetLoose.split(' ').where((w) => w.isNotEmpty).toList();
+    if (words.length < 2 || words.length > 4) return null;
+    final bucket = _byWordCount[words.length];
+    if (bucket == null || bucket.isEmpty) return null;
+    final firstCh = targetLoose[0];
+    TaiDictEntry? best;
+    double bestSim = 0.0;
+    for (final e in bucket) {
+      final cand = e.romanLoose;
+      if (cand.isEmpty || cand[0] != firstCh) continue;
+      final maxLen = cand.length > targetLoose.length ? cand.length : targetLoose.length;
+      if ((cand.length - targetLoose.length).abs() > 2) continue;
+      final sim = 1.0 - (_levenshtein(targetLoose, cand) / maxLen);
+      if (sim > bestSim) {
+        bestSim = sim;
+        best = e;
+        if (bestSim >= 0.96) break;
+      }
+    }
+    return bestSim >= 0.84 ? best : null;
   }
 
   static int _levenshtein(String a, String b) {

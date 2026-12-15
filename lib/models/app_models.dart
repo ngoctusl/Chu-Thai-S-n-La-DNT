@@ -180,6 +180,7 @@ class OcrResult {
   final String ruleTransliteration;
   final String vietnameseTranslation;
   final String vietnameseDetected;
+  final String bilingualScript;
   final List<WordGloss> breakdown;
   final String notes;
   final String sourceLabel;
@@ -192,6 +193,7 @@ class OcrResult {
     required this.ruleTransliteration,
     required this.vietnameseTranslation,
     this.vietnameseDetected = '',
+    this.bilingualScript = '',
     required this.breakdown,
     this.notes = '',
     this.sourceLabel = 'OCR Ngoại tuyến (QĐ 1428)',
@@ -206,6 +208,7 @@ class OcrResult {
       ruleTransliteration: '$ruleTransliteration\n${nextPage.ruleTransliteration}'.trim(),
       vietnameseTranslation: '$vietnameseTranslation\n${nextPage.vietnameseTranslation}'.trim(),
       vietnameseDetected: [vietnameseDetected, nextPage.vietnameseDetected].where((s) => s.trim().isNotEmpty).join('\n'),
+      bilingualScript: [bilingualScript.isNotEmpty ? bilingualScript : taiScript, nextPage.bilingualScript.isNotEmpty ? nextPage.bilingualScript : nextPage.taiScript].where((s) => s.trim().isNotEmpty).join('\n'),
       breakdown: [...breakdown, ...nextPage.breakdown],
       notes: [notes, nextPage.notes].where((s) => s.trim().isNotEmpty).join(' | '),
       sourceLabel: 'Tài liệu nhiều trang',
@@ -242,6 +245,7 @@ class OcrResult {
         'ruleTransliteration': ruleTransliteration,
         'vietnameseTranslation': vietnameseTranslation,
         'vietnameseDetected': vietnameseDetected,
+        'bilingualScript': bilingualScript,
         'breakdown': breakdown.map((e) => e.toJson()).toList(),
         'notes': notes,
         'sourceLabel': sourceLabel,
@@ -255,6 +259,7 @@ class OcrResult {
         ruleTransliteration: (json['ruleTransliteration'] ?? '').toString(),
         vietnameseTranslation: (json['vietnameseTranslation'] ?? '').toString(),
         vietnameseDetected: (json['vietnameseDetected'] ?? '').toString(),
+        bilingualScript: (json['bilingualScript'] ?? '').toString(),
         breakdown: (json['breakdown'] is List)
             ? (json['breakdown'] as List)
                 .whereType<Map>()

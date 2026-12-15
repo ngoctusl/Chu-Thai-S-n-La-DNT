@@ -144,31 +144,39 @@ class TaiTransliterator {
     }
 
     final hasTai = trimmed.runes.any(_isTaiSonLaChar);
-    if (hasTai) {
-      final syllables = analyzeText(trimmed);
-      final romanFull = syllables.map((s) => s.roman).join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
-      final spellFull = syllables.where((s) => s.spelling.isNotEmpty).map((s) => s.spelling).join(' • ');
-      final viet = _lookupSentenceOffline(trimmed, syllables);
-      return OfflineTranslationResult(
-        taiScript: trimmed,
-        transliteration: romanFull,
-        spellingGuide: spellFull,
-        vietnamese: viet,
-        breakdown: syllables,
-      );
-    } else {
-      final tai = romanToTai(trimmed);
-      final syllables = analyzeText(tai);
-      final spellFull = syllables.where((s) => s.spelling.isNotEmpty).map((s) => s.spelling).join(' • ');
-      final viet = _lookupSentenceOffline(tai, syllables);
-      return OfflineTranslationResult(
-        taiScript: tai,
-        transliteration: trimmed,
-        spellingGuide: spellFull,
-        vietnamese: viet,
-        breakdown: syllables,
-      );
+    final rawLines = trimmed.split(RegExp(r'\r?\n'));
+    final allSyllables = <SyllableAnalysis>[];
+    final taiLinesOut = <String>[];
+    final romanLinesOut = <String>[];
+    final vietLinesOut = <String>[];
+
+    for (final line in rawLines) {
+      final lt = line.trim();
+      if (lt.isEmpty) continue;
+      if (hasTai) {
+        final syls = analyzeText(lt);
+        allSyllables.addAll(syls);
+        taiLinesOut.add(lt);
+        romanLinesOut.add(syls.map((s) => s.roman).join(' ').replaceAll(RegExp(r'\s+'), ' ').trim());
+        vietLinesOut.add(_lookupSentenceOffline(lt, syls));
+      } else {
+        final tai = romanToTai(lt);
+        final syls = analyzeText(tai);
+        allSyllables.addAll(syls);
+        taiLinesOut.add(tai);
+        romanLinesOut.add(lt);
+        vietLinesOut.add(_lookupSentenceOffline(tai, syls));
+      }
     }
+
+    final spellFull = allSyllables.where((s) => s.spelling.isNotEmpty).map((s) => s.spelling).join(' • ');
+    return OfflineTranslationResult(
+      taiScript: taiLinesOut.join('\n'),
+      transliteration: romanLinesOut.join('\n'),
+      spellingGuide: spellFull,
+      vietnamese: vietLinesOut.join('\n'),
+      breakdown: allSyllables,
+    );
   }
 
   /// Dịch chiều 2 (Dịch ngược): Tiếng Việt → Chữ Thái cổ Sơn La (Sơn La Offline)
@@ -201,7 +209,7 @@ class TaiTransliterator {
       int bestLen = 0;
 
       // Ưu tiên khớp cụm từ tiếng Việt dài nhất (4 → 1 từ)
-      for (int len = 4; len >= 1; len--) {
+      for (int len = 6; len >= 1; len--) {
         if (i + len > cleanedWords.length) continue;
         final phrase = cleanedWords.sublist(i, i + len).join(' ');
         final matched = _findByVietnameseMeaning(phrase);
@@ -1046,11 +1054,20 @@ class TaiTransliterator {
       }
     }
 
-    // Tra cứu O(1) trên toàn bộ 13.247 mục từ hợp nhất
-    final hit = TaiSonLaDictionary.lookupRomanExact(rLower) ??
-        TaiSonLaDictionary.lookupRomanToneFree(rToneFree) ??
-        TaiSonLaDictionary.lookupRomanPhonetic(rPhonetic);
-    return hit?.viet ?? '';
+    // Tra cứu O(1) trên toàn bộ kho từ điển hợp nhất:
+    // - Từ đơn (1 âm tiết): giữ nguyên âm chuẩn (o != ô != ơ) qua Exact -> ToneFree để không ghép nhầm nghĩa lạ
+    // - Cụm nhiều từ (2+ âm tiết): mở rộng qua cầu nối ngữ âm Sơn La <-> Mường So
+    final isMultiWord = rLower.contains(' ');
+    final exactOrTone = TaiSonLaDictionary.lookupRomanExact(rLower) ??
+        TaiSonLaDictionary.lookupRomanToneFree(rToneFree);
+    if (exactOrTone != null) return exactOrTone.viet;
+    if (isMultiWord) {
+      final rBridge = TaiSonLaDictionary.normalizeBridge(rLower);
+      final hit = TaiSonLaDictionary.lookupRomanPhonetic(rPhonetic) ??
+          TaiSonLaDictionary.lookupRomanBridge(rBridge);
+      return hit?.viet ?? '';
+    }
+    return '';
   }
 
   static String _stripTonesKeepVowels(String s) {
@@ -1070,19 +1087,31 @@ class TaiTransliterator {
     return norm;
   }
 
+  static String _cleanGlossForSentence(String rawGloss) {
+    var g = rawGloss.replaceAll(RegExp(r'\([^)]*\)'), '').trim();
+    g = g.split(RegExp(r'[,;/]')).first.trim();
+    return g.isNotEmpty ? g : rawGloss.trim();
+  }
+
   static String _lookupSentenceOffline(String taiText, List<SyllableAnalysis> syllables) {
     if (syllables.isEmpty) return '';
     final out = <String>[];
     int idx = 0;
     while (idx < syllables.length) {
       bool matched = false;
-      for (int len = 4; len >= 2; len--) {
+      // 1. Ưu tiên khớp trọn cụm dài nhất (5 -> 2 âm tiết) theo từ điển & cầu nối Sơn La <-> Mường So
+      for (int len = 5; len >= 2; len--) {
         if (idx + len > syllables.length) continue;
-        final phraseTai = syllables.sublist(idx, idx + len).map((e) => e.tai).join(' ');
-        final phraseRoman = syllables.sublist(idx, idx + len).map((e) => e.roman).join(' ');
-        final gloss = lookupWordGloss(phraseTai, phraseRoman);
+        final slice = syllables.sublist(idx, idx + len);
+        final phraseTai = slice.map((e) => e.tai).join(' ');
+        final phraseRoman = slice.map((e) => e.roman).join(' ');
+        var gloss = lookupWordGloss(phraseTai, phraseRoman);
+        if (gloss.isEmpty && len <= 4) {
+          final fuzzy = TaiSonLaDictionary.fuzzyLookupMultiWord(phraseRoman);
+          if (fuzzy != null) gloss = fuzzy.viet;
+        }
         if (gloss.isNotEmpty) {
-          out.add(gloss.split(',').first.trim());
+          out.add(_cleanGlossForSentence(gloss));
           idx += len;
           matched = true;
           break;
@@ -1090,18 +1119,19 @@ class TaiTransliterator {
       }
       if (!matched) {
         final s = syllables[idx];
-        if (s.vietGloss.isNotEmpty) {
-          out.add(s.vietGloss.split(',').first.trim());
+        final g = s.vietGloss.isNotEmpty ? s.vietGloss : lookupWordGloss(s.tai, s.roman);
+        if (g.isNotEmpty) {
+          out.add(_cleanGlossForSentence(g));
         } else {
           final safeRoman = _stripRawTaiChars(s.roman);
           if (safeRoman.isNotEmpty) {
-            out.add('[$safeRoman]');
+            out.add(safeRoman);
           }
         }
         idx++;
       }
     }
-    return out.join(' ');
+    return out.join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 
   static List<String> _stripTone(String ch) {

@@ -38,6 +38,7 @@ class _ScanScreenState extends State<ScanScreen> {
   Uint8List? _selectedImageBytes;
   String _selectedMime = 'image/png';
   bool _isScanning = false;
+  bool _includeVietnameseInBox = true;
   String? _errorMsg;
   OcrResult? _currentResult;
 
@@ -416,65 +417,87 @@ class _ScanScreenState extends State<ScanScreen> {
             ),
             const SizedBox(height: 8),
 
-            // 1. Chữ Thái Sơn La (Font trích xuất từ QĐ 1428/2013)
-            _sectionHeader('1. Chữ Thái cổ Sơn La (QĐ 1428/2013)', () => _copy(res.taiScript, 'chữ Thái')),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFAF8F3),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: Colors.grey.shade200),
-              ),
-              child: SelectableText(
-                res.taiScript.isEmpty ? '(Không trích xuất được chữ Thái)' : res.taiScript,
-                style: TextStyle(
-                  fontFamily: widget.settings.taiFontFamily,
-                  fontSize: widget.settings.taiFontSize,
-                  height: 1.5,
-                  color: AppTheme.textDark,
-                ),
-              ),
-            ),
+            // 1. Chữ Thái Sơn La (tùy chọn tích gộp cùng Tiếng Việt nhận diện trong ảnh vào chung 1 ô)
+            Builder(
+              builder: (_) {
+                final hasVietInImg = res.vietnameseDetected.isNotEmpty;
+                final mergedText = res.bilingualScript.isNotEmpty
+                    ? res.bilingualScript
+                    : (hasVietInImg
+                        ? '${res.taiScript}${res.taiScript.isNotEmpty ? '\n' : ''}${res.vietnameseDetected}'
+                        : res.taiScript);
+                final box1Text = (_includeVietnameseInBox && hasVietInImg) ? mergedText : res.taiScript;
 
-            if (res.vietnameseDetected.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              _sectionHeader(
-                'Văn bản tiếng Việt trong ảnh (Nhận diện ngoại tuyến)',
-                () => _copy(res.vietnameseDetected, 'văn bản tiếng Việt'),
-              ),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF0F7FF),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: const Color(0xFFBFD9F8)),
-                ),
-                child: Column(
+                return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SelectableText(
-                      res.vietnameseDetected,
-                      style: const TextStyle(
-                        fontSize: 14.5,
-                        height: 1.45,
-                        color: AppTheme.textDark,
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _includeVietnameseInBox && hasVietInImg
+                                ? '1. Chữ Thái cổ Sơn La & Tiếng Việt'
+                                : '1. Chữ Thái cổ Sơn La (QĐ 1428/2013)',
+                            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
+                          ),
+                        ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () => setState(() => _includeVietnameseInBox = !_includeVietnameseInBox),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: Checkbox(
+                                    value: _includeVietnameseInBox,
+                                    visualDensity: VisualDensity.compact,
+                                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    onChanged: (v) => setState(() => _includeVietnameseInBox = v ?? true),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                const Text(
+                                  'Kèm Tiếng Việt',
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textDark),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Sao chép',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => _copy(box1Text, 'nội dung nhận diện'),
+                          icon: const Icon(Icons.copy_rounded, size: 18, color: AppTheme.textMuted),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 6),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton.icon(
-                        onPressed: () => TaiSpeechService.speakVietnamese(res.vietnameseDetected),
-                        icon: const Icon(Icons.volume_up_rounded, size: 17),
-                        label: const Text('Đọc tiếng Việt', style: TextStyle(fontSize: 12)),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFAF8F3),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.grey.shade200),
+                      ),
+                      child: SelectableText(
+                        box1Text.isEmpty ? '(Không trích xuất được chữ Thái)' : box1Text,
+                        style: TextStyle(
+                          fontFamily: widget.settings.taiFontFamily,
+                          fontSize: widget.settings.taiFontSize,
+                          height: 1.5,
+                          color: AppTheme.textDark,
+                        ),
                       ),
                     ),
                   ],
-                ),
-              ),
-            ],
+                );
+              },
+            ),
 
             const SizedBox(height: 12),
 

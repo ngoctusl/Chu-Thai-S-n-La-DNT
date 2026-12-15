@@ -450,82 +450,121 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
 
                     return Card(
                       margin: const EdgeInsets.only(bottom: 8),
-                      child: ListTile(
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        leading: Container(
-                          constraints: const BoxConstraints(minWidth: 68, maxWidth: 116),
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: isCustom ? const Color(0xFFFFF5E0) : AppTheme.softIndigo,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            tai,
-                            textAlign: TextAlign.center,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontFamily: widget.settings.taiFontFamily,
-                              fontSize: 21,
-                              color: AppTheme.primaryIndigo,
-                            ),
-                          ),
-                        ),
-                        title: Text(roman, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                        subtitle: Column(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+                        child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              viet,
-                              style: const TextStyle(fontSize: 13.5, color: Color(0xFF134E2E), fontWeight: FontWeight.w500),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(cat, style: const TextStyle(fontSize: 11, color: AppTheme.textMuted)),
-                          ],
-                        ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              tooltip: isFav ? 'Bỏ yêu thích' : 'Lưu yêu thích',
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                              icon: Icon(
-                                isFav ? Icons.star_rounded : Icons.star_border_rounded,
-                                color: isFav ? const Color(0xFFE69B00) : AppTheme.textMuted,
-                                size: 21,
-                              ),
-                              onPressed: () => _toggleFavorite(roman, viet),
-                            ),
-                            IconButton(
-                              tooltip: 'Nghe đọc chữ Thái',
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                              icon: const Icon(Icons.volume_up_rounded, color: AppTheme.primaryIndigo, size: 20),
-                              onPressed: () => TaiSpeechService.speakTaiReading(roman, slow: true),
-                            ),
-                            PopupMenuButton<String>(
-                              onSelected: (val) {
-                                if (val == 'copy') {
-                                  Clipboard.setData(ClipboardData(text: '$tai ($roman): $viet'));
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text('Đã sao chép mục từ'), duration: Duration(seconds: 2)),
-                                  );
-                                } else if (val == 'type') {
-                                  widget.onSendToTranslator(tai);
-                                } else if (val == 'delete' && isCustom) {
-                                  widget.onDeleteCustomEntry(item['id'] as String);
-                                }
-                              },
-                              itemBuilder: (_) => [
-                                const PopupMenuItem(value: 'copy', child: Text('Sao chép')),
-                                const PopupMenuItem(value: 'type', child: Text('Đưa sang Gõ & Dịch')),
-                                if (isCustom)
-                                  const PopupMenuItem(
-                                    value: 'delete',
-                                    child: Text('Xóa từ tự thêm', style: TextStyle(color: Colors.red)),
+                            // Dòng 1: Chữ Thái Sơn La rộng hết chiều ngang (không bao giờ bị cắt mất nét) + các nút thao tác
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Expanded(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: isCustom ? const Color(0xFFFFF5E0) : AppTheme.softIndigo,
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      tai,
+                                      style: TextStyle(
+                                        fontFamily: widget.settings.taiFontFamily,
+                                        fontSize: 23,
+                                        height: 1.45,
+                                        color: AppTheme.primaryIndigo,
+                                      ),
+                                    ),
                                   ),
+                                ),
+                                const SizedBox(width: 4),
+                                IconButton(
+                                  tooltip: isFav ? 'Bỏ yêu thích' : 'Lưu yêu thích',
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                                  icon: Icon(
+                                    isFav ? Icons.star_rounded : Icons.star_border_rounded,
+                                    color: isFav ? const Color(0xFFE69B00) : AppTheme.textMuted,
+                                    size: 21,
+                                  ),
+                                  onPressed: () => _toggleFavorite(roman, viet),
+                                ),
+                                IconButton(
+                                  tooltip: 'Nghe đọc chữ Thái',
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                                  icon: const Icon(Icons.volume_up_rounded, color: AppTheme.primaryIndigo, size: 20),
+                                  onPressed: () => TaiSpeechService.speakTaiReading(roman, slow: true),
+                                ),
+                                PopupMenuButton<String>(
+                                  padding: EdgeInsets.zero,
+                                  onSelected: (val) {
+                                    if (val == 'copy') {
+                                      Clipboard.setData(ClipboardData(text: '$tai ($roman): $viet'));
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(content: Text('Đã sao chép mục từ'), duration: Duration(seconds: 2)),
+                                      );
+                                    } else if (val == 'type') {
+                                      widget.onSendToTranslator(tai);
+                                    } else if (val == 'delete' && isCustom) {
+                                      widget.onDeleteCustomEntry(item['id'] as String);
+                                    }
+                                  },
+                                  itemBuilder: (_) => [
+                                    const PopupMenuItem(value: 'copy', child: Text('Sao chép')),
+                                    const PopupMenuItem(value: 'type', child: Text('Đưa sang Gõ & Dịch')),
+                                    if (isCustom)
+                                      const PopupMenuItem(
+                                        value: 'delete',
+                                        child: Text('Xóa từ tự thêm', style: TextStyle(color: Colors.red)),
+                                      ),
+                                  ],
+                                ),
                               ],
+                            ),
+                            const SizedBox(height: 8),
+                            // Dòng 2: Phiên âm + Nghĩa tiếng Việt + Nhãn chủ đề gọn gàng
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 2),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.baseline,
+                                textBaseline: TextBaseline.alphabetic,
+                                children: [
+                                  Expanded(
+                                    child: Text.rich(
+                                      TextSpan(
+                                        children: [
+                                          TextSpan(
+                                            text: roman,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 15,
+                                              color: AppTheme.textDark,
+                                            ),
+                                          ),
+                                          const TextSpan(
+                                            text: '  •  ',
+                                            style: TextStyle(fontSize: 13, color: AppTheme.textMuted),
+                                          ),
+                                          TextSpan(
+                                            text: viet,
+                                            style: const TextStyle(
+                                              fontSize: 14,
+                                              color: Color(0xFF134E2E),
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    cat,
+                                    style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                                  ),
+                                ],
+                              ),
                             ),
                           ],
                         ),

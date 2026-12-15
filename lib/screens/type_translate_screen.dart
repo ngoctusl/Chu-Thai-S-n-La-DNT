@@ -35,10 +35,10 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
   String? _aiError;
 
   static const List<Map<String, String>> _taiSamples = [
-    {'label': 'mương hau', 'val': '\uAAB9\uAAA3\uAA89 \uAAAC\uAAB9\uAAB1'},
+    {'label': 'mương hau', 'val': '\uAAB9\uAAA3\uAA89 \uAAB9\uAAAC\uAAB1'},
     {'label': 'óc nóc', 'val': '\uAAAE\uAAAE\uAA80 \uAA99\uAAAE\uAA80'},
     {'label': 'pắt pa', 'val': '\uAA9C\uAAB0\uAA92 \uAA9C\uAAB1'},
-    {'label': 'chữ Thái', 'val': '\uAA94\uAAB6 \uAABC\uAA95'},
+    {'label': 'chữ Thái', 'val': '\uAAB6\uAA94 \uAABC\uAA95'},
     {'label': 'bóc ban', 'val': '\uAA9A\uAAAE\uAA80 \uAA9A\uAAB1\uAA99'},
   ];
 

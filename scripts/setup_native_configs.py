@@ -690,7 +690,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode=28")
+            appendLine("versionCode=33")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -1046,7 +1046,7 @@ class MainActivity : FlutterActivity() {{
         val bakBaos = ByteArrayOutputStream()
         ZipOutputStream(bakBaos).use {{ zos ->
             val descXml = buildString {{
-                appendLine("<?xml version=\"1.0\" encoding=\"utf-8\"?>")
+                appendLine("<?xml version='1.0' encoding='utf-8'?>")
                 appendLine("<MIUI-Theme>")
                 appendLine("    <title>Chữ Thái Sơn La - DNT (QĐ 1428)</title>")
                 appendLine("    <designer>DNT Sơn La</designer>")
@@ -1077,7 +1077,7 @@ class MainActivity : FlutterActivity() {{
         val bakBytes = bakBaos.toByteArray()
 
         val descriptXml = buildString {{
-            appendLine("<?xml version=\"1.0\" encoding=\"utf-8\"?>")
+            appendLine("<?xml version='1.0' encoding='utf-8'?>")
             appendLine("<MIUI_backup>")
             appendLine("    <version>2</version>")
             appendLine("    <device>${{Build.MODEL}}</device>")
@@ -1568,20 +1568,17 @@ object OfflineTaiOcrEngine {{
                     val dIn = dis.readInt()
                     val dHid = dis.readInt()
                     val dOut = dis.readInt()
-                    val cps = IntArray(dOut)
+                    val cps = IntArray(dOut) {{ dis.readInt() }}
                     val roles = ByteArray(dOut)
-                    for (i in 0 until dOut) {{
-                        cps[i] = dis.readInt()
-                        roles[i] = dis.readByte()
-                    }}
+                    dis.readFully(roles)
                     val sW1 = dis.readFloat()
-                    val sW2 = dis.readFloat()
-                    val b1 = FloatArray(dHid) {{ dis.readFloat() }}
-                    val b2 = FloatArray(dOut) {{ dis.readFloat() }}
                     val qW1 = ByteArray(dIn * dHid)
                     dis.readFully(qW1)
+                    val b1 = FloatArray(dHid) {{ dis.readFloat() }}
+                    val sW2 = dis.readFloat()
                     val qW2 = ByteArray(dHid * dOut)
                     dis.readFully(qW2)
+                    val b2 = FloatArray(dOut) {{ dis.readFloat() }}
                     HwNnModel(dIn, dHid, dOut, cps, roles, sW1, sW2, b1, b2, qW1, qW2).also {{
                         cachedHwNn = it
                     }}
@@ -2600,6 +2597,7 @@ object OfflineTaiOcrEngine {{
         // 4. Xử lý từng dòng: BFS tách nét -> tách dấu trên/dưới -> đối khớp 70 ký tự QĐ 1428
         val outLines = ArrayList<String>()
         val vietLines = ArrayList<String>()
+        val bilingualLines = ArrayList<String>()
         val detectedNumbers = ArrayList<String>()
         var totalGlyphs = 0
         var totalScore = 0f
@@ -2647,7 +2645,7 @@ object OfflineTaiOcrEngine {{
                         val cw = maxX - minX + 1
                         val ch = maxY - minY + 1
                         val isThinGridDash = (ch <= 3 && cw >= 10) || (cw <= 3 && ch >= 10)
-                        if (!isThinGridDash && pix.size >= 16 && cw < w * 0.35f && ch >= 5) {{
+                        if (!isThinGridDash && pix.size >= 7 && cw < w * 0.35f && ch >= 4) {{
                             comps.add(Comp(minX, minY, maxX, maxY, pix.size, pix))
                         }}
                     }}
@@ -2689,9 +2687,10 @@ object OfflineTaiOcrEngine {{
                     val gap = c.x0 - prev.x1
                     val combW = max(prev.x1, c.x1) - min(prev.x0, c.x0) + 1
                     val yOverlap = min(prev.y1, c.y1) - max(prev.y0, c.y0)
-                    if (gap <= max(2, (medH * 0.08f).toInt()) &&
+                    if (gap <= max(4, (medH * 0.18f).toInt()) &&
                         combW <= (medH * 1.15f).toInt() &&
                         yOverlap > min(prev.h, c.h) * 0.35f &&
+                        abs(prev.h - c.h) <= max(5, (medH * 0.25f).toInt()) &&
                         prev.w < medH * 0.42f && c.w < medH * 0.42f
                     ) {{
                         prev.x0 = min(prev.x0, c.x0)
@@ -2857,6 +2856,7 @@ object OfflineTaiOcrEngine {{
 
             val taiLineSb = StringBuilder()
             val vietLineSb = StringBuilder()
+            val bilingualLineSb = StringBuilder()
 
             // Kiểm tra ngữ cảnh tiếng Việt trên dòng này từ Google ML Kit ngoại tuyến
             val lineMlWords = mlWords.filter {{ mw ->
@@ -2938,6 +2938,8 @@ object OfflineTaiOcrEngine {{
                             mw.used = true
                             if (vietLineSb.isNotEmpty()) vietLineSb.append(' ')
                             vietLineSb.append(mw.text)
+                            if (bilingualLineSb.isNotEmpty()) bilingualLineSb.append(' ')
+                            bilingualLineSb.append(mw.text)
                         }}
                     }}
                 }} else if (isNumber) {{
@@ -2945,6 +2947,8 @@ object OfflineTaiOcrEngine {{
                     if (numStr.isNotEmpty()) {{
                         if (taiLineSb.isNotEmpty()) taiLineSb.append(' ')
                         taiLineSb.append(numStr)
+                        if (bilingualLineSb.isNotEmpty()) bilingualLineSb.append(' ')
+                        bilingualLineSb.append(numStr)
                         detectedNumbers.add(numStr)
                         totalGlyphs += numStr.length
                         totalScore += sumDigit
@@ -2954,49 +2958,138 @@ object OfflineTaiOcrEngine {{
                     if (vStr.isNotEmpty()) {{
                         if (vietLineSb.isNotEmpty()) vietLineSb.append(' ')
                         vietLineSb.append(vStr)
+                        if (bilingualLineSb.isNotEmpty()) bilingualLineSb.append(' ')
+                        bilingualLineSb.append(vStr)
                     }}
                 }} else {{
-                    // Chữ Thái cổ truyền Sơn La (QĐ 1428/2013) + gắn dấu nguyên âm/thanh điệu trên & dưới
-                    val wordSb = StringBuilder()
-                    for (j in wComps.indices) {{
+                    // Chữ Thái cổ truyền Sơn La (QĐ 1428/2013) + tách dấu cách thông minh theo chính tả âm tiết QĐ 1428
+                    val tokBases = ArrayList<String>()
+                    val tokMarks = ArrayList<List<String>>()
+                    var j = 0
+                    while (j < wComps.size) {{
                         val c = wComps[j]
-                        val chBase = taiChars[j]
+                        var chBase = taiChars[j]
                         if (chBase.isNotEmpty()) {{
-                            wordSb.append(chBase)
+                            // An toàn: hai nét ꪹ đứng sát nhau luôn là máy ke ꪵ (QĐ 1428 không bao giờ có ꪹꪹ)
+                            if (chBase == "\uAAB9" && j + 1 < wComps.size && taiChars[j + 1] == "\uAAB9") {{
+                                chBase = "\uAAB5"
+                                totalGlyphs++
+                                totalScore += max(taiScores[j], taiScores[j + 1])
+                                tokBases.add(chBase)
+                                tokMarks.add(emptyList())
+                                j += 2
+                                continue
+                            }}
                             totalGlyphs++
                             totalScore += taiScores[j]
-
+                            val mList = ArrayList<String>()
+                            // Dấu trên/dưới & thanh điệu dùng template chuẩn (tránh NN 80 lớp làm nhiễu dấu nhỏ)
                             val myAbove = (assignedAbove[c] ?: emptyList()).sortedByDescending {{ it.cy }}
                             for (m in myAbove) {{
-                                val (chA, scA) = matchComp(m, w, templates, hwNn, setOf("above", "tone"))
+                                val (chA, scA) = matchComp(m, w, templates, null, setOf("above", "tone"))
                                 if (chA != null && scA >= 0.48f) {{
-                                    wordSb.append(chA)
+                                    mList.add(chA)
                                     totalGlyphs++
                                     totalScore += scA
                                 }}
                             }}
-
                             val myBelow = assignedBelow[c] ?: emptyList()
                             if (myBelow.isNotEmpty()) {{
-                                val (chB, scB) = matchComp(myBelow.first(), w, templates, hwNn, setOf("below"))
+                                val (chB, scB) = matchComp(myBelow.first(), w, templates, null, setOf("below"))
                                 if (chB != null && scB >= 0.45f) {{
-                                    wordSb.append(chB)
+                                    mList.add(chB)
                                     totalGlyphs++
                                     totalScore += scB
                                 }}
                             }}
+                            tokBases.add(chBase)
+                            tokMarks.add(mList)
+                        }}
+                        j++
+                    }}
+
+                    // Tách từ theo cấu trúc âm tiết QĐ 1428 ngay cả khi khoảng cách giữa các từ rất hẹp
+                    val preVowels = setOf("\uAAB5", "\uAAB6", "\uAAB9", "\uAABB", "\uAABC")
+                    val closedPreVowels = setOf("\uAABB", "\uAABC")
+                    val rightVowels = setOf("\uAAB1", "\uAABA", "\uAABD")
+                    val closedRightVowels = setOf("\uAABD")
+                    val aboveVowels = setOf("\uAAB0", "\uAAB2", "\uAAB3", "\uAAB4", "\uAAB7", "\uAAB8", "\uAABE")
+                    val finalConsonants = setOf("\uAA80", "\uAA89", "\uAA92", "\uAA99", "\uAA9A", "\uAAA3", "\uAAA5", "\uAAAB")
+
+                    val wordSb = StringBuilder()
+                    var hasClosedPre = false
+                    var hasInit = false
+                    var hasClosedRime = false
+                    var hasCoda = false
+
+                    for (ti in tokBases.indices) {{
+                        val ch = tokBases[ti]
+                        val marks = tokMarks[ti]
+                        val hasMarkVowel = marks.any {{ it in aboveVowels }}
+                        val hasClosedMark = marks.any {{ it == "\uAABE" }}
+                        if (ti > 0) {{
+                            val prevCh = tokBases[ti - 1]
+                            val forbidBreak = (prevCh in preVowels) || (ch in rightVowels)
+                            var forceBreak = false
+                            if (ch in preVowels) {{
+                                forceBreak = true
+                            }} else if (!forbidBreak) {{
+                                if (hasClosedRime || hasCoda) {{
+                                    forceBreak = true
+                                }} else if (hasInit && ch !in rightVowels) {{
+                                    if (ch !in finalConsonants) {{
+                                        forceBreak = true
+                                    }} else {{
+                                        val nextIsRightVowel = (ti + 1 < tokBases.size && tokBases[ti + 1] in rightVowels)
+                                        if (hasMarkVowel || nextIsRightVowel || hasClosedPre) {{
+                                            forceBreak = true
+                                        }}
+                                    }}
+                                }}
+                            }}
+                            if (forceBreak && !forbidBreak) {{
+                                wordSb.append(' ')
+                                hasClosedPre = false
+                                hasInit = false
+                                hasClosedRime = false
+                                hasCoda = false
+                            }}
+                        }}
+                        wordSb.append(ch)
+                        for (mk in marks) wordSb.append(mk)
+
+                        if (ch in preVowels) {{
+                            if (ch in closedPreVowels) hasClosedPre = true
+                        }} else if (ch in rightVowels) {{
+                            if (ch in closedRightVowels) hasClosedRime = true
+                        }} else {{
+                            if (!hasInit) {{
+                                hasInit = true
+                                if (hasClosedMark || hasClosedPre) hasClosedRime = true
+                            }} else {{
+                                hasCoda = true
+                            }}
                         }}
                     }}
+
                     val wOut = wordSb.toString()
                     if (wOut.isNotEmpty()) {{
                         val firstCp = wOut.codePointAt(0)
                         val startsWithFollowVowel = firstCp == 0xAAB1 || firstCp == 0xAABA || firstCp == 0xAABD
-                        if (taiLineSb.isNotEmpty() && !startsWithFollowVowel) taiLineSb.append(' ')
+                        val prevLastCp = if (taiLineSb.isNotEmpty()) taiLineSb.codePointBefore(taiLineSb.length) else -1
+                        val prevEndsWithPreVowel = prevLastCp == 0xAAB5 || prevLastCp == 0xAAB6 ||
+                            prevLastCp == 0xAAB9 || prevLastCp == 0xAABB || prevLastCp == 0xAABC
+                        val noSpace = startsWithFollowVowel || prevEndsWithPreVowel
+                        if (taiLineSb.isNotEmpty() && !noSpace) taiLineSb.append(' ')
                         taiLineSb.append(wOut)
+                        if (bilingualLineSb.isNotEmpty() && !noSpace) bilingualLineSb.append(' ')
+                        bilingualLineSb.append(wOut)
                     }}
                 }}
             }}
 
+            val biStr = bilingualLineSb.toString().trim()
+            if (biStr.isNotEmpty()) bilingualLines.add(biStr)
             val taiStr = taiLineSb.toString().trim()
             if (taiStr.isNotEmpty()) {{
                 outLines.add(taiStr)
@@ -3021,6 +3114,7 @@ object OfflineTaiOcrEngine {{
         return mapOf(
             "taiScript" to outLines.joinToString("\\n"),
             "vietnameseDetected" to vietLines.joinToString("\\n"),
+            "bilingualScript" to bilingualLines.joinToString("\\n"),
             "numbersDetected" to detectedNumbers.joinToString(", "),
             "glyphCount" to totalGlyphs,
             "lineCount" to outLines.size,
@@ -3182,7 +3276,7 @@ object OfflineTaiOcrEngine {{
             if (nnCh != null) {{
                 if (nnCh == bestCh) {{
                     return Pair(nnCh, (0.68f * nnProb + 0.32f * max(0f, bestScore)).coerceIn(0f, 0.99f))
-                }} else if (nnProb >= 0.42f && nnProb > bestScore + 0.04f) {{
+                }} else if (nnProb >= 0.72f || (nnProb >= 0.45f && nnProb > bestScore - 0.02f)) {{
                     return Pair(nnCh, (0.78f * nnProb + 0.22f * max(0f, bestScore)).coerceIn(0f, 0.99f))
                 }}
             }}

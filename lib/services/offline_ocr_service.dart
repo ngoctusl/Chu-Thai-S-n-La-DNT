@@ -19,6 +19,7 @@ class OfflineOcrService {
     final raw = await NativeBridgeService.runOfflineOcr(imageBytes);
     final recognizedTai = (raw['taiScript'] ?? '').toString().trim();
     final vietDetected = (raw['vietnameseDetected'] ?? '').toString().trim();
+    final bilingualRaw = (raw['bilingualScript'] ?? '').toString().trim();
     final numbersDetected = (raw['numbersDetected'] ?? '').toString().trim();
     final glyphCount = (raw['glyphCount'] is num) ? (raw['glyphCount'] as num).toInt() : 0;
     final lineCount = (raw['lineCount'] is num) ? (raw['lineCount'] as num).toInt() : 0;
@@ -65,6 +66,7 @@ class OfflineOcrService {
       ruleTransliteration: offline.transliteration,
       vietnameseTranslation: offline.vietnamese,
       vietnameseDetected: vietDetected,
+      bilingualScript: bilingualRaw.isNotEmpty ? bilingualRaw : displayTai,
       breakdown: breakdown,
       notes: noteParts.join(' '),
       sourceLabel: '$sourceLabel • Ngoại tuyến',
