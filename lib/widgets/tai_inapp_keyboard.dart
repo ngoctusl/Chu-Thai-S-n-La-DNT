@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import '../data/tai_sonla_data.dart';
 import '../theme/app_theme.dart';
 
-/// Bàn phím chữ Thái Sơn La tích hợp ngay trong ứng dụng
+/// Bàn phím chữ Thái Sơn La tích hợp ngay trong ứng dụng (hiển thị bộ chữ trích xuất từ tài liệu QĐ 1428/2013)
 /// Chia 3 bảng rõ ràng: Phụ âm Tổ thấp (24) | Phụ âm Tổ cao (24) | Nguyên âm May (19) + Thanh điệu + Đặc biệt (5)
 class TaiInAppKeyboard extends StatefulWidget {
   final String fontFamily;
@@ -138,11 +138,12 @@ class _TaiInAppKeyboardState extends State<TaiInAppKeyboard> {
               '◌$mark',
               style: TextStyle(
                 fontFamily: widget.fontFamily,
-                fontSize: 16,
+                fontSize: 15,
+                height: 1.1,
                 color: AppTheme.primaryIndigo,
               ),
             ),
-            const SizedBox(width: 2),
+            const SizedBox(width: 3),
             Text(
               hint,
               style: const TextStyle(
@@ -166,7 +167,7 @@ class _TaiInAppKeyboardState extends State<TaiInAppKeyboard> {
         crossAxisCount: 6,
         mainAxisSpacing: 4,
         crossAxisSpacing: 4,
-        childAspectRatio: 1.18,
+        childAspectRatio: 1.04,
       ),
       itemBuilder: (context, index) {
         final pair = TaiSonLaData.consonants[index];
@@ -213,7 +214,7 @@ class _TaiInAppKeyboardState extends State<TaiInAppKeyboard> {
         crossAxisCount: 6,
         mainAxisSpacing: 4,
         crossAxisSpacing: 4,
-        childAspectRatio: 1.18,
+        childAspectRatio: 1.04,
       ),
       itemBuilder: (context, index) {
         final k = keys[index];
@@ -230,28 +231,37 @@ class _TaiInAppKeyboardState extends State<TaiInAppKeyboard> {
       child: InkWell(
         onTap: () => widget.onInsertText(insertValue),
         borderRadius: BorderRadius.circular(8),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(
-              display,
-              style: TextStyle(
-                fontFamily: widget.fontFamily,
-                fontSize: 20,
-                height: 1.15,
-                color: AppTheme.textDark,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    display,
+                    style: TextStyle(
+                      fontFamily: widget.fontFamily,
+                      fontSize: 21,
+                      height: 1.05,
+                      color: AppTheme.textDark,
+                    ),
+                  ),
+                ),
               ),
-            ),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 9.5,
-                color: AppTheme.textMuted,
+              const SizedBox(height: 1),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 9.5,
+                  color: AppTheme.textMuted,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

@@ -5,6 +5,9 @@ import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import '../models/app_models.dart';
 import '../services/ai_ocr_service.dart';
+import '../services/native_bridge_service.dart';
+import '../services/offline_ocr_service.dart';
+import '../widgets/image_crop_dialog.dart';
 import '../services/tai_speech_service.dart';
 import '../services/tai_transliterator.dart';
 import '../theme/app_theme.dart';
@@ -32,39 +35,41 @@ class ScanScreen extends StatefulWidget {
 class _ScanScreenState extends State<ScanScreen> {
   final ImagePicker _picker = ImagePicker();
   Uint8List? _selectedImageBytes;
-  String _selectedMime = 'image/jpeg';
+  String _selectedMime = 'image/png';
   bool _isScanning = false;
   String? _errorMsg;
   OcrResult? _currentResult;
 
-  Future<void> _pickAndScan(ImageSource source) async {
+  Future<void> _pickAndScan(ImageSource source, {bool appendPage = false}) async {
     setState(() {
       _errorMsg = null;
     });
     try {
       final picked = await _picker.pickImage(
         source: source,
-        maxWidth: 1800,
-        maxHeight: 1800,
-        imageQuality: 88,
+        maxWidth: 2000,
+        maxHeight: 2000,
+        imageQuality: 92,
       );
       if (picked == null) return;
 
-      final bytes = await picked.readAsBytes();
-      final lower = picked.name.toLowerCase();
-      final mime = lower.endsWith('.png')
-          ? 'image/png'
-          : (lower.endsWith('.webp') ? 'image/webp' : 'image/jpeg');
+      final rawBytes = await picked.readAsBytes();
+      if (!mounted) return;
+
+      // Mở hộp thoại cắt sát vùng chữ Thái & xoay 90 độ trước khi quét
+      final cropped = await ImageCropRotateDialog.show(context, rawBytes);
+      if (cropped == null || !mounted) return;
 
       setState(() {
-        _selectedImageBytes = bytes;
-        _selectedMime = mime;
+        _selectedImageBytes = cropped;
+        _selectedMime = 'image/png';
       });
 
       await _runOcr(
-        bytes,
-        mime,
+        cropped,
+        'image/png',
         source == ImageSource.camera ? 'Camera điện thoại' : 'Ảnh thư viện',
+        appendPage: appendPage,
       );
     } catch (e) {
       setState(() {
@@ -73,22 +78,36 @@ class _ScanScreenState extends State<ScanScreen> {
     }
   }
 
-  Future<void> _runOcr(Uint8List bytes, String mime, String sourceLabel) async {
+  Future<void> _runOcr(Uint8List bytes, String mime, String sourceLabel, {bool appendPage = false}) async {
     setState(() {
       _isScanning = true;
       _errorMsg = null;
     });
     try {
-      final res = await AiOcrService.scanImage(
-        imageBytes: bytes,
-        mimeType: mime,
-        settings: widget.settings,
-        sourceLabel: sourceLabel,
-      );
+      final useAi = widget.settings.useOnlineAiOcr && widget.settings.apiKeysList.isNotEmpty;
+      final OcrResult res;
+      if (useAi) {
+        res = await AiOcrService.scanImage(
+          imageBytes: bytes,
+          mimeType: mime,
+          settings: widget.settings,
+          sourceLabel: sourceLabel,
+        );
+      } else {
+        // Mặc định: Quét OCR 100% ngoại tuyến ngay trên điện thoại (KHÔNG cần API Key, KHÔNG cần Internet)
+        res = await OfflineOcrService.scanImage(
+          imageBytes: bytes,
+          settings: widget.settings,
+          sourceLabel: sourceLabel,
+        );
+      }
+      final finalRes = (appendPage && _currentResult != null)
+          ? _currentResult!.appendPage(res)
+          : res;
       setState(() {
-        _currentResult = res;
+        _currentResult = finalRes;
       });
-      widget.onNewResult(res);
+      widget.onNewResult(finalRes);
     } catch (e) {
       setState(() {
         _errorMsg = e.toString().replaceFirst('Exception: ', '');
@@ -114,12 +133,12 @@ class _ScanScreenState extends State<ScanScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final hasKey = widget.settings.apiKey.trim().isNotEmpty;
+    final useAi = widget.settings.useOnlineAiOcr && widget.settings.apiKeysList.isNotEmpty;
 
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
-        // Banner hướng dẫn nhanh
+        // Banner chế độ quét & đọc ngoại tuyến
         Card(
           color: AppTheme.softIndigo,
           child: Padding(
@@ -127,13 +146,13 @@ class _ScanScreenState extends State<ScanScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                const Row(
                   children: [
-                    const Icon(Icons.document_scanner_rounded, color: AppTheme.primaryIndigo),
-                    const SizedBox(width: 8),
-                    const Expanded(
+                    Icon(Icons.document_scanner_rounded, color: AppTheme.primaryIndigo),
+                    SizedBox(width: 8),
+                    Expanded(
                       child: Text(
-                        'Quét chữ Thái cổ truyền Sơn La (QĐ 1428/2013)',
+                        'Quét & Đọc chữ Thái Sơn La (QĐ 1428/2013)',
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
                           fontSize: 14.5,
@@ -145,36 +164,42 @@ class _ScanScreenState extends State<ScanScreen> {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Chụp ảnh sách cổ, văn bản in hoặc chữ viết tay tiếng Thái Sơn La để nhận diện chữ Thái, phiên âm chuẩn và dịch trực tiếp sang tiếng Việt (Tai Dam).',
+                  'Nhận diện trực tiếp bằng bộ 70 ký tự trích xuất từ tài liệu QĐ 1428/2013 Sơn La, tự động phiên âm, đánh vần, đọc phát âm và dịch sang tiếng Việt (Tai Dam).',
                   style: TextStyle(fontSize: 12.5, color: AppTheme.textDark),
                 ),
-                if (!hasKey) ...[
-                  const SizedBox(height: 10),
-                  InkWell(
-                    onTap: widget.onOpenSettings,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFF4DC),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: AppTheme.accentGold),
-                      ),
-                      child: const Row(
-                        children: [
-                          Icon(Icons.key_rounded, size: 18, color: Color(0xFF9A6700)),
-                          SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Chưa cấu hình API Key AI để quét ảnh. Chạm vào đây để nhập Gemini API Key miễn phí.',
-                              style: TextStyle(fontSize: 12, color: Color(0xFF6B4700), fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                          Icon(Icons.chevron_right, color: Color(0xFF9A6700)),
-                        ],
-                      ),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: useAi ? const Color(0xFFEAF2FF) : const Color(0xFFE6F6EC),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: useAi ? const Color(0xFF90B8F8) : const Color(0xFF8BD3A8),
                     ),
                   ),
-                ],
+                  child: Row(
+                    children: [
+                      Icon(
+                        useAi ? Icons.auto_awesome_rounded : Icons.offline_bolt_rounded,
+                        size: 18,
+                        color: useAi ? AppTheme.primaryIndigo : const Color(0xFF136F3A),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          useAi
+                              ? 'Đang bật chế độ tăng cường AI trực tuyến (tùy chọn)'
+                              : 'Chế độ Ngoại tuyến 100% • Không cần Internet & API Key',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: useAi ? AppTheme.primaryIndigo : const Color(0xFF134E2E),
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
@@ -260,7 +285,7 @@ class _ScanScreenState extends State<ScanScreen> {
                   CircularProgressIndicator(),
                   SizedBox(height: 12),
                   Text(
-                    'Đang nhận diện chữ Thái Sơn La & dịch tiếng Việt (Tai Dam)...',
+                    'Đang tách dòng, nhận dạng từng chữ Thái QĐ 1428 & dịch ngoại tuyến...',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontWeight: FontWeight.w600),
                   ),
@@ -279,7 +304,7 @@ class _ScanScreenState extends State<ScanScreen> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.error_outline, color: Colors.redAccent),
+                  const Icon(Icons.info_outline, color: Colors.redAccent),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -354,18 +379,21 @@ class _ScanScreenState extends State<ScanScreen> {
           children: [
             Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: AppTheme.softIndigo,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    res.sourceLabel,
-                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: AppTheme.softIndigo,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      res.sourceLabel,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
+                    ),
                   ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 8),
                 TextButton.icon(
                   onPressed: () => widget.onSendToTranslator(
                     res.taiScript.isNotEmpty ? res.taiScript : res.transliteration,
@@ -377,8 +405,8 @@ class _ScanScreenState extends State<ScanScreen> {
             ),
             const SizedBox(height: 8),
 
-            // 1. Chữ Thái Unicode Sơn La
-            _sectionHeader('1. Chữ Thái cổ Sơn La (Unicode Tai Viet)', () => _copy(res.taiScript, 'chữ Thái')),
+            // 1. Chữ Thái Sơn La (Font trích xuất từ QĐ 1428/2013)
+            _sectionHeader('1. Chữ Thái cổ Sơn La (QĐ 1428/2013)', () => _copy(res.taiScript, 'chữ Thái')),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(12),
@@ -431,10 +459,8 @@ class _ScanScreenState extends State<ScanScreen> {
               ),
             ),
 
-            const SizedBox(height: 12),
-
             if (spellingGuide.isNotEmpty) ...[
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(10),
@@ -455,7 +481,7 @@ class _ScanScreenState extends State<ScanScreen> {
                           ),
                         ),
                         IconButton(
-                          tooltip: 'Nghe đánh vần',
+                          tooltip: 'Nghe đánh vần ngoại tuyến',
                           visualDensity: VisualDensity.compact,
                           onPressed: () => TaiSpeechService.speakSpelling(spellingGuide),
                           icon: const Icon(Icons.record_voice_over_rounded, size: 19, color: Color(0xFF7A4F00)),
@@ -470,7 +496,7 @@ class _ScanScreenState extends State<ScanScreen> {
                 ),
               ),
             ],
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             Wrap(
               spacing: 8,
               runSpacing: 6,
@@ -489,6 +515,27 @@ class _ScanScreenState extends State<ScanScreen> {
                   avatar: const Icon(Icons.campaign_rounded, size: 17, color: Color(0xFF134E2E)),
                   label: const Text('Đọc tiếng Việt', style: TextStyle(fontSize: 12)),
                   onPressed: () => TaiSpeechService.speakVietnamese(res.vietnameseTranslation),
+                ),
+                ActionChip(
+                  avatar: const Icon(Icons.add_a_photo_outlined, size: 16, color: AppTheme.primaryIndigo),
+                  label: const Text('Nối trang tiếp', style: TextStyle(fontSize: 12)),
+                  onPressed: _isScanning ? null : () => _pickAndScan(ImageSource.camera, appendPage: true),
+                ),
+                ActionChip(
+                  avatar: const Icon(Icons.share_rounded, size: 16, color: AppTheme.accentGold),
+                  label: const Text('Xuất .txt song ngữ', style: TextStyle(fontSize: 12)),
+                  onPressed: () async {
+                    try {
+                      final fname = 'ThaiSonLa_${DateTime.now().millisecondsSinceEpoch}.txt';
+                      await NativeBridgeService.shareTextDocument(res.toBilingualTxt(), fname);
+                    } catch (e) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Lỗi xuất tệp: $e')),
+                        );
+                      }
+                    }
+                  },
                 ),
               ],
             ),

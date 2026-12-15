@@ -24,6 +24,7 @@ class TypeTranslateScreen extends StatefulWidget {
 class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
   final TextEditingController _controller = TextEditingController();
   bool _isVietToTai = false; // false: Thái -> Việt | true: Việt -> Thái (dịch ngược)
+  bool _ancientNoTone = false; // true: Chữ Thái cổ (không dấu thanh)
   bool _showTaiKeyboard = true;
   bool _isTranslatingAi = false;
   OcrResult? _aiResult;
@@ -49,6 +50,7 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
   @override
   void initState() {
     super.initState();
+    _ancientNoTone = widget.settings.ancientNoToneMode;
     if (widget.initialText != null && widget.initialText!.isNotEmpty) {
       _controller.text = widget.initialText!;
     }
@@ -271,7 +273,7 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
                     child: OutlinedButton.icon(
                       onPressed: result.taiScript.isEmpty
                           ? null
-                          : () => _copy(result.taiScript, 'chữ Thái'),
+                          : () => _copy(_ancientNoTone ? TaiTransliterator.stripToneMarks(result.taiScript) : result.taiScript, 'chữ Thái'),
                       icon: const Icon(Icons.copy, size: 16),
                       label: const Text('Copy Thái', style: TextStyle(fontSize: 12)),
                     ),
@@ -330,8 +332,22 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
                             ),
                           ],
                         ),
+                        Row(
+                          children: [
+                            FilterChip(
+                              label: Text(
+                                _ancientNoTone ? 'Chữ cổ (không dấu thanh)' : 'Chữ QĐ 1428 (có dấu thanh)',
+                                style: const TextStyle(fontSize: 11.5),
+                              ),
+                              selected: _ancientNoTone,
+                              onSelected: (v) => setState(() => _ancientNoTone = v),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
                         SelectableText(
-                          result.taiScript,
+                          _ancientNoTone ? TaiTransliterator.stripToneMarks(result.taiScript) : result.taiScript,
                           style: TextStyle(
                             fontFamily: widget.settings.taiFontFamily,
                             fontSize: widget.settings.taiFontSize + 2,

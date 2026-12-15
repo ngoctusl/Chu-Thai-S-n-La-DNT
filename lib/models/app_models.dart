@@ -2,11 +2,15 @@ import 'dart:convert';
 
 class AppSettings {
   final String apiProvider; // 'gemini', 'openai', 'custom'
-  final String apiKey;
+  final String apiKey; // Tùy chọn nâng cao (không bắt buộc — mặc định quét & đọc 100% ngoại tuyến)
   final String modelName;
   final String customBaseUrl;
-  final String taiFontFamily; // 'TaiHeritagePro' | 'NotoSansTaiViet'
+  final String taiFontFamily; // 'TaiSonLaQD1428' (trích xuất trực tiếp từ tài liệu QĐ 1428/2013)
   final double taiFontSize;
+  final double ttsSpeed; // 0.34 (chậm), 0.45 (vừa), 0.56 (nhanh)
+  final bool ancientNoToneMode; // true: xuất chữ Thái cổ không dấu thanh
+  final String githubRepo; // VD: 'username/Chu-Thai-Son-La-DNT'
+  final bool useOnlineAiOcr; // false (mặc định): OCR 100% ngoại tuyến không cần API Key
   final bool autoUseOfflineFallback;
 
   const AppSettings({
@@ -14,10 +18,21 @@ class AppSettings {
     this.apiKey = '',
     this.modelName = 'gemini-2.5-flash',
     this.customBaseUrl = 'https://api.openai.com/v1',
-    this.taiFontFamily = 'TaiHeritagePro',
+    this.taiFontFamily = 'TaiSonLaQD1428',
     this.taiFontSize = 24.0,
+    this.ttsSpeed = 0.45,
+    this.ancientNoToneMode = false,
+    this.githubRepo = '',
+    this.useOnlineAiOcr = false,
     this.autoUseOfflineFallback = true,
   });
+
+  /// Tách danh sách API Key dự phòng (mỗi dòng 1 key hoặc cách nhau dấu phẩy/chấm phẩy)
+  List<String> get apiKeysList => apiKey
+      .split(RegExp(r'[\n,;]+'))
+      .map((k) => k.trim())
+      .where((k) => k.isNotEmpty)
+      .toList();
 
   AppSettings copyWith({
     String? apiProvider,
@@ -26,6 +41,10 @@ class AppSettings {
     String? customBaseUrl,
     String? taiFontFamily,
     double? taiFontSize,
+    double? ttsSpeed,
+    bool? ancientNoToneMode,
+    String? githubRepo,
+    bool? useOnlineAiOcr,
     bool? autoUseOfflineFallback,
   }) {
     return AppSettings(
@@ -35,6 +54,10 @@ class AppSettings {
       customBaseUrl: customBaseUrl ?? this.customBaseUrl,
       taiFontFamily: taiFontFamily ?? this.taiFontFamily,
       taiFontSize: taiFontSize ?? this.taiFontSize,
+      ttsSpeed: ttsSpeed ?? this.ttsSpeed,
+      ancientNoToneMode: ancientNoToneMode ?? this.ancientNoToneMode,
+      githubRepo: githubRepo ?? this.githubRepo,
+      useOnlineAiOcr: useOnlineAiOcr ?? this.useOnlineAiOcr,
       autoUseOfflineFallback: autoUseOfflineFallback ?? this.autoUseOfflineFallback,
     );
   }
@@ -46,18 +69,79 @@ class AppSettings {
         'customBaseUrl': customBaseUrl,
         'taiFontFamily': taiFontFamily,
         'taiFontSize': taiFontSize,
+        'ttsSpeed': ttsSpeed,
+        'ancientNoToneMode': ancientNoToneMode,
+        'githubRepo': githubRepo,
+        'useOnlineAiOcr': useOnlineAiOcr,
         'autoUseOfflineFallback': autoUseOfflineFallback,
       };
 
-  factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
-        apiProvider: (json['apiProvider'] ?? 'gemini').toString(),
-        apiKey: (json['apiKey'] ?? '').toString(),
-        modelName: (json['modelName'] ?? 'gemini-2.5-flash').toString(),
-        customBaseUrl: (json['customBaseUrl'] ?? 'https://api.openai.com/v1').toString(),
-        taiFontFamily: (json['taiFontFamily'] ?? 'TaiHeritagePro').toString(),
-        taiFontSize: (json['taiFontSize'] is num) ? (json['taiFontSize'] as num).toDouble() : 24.0,
-        autoUseOfflineFallback: json['autoUseOfflineFallback'] != false,
+  factory AppSettings.fromJson(Map<String, dynamic> json) {
+    // Tự động chuyển đổi các cấu hình font cũ (TaiHeritagePro/NotoSansTaiViet) sang font QĐ 1428 trích xuất từ tài liệu
+    final rawFont = (json['taiFontFamily'] ?? 'TaiSonLaQD1428').toString();
+    final safeFont = (rawFont == 'TaiSonLaQD1428') ? rawFont : 'TaiSonLaQD1428';
+    return AppSettings(
+      apiProvider: (json['apiProvider'] ?? 'gemini').toString(),
+      apiKey: (json['apiKey'] ?? '').toString(),
+      modelName: (json['modelName'] ?? 'gemini-2.5-flash').toString(),
+      customBaseUrl: (json['customBaseUrl'] ?? 'https://api.openai.com/v1').toString(),
+      taiFontFamily: safeFont,
+      taiFontSize: (json['taiFontSize'] is num) ? (json['taiFontSize'] as num).toDouble() : 24.0,
+      ttsSpeed: (json['ttsSpeed'] is num) ? (json['ttsSpeed'] as num).toDouble() : 0.45,
+      ancientNoToneMode: json['ancientNoToneMode'] == true,
+      githubRepo: (json['githubRepo'] ?? '').toString(),
+      useOnlineAiOcr: json['useOnlineAiOcr'] == true,
+      autoUseOfflineFallback: json['autoUseOfflineFallback'] != false,
+    );
+  }
+}
+
+class CustomDictItem {
+  final String id;
+  final String tai;
+  final String roman;
+  final String viet;
+  final String category;
+
+  const CustomDictItem({
+    required this.id,
+    required this.tai,
+    required this.roman,
+    required this.viet,
+    this.category = 'Từ địa phương tự thêm',
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'tai': tai,
+        'roman': roman,
+        'viet': viet,
+        'category': category,
+      };
+
+  factory CustomDictItem.fromJson(Map<String, dynamic> json) => CustomDictItem(
+        id: (json['id'] ?? '').toString(),
+        tai: (json['tai'] ?? '').toString(),
+        roman: (json['roman'] ?? '').toString(),
+        viet: (json['viet'] ?? '').toString(),
+        category: (json['category'] ?? 'Từ địa phương tự thêm').toString(),
       );
+
+  static String encodeList(List<CustomDictItem> items) =>
+      jsonEncode(items.map((e) => e.toJson()).toList());
+
+  static List<CustomDictItem> decodeList(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return decoded
+            .whereType<Map>()
+            .map((m) => CustomDictItem.fromJson(Map<String, dynamic>.from(m)))
+            .toList();
+      }
+    } catch (_) {}
+    return [];
+  }
 }
 
 class WordGloss {
@@ -97,7 +181,7 @@ class OcrResult {
   final String vietnameseTranslation;
   final List<WordGloss> breakdown;
   final String notes;
-  final String sourceLabel; // 'Camera AI', 'Ảnh thư viện', 'Nhập tay'
+  final String sourceLabel;
 
   const OcrResult({
     required this.id,
@@ -108,8 +192,44 @@ class OcrResult {
     required this.vietnameseTranslation,
     required this.breakdown,
     this.notes = '',
-    this.sourceLabel = 'Camera AI',
+    this.sourceLabel = 'OCR Ngoại tuyến (QĐ 1428)',
   });
+
+  OcrResult appendPage(OcrResult nextPage) {
+    return OcrResult(
+      id: id,
+      createdAt: DateTime.now(),
+      taiScript: '$taiScript\n${nextPage.taiScript}'.trim(),
+      transliteration: '$transliteration\n${nextPage.transliteration}'.trim(),
+      ruleTransliteration: '$ruleTransliteration\n${nextPage.ruleTransliteration}'.trim(),
+      vietnameseTranslation: '$vietnameseTranslation\n${nextPage.vietnameseTranslation}'.trim(),
+      breakdown: [...breakdown, ...nextPage.breakdown],
+      notes: [notes, nextPage.notes].where((s) => s.trim().isNotEmpty).join(' | '),
+      sourceLabel: 'Tài liệu nhiều trang',
+    );
+  }
+
+  String toBilingualTxt() {
+    final sb = StringBuffer()
+      ..writeln('=== CHỮ THÁI SƠN LA - DNT (QĐ 1428/2013) ===')
+      ..writeln()
+      ..writeln('[1. CHỮ THÁI SƠN LA (QĐ 1428/2013)]')
+      ..writeln(taiScript)
+      ..writeln()
+      ..writeln('[2. PHIÊN ÂM CHUẨN QĐ 1428/2013]')
+      ..writeln(transliteration)
+      ..writeln()
+      ..writeln('[3. BẢN DỊCH TIẾNG VIỆT (TAI DAM SƠN LA)]')
+      ..writeln(vietnameseTranslation);
+    if (breakdown.isNotEmpty) {
+      sb.writeln();
+      sb.writeln('[4. PHÂN TÍCH TỪNG TỪ]');
+      for (final w in breakdown) {
+        sb.writeln('- ${w.tai} (${w.transliteration}): ${w.vietnamese}');
+      }
+    }
+    return sb.toString();
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -137,7 +257,7 @@ class OcrResult {
                 .toList()
             : const [],
         notes: (json['notes'] ?? '').toString(),
-        sourceLabel: (json['sourceLabel'] ?? 'Camera AI').toString(),
+        sourceLabel: (json['sourceLabel'] ?? 'OCR Ngoại tuyến (QĐ 1428)').toString(),
       );
 
   static String encodeList(List<OcrResult> items) =>

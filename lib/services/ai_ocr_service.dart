@@ -41,6 +41,67 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
 }
 ''';
 
+
+  static Future<String> _runWithKeyRotation({
+    required AppSettings settings,
+    required Future<String> Function(String apiKey) runner,
+  }) async {
+    final keys = settings.apiKeysList;
+    if (keys.isEmpty) {
+      throw Exception(
+        'Chưa nhập API Key AI. Vui lòng vào tab "Font & IME" để nhập Gemini API Key (có thể nhập nhiều key, mỗi dòng 1 key để tự xoay vòng).',
+      );
+    }
+    Object? lastErr;
+    for (int i = 0; i < keys.length; i++) {
+      try {
+        return await runner(keys[i]);
+      } catch (e) {
+        lastErr = e;
+        final msg = e.toString().toLowerCase();
+        final retryable = msg.contains('429') ||
+            msg.contains('quota') ||
+            msg.contains('rate') ||
+            msg.contains('resource_exhausted') ||
+            msg.contains('401') ||
+            msg.contains('403');
+        if (!retryable || i == keys.length - 1) rethrow;
+      }
+    }
+    throw Exception(lastErr?.toString() ?? 'Tất cả API Key đều gặp lỗi.');
+  }
+
+  /// Kiểm tra phiên bản mới từ GitHub Releases (trả về map {latest, url, hasUpdate})
+  static Future<Map<String, dynamic>> checkGithubUpdate({
+    required String repo,
+    required String currentVersion,
+  }) async {
+    final cleaned = repo.trim().replaceAll(RegExp(r'^https?://github\.com/'), '').replaceAll(RegExp(r'/+$'), '');
+    if (!cleaned.contains('/')) {
+      throw Exception('Vui lòng nhập tên repo GitHub dạng "ten-tai-khoan/ten-repo".');
+    }
+    final res = await http.get(
+      Uri.parse('https://api.github.com/repos/$cleaned/releases/latest'),
+      headers: {'Accept': 'application/vnd.github+json'},
+    ).timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) {
+      throw Exception('Không kiểm tra được GitHub Releases (HTTP ${res.statusCode}).');
+    }
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    final tag = (data['tag_name'] ?? '').toString().replaceFirst(RegExp(r'^v'), '');
+    String apkUrl = (data['html_url'] ?? '').toString();
+    if (data['assets'] is List) {
+      for (final a in data['assets'] as List) {
+        if (a is Map && (a['name'] ?? '').toString().endsWith('.apk')) {
+          apkUrl = (a['browser_download_url'] ?? apkUrl).toString();
+          break;
+        }
+      }
+    }
+    final hasUpdate = tag.isNotEmpty && tag != currentVersion;
+    return {'latest': tag, 'url': apkUrl, 'hasUpdate': hasUpdate};
+  }
+
   /// Quét ảnh chụp / ảnh thư viện bằng AI Vision (Gemini / OpenAI / Custom)
   static Future<OcrResult> scanImage({
     required Uint8List imageBytes,
@@ -48,29 +109,26 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
     required AppSettings settings,
     required String sourceLabel,
   }) async {
-    if (settings.apiKey.trim().isEmpty) {
-      throw Exception(
-        'Chưa nhập API Key AI. Vui lòng vào tab "Font & Cài đặt" để nhập Gemini API Key (miễn phí tại aistudio.google.com) hoặc OpenAI API Key.',
-      );
-    }
-
     final b64 = base64Encode(imageBytes);
-    final rawJsonText = settings.apiProvider == 'gemini'
-        ? await _callGeminiVision(
-            apiKey: settings.apiKey.trim(),
-            model: settings.modelName.trim().isEmpty ? 'gemini-2.5-flash' : settings.modelName.trim(),
-            base64Image: b64,
-            mimeType: mimeType,
-          )
-        : await _callOpenAiCompatibleVision(
-            baseUrl: settings.apiProvider == 'openai'
-                ? 'https://api.openai.com/v1'
-                : settings.customBaseUrl.trim(),
-            apiKey: settings.apiKey.trim(),
-            model: settings.modelName.trim().isEmpty ? 'gpt-4o-mini' : settings.modelName.trim(),
-            base64Image: b64,
-            mimeType: mimeType,
-          );
+    final rawJsonText = await _runWithKeyRotation(
+      settings: settings,
+      runner: (key) => settings.apiProvider == 'gemini'
+          ? _callGeminiVision(
+              apiKey: key,
+              model: settings.modelName.trim().isEmpty ? 'gemini-2.5-flash' : settings.modelName.trim(),
+              base64Image: b64,
+              mimeType: mimeType,
+            )
+          : _callOpenAiCompatibleVision(
+              baseUrl: settings.apiProvider == 'openai'
+                  ? 'https://api.openai.com/v1'
+                  : settings.customBaseUrl.trim(),
+              apiKey: key,
+              model: settings.modelName.trim().isEmpty ? 'gpt-4o-mini' : settings.modelName.trim(),
+              base64Image: b64,
+              mimeType: mimeType,
+            ),
+    );
 
     return _parseOcrJson(rawJsonText, sourceLabel);
   }
@@ -80,7 +138,7 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
     required String inputText,
     required AppSettings settings,
   }) async {
-    if (settings.apiKey.trim().isEmpty) {
+    if ((settings.apiKeysList.isEmpty ? '' : settings.apiKeysList.first).isEmpty) {
       throw Exception('Chưa nhập API Key AI trong tab "Font & Cài đặt".');
     }
     final userPrompt =
@@ -88,7 +146,7 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
 
     final rawJsonText = settings.apiProvider == 'gemini'
         ? await _callGeminiText(
-            apiKey: settings.apiKey.trim(),
+            apiKey: (settings.apiKeysList.isEmpty ? '' : settings.apiKeysList.first),
             model: settings.modelName.trim().isEmpty ? 'gemini-2.5-flash' : settings.modelName.trim(),
             prompt: userPrompt,
           )
@@ -96,7 +154,7 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
             baseUrl: settings.apiProvider == 'openai'
                 ? 'https://api.openai.com/v1'
                 : settings.customBaseUrl.trim(),
-            apiKey: settings.apiKey.trim(),
+            apiKey: (settings.apiKeysList.isEmpty ? '' : settings.apiKeysList.first),
             model: settings.modelName.trim().isEmpty ? 'gpt-4o-mini' : settings.modelName.trim(),
             prompt: userPrompt,
           );
@@ -110,7 +168,7 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
     required String vietText,
     required AppSettings settings,
   }) async {
-    if (settings.apiKey.trim().isEmpty) {
+    if ((settings.apiKeysList.isEmpty ? '' : settings.apiKeysList.first).isEmpty) {
       throw Exception('Chưa nhập API Key AI trong tab "Font & IME".');
     }
     final userPrompt =
@@ -118,7 +176,7 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
 
     final rawJsonText = settings.apiProvider == 'gemini'
         ? await _callGeminiText(
-            apiKey: settings.apiKey.trim(),
+            apiKey: (settings.apiKeysList.isEmpty ? '' : settings.apiKeysList.first),
             model: settings.modelName.trim().isEmpty ? 'gemini-2.5-flash' : settings.modelName.trim(),
             prompt: userPrompt,
           )
@@ -126,7 +184,7 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
             baseUrl: settings.apiProvider == 'openai'
                 ? 'https://api.openai.com/v1'
                 : settings.customBaseUrl.trim(),
-            apiKey: settings.apiKey.trim(),
+            apiKey: (settings.apiKeysList.isEmpty ? '' : settings.apiKeysList.first),
             model: settings.modelName.trim().isEmpty ? 'gpt-4o-mini' : settings.modelName.trim(),
             prompt: userPrompt,
           );
@@ -136,13 +194,13 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
 
   /// Kiểm tra kết nối API Key
   static Future<String> testConnection(AppSettings settings) async {
-    if (settings.apiKey.trim().isEmpty) {
+    if ((settings.apiKeysList.isEmpty ? '' : settings.apiKeysList.first).isEmpty) {
       throw Exception('Vui lòng nhập API Key trước khi kiểm tra.');
     }
     if (settings.apiProvider == 'gemini') {
       final model = settings.modelName.trim().isEmpty ? 'gemini-2.5-flash' : settings.modelName.trim();
       final uri = Uri.parse(
-        'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${Uri.encodeComponent(settings.apiKey.trim())}',
+        'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${Uri.encodeComponent((settings.apiKeysList.isEmpty ? '' : settings.apiKeysList.first))}',
       );
       final res = await http.post(
         uri,
@@ -171,7 +229,7 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
         Uri.parse('$base/chat/completions'),
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': 'Bearer ${settings.apiKey.trim()}',
+          'Authorization': 'Bearer ${(settings.apiKeysList.isEmpty ? '' : settings.apiKeysList.first)}',
         },
         body: jsonEncode({
           'model': model,

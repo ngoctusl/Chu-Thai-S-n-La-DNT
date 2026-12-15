@@ -1,4 +1,5 @@
 import '../data/tai_dam_dictionary.dart';
+import '../models/app_models.dart';
 
 class SyllableAnalysis {
   final String tai;
@@ -37,6 +38,25 @@ class OfflineTranslationResult {
 /// Bộ máy phiên âm 2 chiều, đánh vần chuẩn Trang 5 QĐ 1428/2013 và dịch 2 chiều Thái ↔ Việt (Tai Dam)
 class TaiTransliterator {
   TaiTransliterator._();
+
+  static List<TaiDictEntry> _customEntries = const [];
+
+  /// Nạp thêm từ điển địa phương do người dùng tự thêm
+  static void setCustomDictionary(List<CustomDictItem> items) {
+    _customEntries = items
+        .map((e) => TaiDictEntry(tai: e.tai, roman: e.roman, viet: e.viet, category: e.category))
+        .toList();
+  }
+
+  static Iterable<TaiDictEntry> get _allEntries sync* {
+    yield* _customEntries;
+    yield* TaiDamDictionary.entries;
+  }
+
+  /// Bỏ dấu thanh Mai siêng (꪿, ꫀ, ꫁, ꫂ) để hiển thị theo dạng chữ Thái cổ truyền thống
+  static String stripToneMarks(String taiText) {
+    return taiText.replaceAll(RegExp(r'[\uAABF\uAAC0\uAAC1\uAAC2]'), '');
+  }
 
   // Phụ âm đầu: codepoint -> [âm Việt, isHigh, cách đọc trong bảng QĐ 1428]
   static const Map<int, List<dynamic>> _initials = {
@@ -242,7 +262,7 @@ class TaiTransliterator {
     final targetNorm = _normalizeLatin(targetLower);
 
     // 1. Khớp chính xác một nghĩa trong danh sách nghĩa phân tách bởi dấu phẩy / ngoặc
-    for (final e in TaiDamDictionary.entries) {
+    for (final e in _allEntries) {
       final parts = e.viet
           .toLowerCase()
           .replaceAll(RegExp(r'\([^)]*\)'), '')
@@ -255,7 +275,7 @@ class TaiTransliterator {
     }
 
     // 2. Khớp bỏ dấu tiếng Việt
-    for (final e in TaiDamDictionary.entries) {
+    for (final e in _allEntries) {
       final parts = e.viet
           .toLowerCase()
           .replaceAll(RegExp(r'\([^)]*\)'), '')
@@ -269,7 +289,7 @@ class TaiTransliterator {
 
     // 3. Khớp bỏ tiền tố phổ biến "con ", "quả ", "cây ", "người ", "bàn ", "buổi "
     const prefixes = ['con ', 'quả ', 'cây ', 'người ', 'bàn ', 'buổi ', 'ngôi ', 'bông '];
-    for (final e in TaiDamDictionary.entries) {
+    for (final e in _allEntries) {
       final parts = e.viet
           .toLowerCase()
           .replaceAll(RegExp(r'\([^)]*\)'), '')
@@ -665,7 +685,7 @@ class TaiTransliterator {
     final out = <String>[];
     for (final w in words) {
       final norm = _normalizeLatin(w);
-      final exact = TaiDamDictionary.entries.where((e) => _normalizeLatin(e.roman) == norm).toList();
+      final exact = _allEntries.where((e) => _normalizeLatin(e.roman) == norm).toList();
       if (exact.isNotEmpty) {
         out.add(exact.first.tai);
         continue;
@@ -821,13 +841,13 @@ class TaiTransliterator {
     final rLower = romanWord.trim().toLowerCase();
     final rNorm = _normalizeLatin(rLower);
 
-    for (final e in TaiDamDictionary.entries) {
+    for (final e in _allEntries) {
       if (e.tai == tTrim) return e.viet;
     }
-    for (final e in TaiDamDictionary.entries) {
+    for (final e in _allEntries) {
       if (e.roman.toLowerCase() == rLower) return e.viet;
     }
-    for (final e in TaiDamDictionary.entries) {
+    for (final e in _allEntries) {
       if (_normalizeLatin(e.roman) == rNorm) return e.viet;
     }
     return '';

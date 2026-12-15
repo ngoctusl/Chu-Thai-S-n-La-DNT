@@ -5,6 +5,7 @@ import '../models/app_models.dart';
 class StorageService {
   static const String _kSettingsKey = 'thai_sonla_settings_v1';
   static const String _kHistoryKey = 'thai_sonla_history_v1';
+  static const String _kCustomDictKey = 'thai_sonla_custom_dict_v1';
 
   static Future<AppSettings> loadSettings() async {
     final prefs = await SharedPreferences.getInstance();
@@ -33,5 +34,17 @@ class StorageService {
     final prefs = await SharedPreferences.getInstance();
     final capped = items.length > 50 ? items.sublist(0, 50) : items;
     await prefs.setString(_kHistoryKey, OcrResult.encodeList(capped));
+  }
+
+  static Future<List<CustomDictItem>> loadCustomDict() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_kCustomDictKey);
+    if (raw == null || raw.isEmpty) return [];
+    return CustomDictItem.decodeList(raw);
+  }
+
+  static Future<void> saveCustomDict(List<CustomDictItem> items) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kCustomDictKey, CustomDictItem.encodeList(items));
   }
 }

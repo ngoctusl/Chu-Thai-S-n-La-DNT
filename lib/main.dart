@@ -7,6 +7,8 @@ import 'screens/scan_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/type_translate_screen.dart';
 import 'services/storage_service.dart';
+import 'services/tai_speech_service.dart';
+import 'services/tai_transliterator.dart';
 import 'theme/app_theme.dart';
 
 void main() {
@@ -39,6 +41,7 @@ class _HomeShellState extends State<HomeShell> {
   int _tabIndex = 0;
   AppSettings _settings = const AppSettings();
   List<OcrResult> _history = [];
+  List<CustomDictItem> _customDict = [];
   String? _pendingTranslatorText;
   bool _loading = true;
 
@@ -51,24 +54,43 @@ class _HomeShellState extends State<HomeShell> {
   Future<void> _initData() async {
     final loadedSettings = await StorageService.loadSettings();
     final loadedHistory = await StorageService.loadHistory();
+    final loadedCustom = await StorageService.loadCustomDict();
+    TaiSpeechService.setDefaultRate(loadedSettings.ttsSpeed);
+    TaiTransliterator.setCustomDictionary(loadedCustom);
     if (mounted) {
       setState(() {
         _settings = loadedSettings;
         _history = loadedHistory;
+        _customDict = loadedCustom;
         _loading = false;
       });
     }
   }
 
   Future<void> _updateSettings(AppSettings updated) async {
+    TaiSpeechService.setDefaultRate(updated.ttsSpeed);
     setState(() => _settings = updated);
     await StorageService.saveSettings(updated);
   }
 
   Future<void> _addHistory(OcrResult item) async {
-    final next = [item, ..._history];
+    final next = [item, ..._history.where((e) => e.id != item.id)];
     setState(() => _history = next);
     await StorageService.saveHistory(next);
+  }
+
+  Future<void> _addCustomDictEntry(CustomDictItem item) async {
+    final next = [item, ..._customDict];
+    TaiTransliterator.setCustomDictionary(next);
+    setState(() => _customDict = next);
+    await StorageService.saveCustomDict(next);
+  }
+
+  Future<void> _deleteCustomDictEntry(String id) async {
+    final next = _customDict.where((e) => e.id != id).toList();
+    TaiTransliterator.setCustomDictionary(next);
+    setState(() => _customDict = next);
+    await StorageService.saveCustomDict(next);
   }
 
   void _openTranslatorWith(String text) {
@@ -100,6 +122,9 @@ class _HomeShellState extends State<HomeShell> {
       ),
       DictionaryScreen(
         settings: _settings,
+        customEntries: _customDict,
+        onAddCustomEntry: _addCustomDictEntry,
+        onDeleteCustomEntry: _deleteCustomDictEntry,
         onSendToTranslator: _openTranslatorWith,
       ),
       ReferenceScreen(settings: _settings),
