@@ -261,6 +261,7 @@ class TaiTransliterator {
     final targetLower = vietPhrase.toLowerCase().trim();
     if (targetLower.isEmpty) return null;
     final targetNorm = TaiSonLaDictionary.normalizeLatin(targetLower);
+    final hasDiacritics = targetLower != targetNorm;
 
     // Ưu tiên từ địa phương người dùng tự thêm
     for (final e in _customEntries) {
@@ -270,14 +271,21 @@ class TaiTransliterator {
           .map((p) => p.trim())
           .where((p) => p.isNotEmpty);
       for (final p in parts) {
-        if (p == targetLower || TaiSonLaDictionary.normalizeLatin(p) == targetNorm) return e;
+        if (p == targetLower) return e;
+        if (!hasDiacritics && TaiSonLaDictionary.normalizeLatin(p) == targetNorm) return e;
       }
     }
 
-    // Tra cứu O(1) trên toàn bộ 13.247 mục từ hợp nhất
-    return TaiSonLaDictionary.lookupVietExact(targetLower) ??
-        TaiSonLaDictionary.lookupVietNorm(targetNorm) ??
+    // Tra cứu O(1) chính xác có dấu trên toàn bộ 13.200+ mục từ hợp nhất.
+    // Chỉ dùng so khớp không dấu (lookupVietNorm) khi người dùng gõ tiếng Việt không dấu,
+    // tránh nhầm dấu thanh (VD: 'bạn đi' bị nhầm thành 'bán đi', 'Sơn' thành 'sớn').
+    final exactHit = TaiSonLaDictionary.lookupVietExact(targetLower) ??
         TaiSonLaDictionary.lookupVietCore(targetLower);
+    if (exactHit != null) return exactHit;
+    if (!hasDiacritics) {
+      return TaiSonLaDictionary.lookupVietNorm(targetNorm);
+    }
+    return null;
   }
 
   static bool _isSpecialSymbol(int cp) =>

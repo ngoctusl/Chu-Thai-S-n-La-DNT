@@ -623,7 +623,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode=25")
+            appendLine("versionCode=26")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -2707,10 +2707,21 @@ object OfflineTaiOcrEngine {{
                 var sumViet = 0f
 
                 for (c in wComps) {{
-                    val (chT, scT) = matchComp(c, w, templates, hwNn, setOf("base", "special"))
+                    val (chBase, scBase) = matchComp(c, w, templates, hwNn, setOf("base"))
+                    var chT = chBase
+                    var scT = scBase
+                    // Ký tự đặc biệt (ꫛ, ꫜ, ꫞, ꫟) chỉ cho phép khi đứng độc lập 1 mình và vượt trội hẳn chữ thường
+                    if (wComps.size == 1) {{
+                        val (chSpec, scSpec) = matchComp(c, w, templates, hwNn, setOf("special"))
+                        if (chSpec != null && scSpec >= 0.80f && scSpec > scBase + 0.15f) {{
+                            chT = chSpec
+                            scT = scSpec
+                        }}
+                    }}
                     val (chD, scD) = matchComp(c, w, templates, hwNn, setOf("digit"))
                     val (chV, scV) = matchComp(c, w, templates, null, setOf("viet"))
-                    taiChars.add(if (scT >= 0.46f) (chT ?: "") else "")
+                    val minTaiScore = if (wComps.size == 1) 0.52f else 0.46f
+                    taiChars.add(if (scT >= minTaiScore) (chT ?: "") else "")
                     taiScores.add(max(0f, scT))
                     digitChars.add(if (scD >= 0.50f) (chD ?: "") else "")
                     vietChars.add(if (scV >= 0.50f) (chV ?: "") else "")
@@ -2870,11 +2881,26 @@ object OfflineTaiOcrEngine {{
         }}
         val maxC = counts.maxOrNull() ?: 1f
         val normScale = if (maxC > 0f) 1f / maxC else 1f
-        // Tự động tăng độ đậm cho nét bút bi viết tay mảnh để khớp chuẩn với mẫu chữ & mạng nơ-ron
+        // Tự động tăng độ đậm & làm dày nhẹ nét bút bi viết tay mảnh để khớp chuẩn với mẫu chữ & mạng nơ-ron
         val inkDensity = comp.area.toFloat() / max(1, cw * ch).toFloat()
-        val strokeGain = if (inkDensity < 0.24f && cw >= 8 && ch >= 8) 1.85f else 1.40f
+        val isThinPen = inkDensity < 0.22f && cw >= 10 && ch >= 10
+        val strokeGain = if (inkDensity < 0.24f && cw >= 8 && ch >= 8) 1.90f else 1.40f
         for (i in 0 until 256) {{
             canvas[i] = min(1f, counts[i] * normScale * strokeGain)
+        }}
+        if (isThinPen) {{
+            val thickened = canvas.copyOf()
+            for (y in 1 until 15) {{
+                val off = y * 16
+                for (x in 1 until 15) {{
+                    val nbMax = max(
+                        max(canvas[off + x - 1], canvas[off + x + 1]),
+                        max(canvas[(y - 1) * 16 + x], canvas[(y + 1) * 16 + x])
+                    )
+                    thickened[off + x] = max(canvas[off + x], nbMax * 0.52f)
+                }}
+            }}
+            System.arraycopy(thickened, 0, canvas, 0, 256)
         }}
 
         // 3x3 Gaussian-like blur
