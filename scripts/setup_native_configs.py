@@ -1116,7 +1116,7 @@ object OfflineTaiOcrEngine {{
 
         val avgConf = if (totalGlyphs > 0) ((totalScore / totalGlyphs) * 100f).toInt().coerceIn(0, 99) else 0
         return mapOf(
-            "taiScript" to outLines.joinToString("\n"),
+            "taiScript" to outLines.joinToString("\\n"),
             "glyphCount" to totalGlyphs,
             "lineCount" to outLines.size,
             "confidence" to avgConf
