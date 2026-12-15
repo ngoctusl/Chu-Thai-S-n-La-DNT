@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'app_version.dart';
+import 'data/tai_sonla_dictionary.dart';
 import 'models/app_models.dart';
 import 'screens/dictionary_screen.dart';
 import 'screens/reference_screen.dart';
 import 'screens/scan_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/type_translate_screen.dart';
+import 'screens/voice_dialog_screen.dart';
 import 'services/storage_service.dart';
 import 'services/tai_speech_service.dart';
 import 'services/tai_transliterator.dart';
@@ -52,6 +54,7 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _initData() async {
+    await TaiSonLaDictionary.ensureLoaded();
     final loadedSettings = await StorageService.loadSettings();
     final loadedHistory = await StorageService.loadHistory();
     final loadedCustom = await StorageService.loadCustomDict();
@@ -166,6 +169,20 @@ class _HomeShellState extends State<HomeShell> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Thoại 2 chiều (Việt ⇄ Thái)',
+            icon: const Icon(Icons.record_voice_over_rounded, color: Color(0xFFFFE08A)),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => VoiceDialogScreen(
+                    settings: _settings,
+                    onSendToTranslator: _openTranslatorWith,
+                  ),
+                ),
+              );
+            },
+          ),
           Container(
             margin: const EdgeInsets.only(right: 12),
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),

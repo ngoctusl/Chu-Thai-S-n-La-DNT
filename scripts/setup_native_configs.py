@@ -63,6 +63,7 @@ def configure_android():
         '<uses-permission android:name="android.permission.INTERNET" />',
         '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />',
         '<uses-permission android:name="android.permission.CAMERA" />',
+        '<uses-permission android:name="android.permission.RECORD_AUDIO" />',
         '<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />',
         '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
         '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />',
@@ -125,6 +126,14 @@ def configure_android():
         )
         content = content.replace("</manifest>", tts_query, 1)
 
+    if "android.speech.RecognitionService" not in content:
+        speech_query = '''    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+'''
+        content = content.replace("</manifest>", f"{speech_query}</manifest>", 1)
     manifest_path.write_text(content, encoding="utf-8")
     print(f"[OK] Configured {manifest_path}")
 
@@ -259,7 +268,16 @@ def configure_kotlin_sources():
 
     main_activity_kt = f"""package {pkg}
 
+import android.Manifest
+import android.app.Activity
 import android.content.ContentValues
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -280,12 +298,26 @@ import java.util.zip.ZipOutputStream
 
 class MainActivity : FlutterActivity() {{
     private val channelName = "com.dnt.thaisonla/native"
+    private val reqRecordAudio = 4102
+    private val reqVoiceFallback = 4103
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var pendingVoiceResult: MethodChannel.Result? = null
+    private var pendingVoiceLocale: String = "vi-VN"
+    private var lastPartialVoiceText: String = ""
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler {{ call, result ->
                 when (call.method) {{
+                    "startVoiceRecognition" -> {{
+                        val locale = call.argument<String>("locale") ?: "vi-VN"
+                        startVoiceRecognition(locale, result)
+                    }}
+                    "stopVoiceRecognition" -> {{
+                        stopVoiceRecognition()
+                        result.success(true)
+                    }}
                     "runOfflineOcr" -> {{
                         val imageBytes = call.argument<ByteArray>("imageBytes")
                         if (imageBytes == null || imageBytes.isEmpty()) {{
@@ -591,7 +623,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode=20")
+            appendLine("versionCode=25")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -773,6 +805,178 @@ class MainActivity : FlutterActivity() {{
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }}
         startActivity(Intent.createChooser(shareIntent, "Chia sẻ văn bản song ngữ (.txt)"))
+    }}
+
+    private fun startVoiceRecognition(locale: String, result: MethodChannel.Result) {{
+        runOnUiThread {{
+            pendingVoiceResult?.let {{
+                try {{ it.success(mapOf("status" to "cancelled", "message" to "Đã hủy phiên nghe trước")) }} catch (_: Exception) {{}}
+            }}
+            pendingVoiceResult = result
+            pendingVoiceLocale = locale
+
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {{
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), reqRecordAudio)
+                return@runOnUiThread
+            }}
+            beginSpeechListening(locale)
+        }}
+    }}
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {{
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == reqRecordAudio) {{
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {{
+                beginSpeechListening(pendingVoiceLocale)
+            }} else {{
+                finishVoiceResult(mapOf("status" to "error", "message" to "Cần cấp quyền Micro để dùng Thoại 2 chiều"))
+            }}
+        }}
+    }}
+
+    private fun launchVoiceIntentFallback(locale: String): Boolean {{
+        return try {{
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {{
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, locale)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Hãy nói rõ ràng...")
+            }}
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, reqVoiceFallback)
+            true
+        }} catch (_: Exception) {{
+            false
+        }}
+    }}
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {{
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == reqVoiceFallback) {{
+            if (resultCode == Activity.RESULT_OK && data != null) {{
+                val matches = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) ?: arrayListOf()
+                if (matches.isNotEmpty()) {{
+                    finishVoiceResult(mapOf("status" to "ok", "text" to matches[0], "candidates" to matches))
+                    return
+                }}
+            }}
+            finishVoiceResult(mapOf("status" to "cancelled", "message" to "Đã dừng nghe"))
+        }}
+    }}
+
+    private fun beginSpeechListening(locale: String) {{
+        lastPartialVoiceText = ""
+        try {{
+            if (!SpeechRecognizer.isRecognitionAvailable(this)) {{
+                if (!launchVoiceIntentFallback(locale)) {{
+                    finishVoiceResult(mapOf("status" to "error", "message" to "Máy chưa bật Dịch vụ giọng nói Google (Speech Services)"))
+                }}
+                return
+            }}
+            speechRecognizer?.destroy()
+            val sr = SpeechRecognizer.createSpeechRecognizer(this)
+            speechRecognizer = sr
+            sr.setRecognitionListener(object : RecognitionListener {{
+                override fun onReadyForSpeech(params: Bundle?) {{}}
+                override fun onBeginningOfSpeech() {{}}
+                override fun onRmsChanged(rmsdB: Float) {{}}
+                override fun onBufferReceived(buffer: ByteArray?) {{}}
+                override fun onEndOfSpeech() {{}}
+                override fun onEvent(eventType: Int, params: Bundle?) {{}}
+                override fun onPartialResults(partialResults: Bundle?) {{
+                    val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    val first = partial?.firstOrNull()?.trim() ?: ""
+                    if (first.isNotEmpty()) {{
+                        lastPartialVoiceText = first
+                    }}
+                }}
+                override fun onError(error: Int) {{
+                    if (lastPartialVoiceText.isNotEmpty() &&
+                        (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                    ) {{
+                        val captured = lastPartialVoiceText
+                        lastPartialVoiceText = ""
+                        finishVoiceResult(mapOf("status" to "ok", "text" to captured, "candidates" to listOf(captured)))
+                        return
+                    }}
+                    if (error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {{
+                        if (launchVoiceIntentFallback(locale)) return
+                    }}
+                    val msg = when (error) {{
+                        SpeechRecognizer.ERROR_NO_MATCH -> "Không nghe rõ giọng nói, hãy nói chậm và gần micro hơn"
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Hết thời gian chờ giọng nói"
+                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Lỗi mạng khi nhận diện giọng nói (hoặc hãy tải gói Tiếng Việt ngoại tuyến trong Cài đặt Google)"
+                        SpeechRecognizer.ERROR_AUDIO -> "Lỗi thu âm từ micro"
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Chưa cấp quyền Micro"
+                        else -> "Không nhận diện được giọng nói (mã $error)"
+                    }}
+                    finishVoiceResult(mapOf("status" to "error", "message" to msg))
+                }}
+                override fun onResults(results: Bundle?) {{
+                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
+                    if (matches.isEmpty()) {{
+                        if (lastPartialVoiceText.isNotEmpty()) {{
+                            val captured = lastPartialVoiceText
+                            lastPartialVoiceText = ""
+                            finishVoiceResult(mapOf("status" to "ok", "text" to captured, "candidates" to listOf(captured)))
+                        }} else {{
+                            finishVoiceResult(mapOf("status" to "error", "message" to "Không nghe rõ nội dung"))
+                        }}
+                    }} else {{
+                        lastPartialVoiceText = ""
+                        finishVoiceResult(mapOf("status" to "ok", "text" to matches[0], "candidates" to matches))
+                    }}
+                }}
+            }})
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {{
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, locale)
+                putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, locale)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+            }}
+            sr.startListening(intent)
+        }} catch (e: Exception) {{
+            if (!launchVoiceIntentFallback(locale)) {{
+                finishVoiceResult(mapOf("status" to "error", "message" to (e.message ?: "Lỗi khởi động nhận diện giọng nói")))
+            }}
+        }}
+    }}
+
+    private fun stopVoiceRecognition() {{
+        runOnUiThread {{
+            try {{
+                speechRecognizer?.stopListening()
+                speechRecognizer?.cancel()
+            }} catch (_: Exception) {{}}
+            if (lastPartialVoiceText.isNotEmpty()) {{
+                val captured = lastPartialVoiceText
+                lastPartialVoiceText = ""
+                finishVoiceResult(mapOf("status" to "ok", "text" to captured, "candidates" to listOf(captured)))
+            }} else {{
+                finishVoiceResult(mapOf("status" to "cancelled", "message" to "Đã dừng nghe"))
+            }}
+        }}
+    }}
+
+    private fun finishVoiceResult(payload: Map<String, Any>) {{
+        val res = pendingVoiceResult ?: return
+        pendingVoiceResult = null
+        try {{
+            res.success(payload)
+        }} catch (_: Exception) {{}}
+    }}
+
+    override fun onDestroy() {{
+        try {{
+            speechRecognizer?.destroy()
+            speechRecognizer = null
+        }} catch (_: Exception) {{}}
+        super.onDestroy()
     }}
 }}
 """
@@ -1484,14 +1688,16 @@ object OfflineTaiOcrEngine {{
             val thinH = FloatArray(n)
             val thinV = FloatArray(n)
             for (i in 0 until n) {{
-                thinH[i] = min(95f, max(0f, inv[i] - erodeV5[i]))
-                thinV[i] = min(95f, max(0f, inv[i] - erodeH5[i]))
+                thinH[i] = max(0f, inv[i] - erodeV5[i])
+                thinV[i] = max(0f, inv[i] - erodeH5[i])
             }}
-            // Chỉ xóa đường kẻ ô ly thực sự dài (>= 56px và >= 1/7 cạnh ảnh) để KHÔNG bao giờ xóa mất nét dọc nguyên âm (ꪶ, ꪹ, ꪱ, ꪵ)
+            // Xóa sạch cả đường kẻ vở/ô ly bị nghiêng (±4°) bằng dung sai 9px/7px rồi chỉ áp lên đúng pixel nét mảnh (min với thinH/thinV)
             val lh = max(56, w / 7)
             val lv = max(56, h / 7)
-            hGrid = morphH(morphH(morphV(thinH, w, h, 3, true), w, h, lh, false), w, h, lh, true)
-            vGrid = morphV(morphV(morphH(thinV, w, h, 3, true), w, h, lv, false), w, h, lv, true)
+            val bandH = morphH(morphH(morphV(thinH, w, h, 9, true), w, h, lh, false), w, h, lh, true)
+            val bandV = morphV(morphV(morphH(thinV, w, h, 7, true), w, h, lv, false), w, h, lv, true)
+            hGrid = FloatArray(n) {{ i -> min(bandH[i], thinH[i]) }}
+            vGrid = FloatArray(n) {{ i -> min(bandV[i], thinV[i]) }}
         }} else {{
             hGrid = FloatArray(n)
             vGrid = FloatArray(n)
@@ -1964,6 +2170,104 @@ object OfflineTaiOcrEngine {{
         return out
     }}
 
+    /**
+     * Tự động cân thẳng góc nghiêng nhẹ (±1.5° đến ±6°) cho ảnh chụp vở/tài liệu bị nghiêng tay
+     * bằng phương sai hình chiếu ngang (Horizontal Projection Variance) trên ảnh thu nhỏ (<20ms).
+     * Chỉ xoay khi cải thiện phương sai >= 12% để tuyệt đối không làm lệch ảnh thẳng.
+     */
+    private fun autoDeskewBitmap(src: Bitmap): Bitmap {{
+        if (src.width < 200 || src.height < 120) return src
+        val previewMax = 280
+        val sc = min(previewMax.toFloat() / src.width, previewMax.toFloat() / src.height).coerceAtMost(1f)
+        val pw = max(40, (src.width * sc).toInt())
+        val ph = max(30, (src.height * sc).toInt())
+        val small = Bitmap.createScaledBitmap(src, pw, ph, true)
+        val px = IntArray(pw * ph)
+        small.getPixels(px, 0, pw, 0, 0, pw, ph)
+        if (small != src) small.recycle()
+
+        var sumLum = 0.0
+        val lum = FloatArray(pw * ph)
+        for (i in px.indices) {{
+            val p = px[i]
+            val v = 0.299f * ((p shr 16) and 0xFF) + 0.587f * ((p shr 8) and 0xFF) + 0.114f * (p and 0xFF)
+            lum[i] = v
+            sumLum += v
+        }}
+        val meanLum = (sumLum / (pw * ph)).toFloat()
+        val thr = meanLum - 22f
+        val inkX = IntArray(pw * ph)
+        val inkY = IntArray(pw * ph)
+        var inkCount = 0
+        for (y in 2 until ph - 2) {{
+            val off = y * pw
+            for (x in 2 until pw - 2) {{
+                if (lum[off + x] < thr) {{
+                    inkX[inkCount] = x
+                    inkY[inkCount] = y
+                    inkCount++
+                }}
+            }}
+        }}
+        if (inkCount < 60) return src
+
+        val cx = pw * 0.5
+        val cy = ph * 0.5
+        val hist = IntArray(ph + 40)
+
+        fun scoreAngle(deg: Float): Double {{
+            val rad = Math.toRadians(deg.toDouble())
+            val sinA = kotlin.math.sin(rad)
+            val cosA = kotlin.math.cos(rad)
+            hist.fill(0)
+            for (i in 0 until inkCount) {{
+                val dx = inkX[i] - cx
+                val dy = inkY[i] - cy
+                val ny = (dx * sinA + dy * cosA + cy).toInt() + 20
+                if (ny in hist.indices) hist[ny]++
+            }}
+            var sumSq = 0.0
+            for (v in hist) {{
+                if (v > 0) sumSq += v.toDouble() * v.toDouble()
+            }}
+            return sumSq
+        }}
+
+        val baseScore = scoreAngle(0f)
+        var bestAngle = 0f
+        var bestScore = baseScore
+        val coarseAngles = floatArrayOf(-6f, -4.5f, -3f, -1.5f, 1.5f, 3f, 4.5f, 6f)
+        for (deg in coarseAngles) {{
+            val s = scoreAngle(deg)
+            if (s > bestScore) {{
+                bestScore = s
+                bestAngle = deg
+            }}
+        }}
+        if (bestAngle != 0f) {{
+            for (delta in floatArrayOf(-0.5f, 0.5f)) {{
+                val deg = bestAngle + delta
+                val s = scoreAngle(deg)
+                if (s > bestScore) {{
+                    bestScore = s
+                    bestAngle = deg
+                }}
+            }}
+        }}
+        if (kotlin.math.abs(bestAngle) < 1.5f || bestScore < baseScore * 1.12) {{
+            return src
+        }}
+
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(Color.WHITE)
+        val matrix = Matrix()
+        matrix.postRotate(bestAngle, src.width * 0.5f, src.height * 0.5f)
+        canvas.drawBitmap(src, matrix, Paint(Paint.FILTER_BITMAP_FLAG))
+        src.recycle()
+        return out
+    }}
+
     fun recognize(assets: AssetManager, imageBytes: ByteArray): Map<String, Any> {{
         val templates = loadTemplates(assets)
         val hwNn = loadHwNn(assets)
@@ -1971,7 +2275,7 @@ object OfflineTaiOcrEngine {{
             ?: throw IllegalArgumentException("Không giải mã được dữ liệu ảnh")
 
         val maxDim = 1350
-        val bmp = if (rawBmp.width > maxDim || rawBmp.height > maxDim) {{
+        val scaledBmp = if (rawBmp.width > maxDim || rawBmp.height > maxDim) {{
             val sc = min(maxDim.toFloat() / rawBmp.width, maxDim.toFloat() / rawBmp.height)
             val nw = max(1, (rawBmp.width * sc).toInt())
             val nh = max(1, (rawBmp.height * sc).toInt())
@@ -1981,6 +2285,7 @@ object OfflineTaiOcrEngine {{
         }} else {{
             rawBmp
         }}
+        val bmp = autoDeskewBitmap(scaledBmp)
 
         val w = bmp.width
         val h = bmp.height

@@ -1,19 +1,38 @@
-/// Từ điển Chữ Thái cổ truyền Sơn La (QĐ 1428/2013) – Tiếng Việt tích hợp Offline
-/// Bao gồm toàn bộ từ vựng/ví dụ trong QĐ 1428/QĐ-UBND (2013) tỉnh Sơn La
-/// và vốn từ vựng giao tiếp, văn hóa, bản mường Thái Đen Tây Bắc – Sơn La.
+import 'dart:convert';
+import 'package:flutter/services.dart' show rootBundle;
+
+/// Từ điển hợp nhất Chữ Thái cổ truyền Sơn La (QĐ 1428/2013) & Từ vựng Thái - Việt (Mường So, Lai Châu)
+/// Tải ngoại tuyến 100% từ assets/data/thai_sonla_dictionary.json (13.247 mục từ) cùng chỉ mục băm O(1).
 
 class TaiDictEntry {
   final String tai;
   final String roman;
   final String viet;
   final String category;
+  final String romanLower;
+  final String romanNorm;
+  final String romanLoose;
+  final int wordCount;
+  final String vietLower;
+  final String vietNorm;
 
-  const TaiDictEntry({
+  TaiDictEntry({
     required this.tai,
     required this.roman,
     required this.viet,
     required this.category,
-  });
+  })  : romanLower = roman.toLowerCase(),
+        romanNorm = TaiSonLaDictionary.normalizeLatin(roman),
+        romanLoose = TaiSonLaDictionary.loosePhonetic(roman.toLowerCase()),
+        wordCount = _countWords(roman),
+        vietLower = viet.toLowerCase(),
+        vietNorm = TaiSonLaDictionary.normalizeLatin(viet);
+
+  static int _countWords(String s) {
+    final t = s.trim();
+    if (t.isEmpty) return 0;
+    return t.split(RegExp(r'\s+')).length;
+  }
 }
 
 class TaiSonLaDictionary {
@@ -25,244 +44,282 @@ class TaiSonLaDictionary {
     'Giao tiếp & Xưng hô',
     'Gia đình & Con người',
     'Thiên nhiên & Bản mường',
+    'Thực vật',
+    'Động vật',
     'Ẩm thực & Đời sống',
+    'Bệnh lý & Y học',
+    'Văn hóa & Tín ngưỡng',
     'Động từ & Hoạt động',
     'Tính từ & Trạng thái',
     'Thời gian & Số đếm',
-    'Văn hóa Thái Sơn La',
+    'Từ vựng tổng hợp',
   ];
 
-  static const List<TaiDictEntry> entries = [
-    // ===== VÍ DỤ TRỰC TIẾP TRONG QĐ 1428/2013 SƠN LA =====
-    TaiDictEntry(tai: '\uAAAE\uAAAE\uAA80 \uAA99\uAAAE\uAA80', roman: 'oc noc', viet: 'ra ngoài', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAA9A\uAAAE\uAA80 \uAA8E\uAAAE\uAA99', roman: 'boc xon', viet: 'dạy bảo', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAAA9\uAABF\uAAB7 \uAAAA\uAABD \uAA8E\uAAB7', roman: 'Lò Văn Xo', viet: 'Lò Văn Xo (tên riêng)', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAAB9\uAAA3\uAA89 \uAAAC\uAAB9\uAAB1', roman: 'mương hau', viet: 'mường ta', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAAB9\uAAAE\uAAB1 \uAAA3\uAAB8', roman: 'au mia', viet: 'lấy vợ', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAAAE\uAABD \uAA99\uAABD\uAAC1', roman: 'ăn nặn', viet: 'cái kia', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAAAE\uAABD \uAA99\uAAB2\uAAC1', roman: 'ăn nị', viet: 'cái này', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAA9A\uAABD\uAAC1 \uAAA2\uAABD', roman: 'bắn măn', viet: 'củ mài', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAA9C\uAAB0\uAA92 \uAA9C\uAAB1', roman: 'pắt pa', viet: 'bắt cá', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAA9A\uAAB4\uAA92 \uAAA2\uAAB2\uAA99', roman: 'bút min', viet: 'thiu thối', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAAAB\uAAB8\uAA92 \uAA99\uAAB1\uAAA3', roman: 'Việt Nam', viet: 'Việt Nam', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAAB9\uAA93\uAAB8\uAA92 \uAAB9\uAAA5\uAA99', roman: 'dệt dượn', viet: 'làm lụng', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAA82\uAAB0\uAA9A \uAAB5\uAA8E', roman: 'khắp xòe', viet: 'hát, múa', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAA92\uAAB0\uAA9A \uAA94\uAAB1', roman: 'đắp ta', viet: 'nhắm mắt', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAA9C\uAAB0\uAA9A \uAA8E\uAAB3', roman: 'pắp xư', viet: 'quyển sách', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAA9A\uAAB1\uAA99', roman: 'ban', viet: 'bản, làng', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAAB6\uAA9A\uAA89', roman: 'bông', viet: 'sâu (con sâu), lồng', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAA80\uAAAB\uAAB1\uAA89', roman: 'quang', viet: 'rộng rãi, hươu/nai', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAA82\uAAAB\uAAB1\uAA99', roman: 'khoan', viet: 'hồn vía, rìu', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAAA2\uAAB1', roman: 'ma', viet: 'con chó', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAAA2\uAABF\uAAB1', roman: 'má', viet: 'ngâm (gạo)', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAAA2\uAAC1\uAAB1', roman: 'mả', viet: 'lãi, nở ra', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAAA2\uAAB1\uAA80', roman: 'mác', viet: 'quả, trái cây', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAAA3\uAAB1', roman: 'ma', viet: 'về, trở về', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAAA3\uAAC1\uAAB1', roman: 'mạ', viet: 'con ngựa', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAAA3\uAAB1\uAA80', roman: 'mạc', viet: 'mẩy, chắc hạt', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAAA0\uAAB1\uAA80 \uAA8E\uAAB3', roman: 'phác xư', viet: 'gửi thư', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAA9C\uAAB4\uAA80 \uAA9E\uAAB0\uAA80', roman: 'puc phắc', viet: 'trồng rau', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAA9C\uAAB4\uAA80 \uAAB9\uAAAC\uAA99', roman: 'púc hươn', viet: 'dựng nhà', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAA9A\uAAAE\uAA80 \uAAB9\uAA9C\uAA80', roman: 'poc pơc', viet: 'bóc vỏ', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAA89\uAAAE\uAA80 \uAA9E\uAAB0\uAA80', roman: 'ngọc phắc', viet: 'mầm rau', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAA81\uAAA9\uAAB1\uAA9A \uAA81\uAAA9\uAAB1', roman: 'klạp cala', viet: 'chập chờn, lơ mơ, bập bõm', category: 'Ví dụ QĐ 1428'),
-    TaiDictEntry(tai: '\uAA8E\uAAA2\uAAB4\uAA80 \uAA8E\uAAA2\uAAB4\uAA99', roman: 'xmúc xmun', viet: 'khó chịu, nao nao, bứt rứt', category: 'Ví dụ QĐ 1428'),
+  static bool _loaded = false;
+  static List<TaiDictEntry> _entries = [];
 
-    // ===== GIAO TIẾP & XƯNG HÔ =====
-    TaiDictEntry(tai: '\uAA92\uAAB2 \uAA82\uAAB1', roman: 'đi kha', viet: 'xin chào / tốt lắm', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAA82\uAAAE\uAA9A \uAABB\uAA8A', roman: 'khọp chơ', viet: 'cảm ơn', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAA82\uAAAE \uAAB6\uAA94\uAA92', roman: 'kho tôt', viet: 'xin lỗi', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAA82\uAAAE\uAAA5', roman: 'khọi', viet: 'tôi, em (khiêm tốn)', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAA80\uAAB4', roman: 'ku', viet: 'tao, tôi (thân mật)', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAAA3\uAAB3\uAA89', roman: 'mưng', viet: 'mày, bạn (thân mật)', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAAAC\uAAB9\uAAB1', roman: 'hau', viet: 'chúng ta, mình', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAA82\uAAB9\uAAB1', roman: 'khau', viet: 'họ, người ta', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAA9C\uAAAE\uAA99', roman: 'pơn', viet: 'người khác, người ta', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAA9A\uAAAE', roman: 'bò', viet: 'không (phủ định / câu hỏi)', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAAA2\uAAB2', roman: 'mi', viet: 'có', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAA9A\uAAAE \uAAA2\uAAB2', roman: 'bò mi', viet: 'không có', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAAB5\uAAA3\uAA99', roman: 'men', viet: 'đúng, phải', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAA9A\uAAAE \uAAB5\uAAA3\uAA99', roman: 'bò men', viet: 'không phải', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAA92\uAABC', roman: 'đảy', viet: 'được', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAA9A\uAAAE \uAA92\uAABC', roman: 'bò đảy', viet: 'không được', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAA90\uAAB0\uAA89', roman: 'nhăng', viet: 'gì, cái gì; vẫn còn', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAA8E\uAAB0\uAA89', roman: 'xăng', viet: 'cái gì', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAA9C\uAAB3', roman: 'pư', viet: 'như thế nào, sao', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAA8E\uAABC', roman: 'xay', viet: 'ở đâu', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAA9C\uAABC \uAA8E\uAABC', roman: 'pây xay', viet: 'đi đâu đấy?', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAA80\uAAB2\uAA99 \uAA82\uAAB9\uAAB1 \uAAA9\uAAB5\uAAAB', roman: 'kin khảu lẹo', viet: 'ăn cơm rồi', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAA8E\uAAB4\uAA80 \uAA8E\uAA9A\uAAB1\uAAA5', roman: 'xúc xabai', viet: 'mạnh khỏe, bình an', category: 'Giao tiếp & Xưng hô'),
-    TaiDictEntry(tai: '\uAA8E\uAAB3 \uAA8E\uAAB0\uAA89', roman: 'xư xăng', viet: 'tên là gì?', category: 'Giao tiếp & Xưng hô'),
+  // Chỉ mục băm O(1) phục vụ tra cứu & dịch ngoại tuyến tức thì trên 13.200+ mục từ
+  static final Map<String, TaiDictEntry> _byRomanExact = {};
+  static final Map<String, TaiDictEntry> _byRomanToneFree = {};
+  static final Map<String, TaiDictEntry> _byRomanPhonetic = {};
+  static final Map<String, TaiDictEntry> _byVietExact = {};
+  static final Map<String, TaiDictEntry> _byVietNorm = {};
+  static final Map<String, TaiDictEntry> _byVietCore = {};
+  // Chỉ mục gom theo số âm tiết giúp so khớp giọng nói mờ nhanh gấp ~15-20 lần
+  static final Map<int, List<TaiDictEntry>> _byWordCount = {};
 
-    // ===== GIA ĐÌNH & CON NGƯỜI =====
-    TaiDictEntry(tai: '\uAADB', roman: 'côn', viet: 'người (chữ viết tắt)', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAAB6\uAA80\uAA99', roman: 'côn', viet: 'người, con người', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAA9D\uAAAE', roman: 'pò', viet: 'bố, cha', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAAB5\uAAA3', roman: 'mè', viet: 'mẹ', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAA9D\uAAB4', roman: 'pù', viet: 'ông nội', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAAA5\uAAB1', roman: 'nhà', viet: 'bà nội', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAA94\uAAB1', roman: 'tạ', viet: 'ông ngoại; mắt', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAA99\uAAB1\uAAA5', roman: 'nai', viet: 'bà ngoại', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAAAE\uAAB1\uAAA5', roman: 'ai', viet: 'anh trai', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAA9D\uAAB2', roman: 'pì', viet: 'anh/chị (lớn tuổi hơn)', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAA99\uAAAE\uAA89', roman: 'nọng', viet: 'em (trai/gái)', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAAA9\uAAB4\uAA80', roman: 'lục', viet: 'con (con cái)', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAAA8\uAAB1\uAA99', roman: 'lan', viet: 'cháu', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAA9E\uAABA', roman: 'phua', viet: 'chồng', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAAA3\uAAB8', roman: 'mia', viet: 'vợ', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAA9A\uAAB1\uAAAB', roman: 'bào', viet: 'chàng trai, thanh niên', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAA8E\uAAB1\uAAAB', roman: 'xao', viet: 'cô gái, thiếu nữ', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAA8B\uAAB1\uAAA5', roman: 'chai', viet: 'đàn ông, con trai', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAA91\uAAB2\uAA89', roman: 'nhinh', viet: 'phụ nữ, con gái', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAA9D\uAAB9\uAA99', roman: 'pươn', viet: 'bạn bè', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAAAC\uAABA', roman: 'hua', viet: 'đầu', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAA99\uAAB1', roman: 'nả', viet: 'mặt, phía trước', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAA9C\uAAB1\uAA80', roman: 'pác', viet: 'miệng', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAAA3\uAAB3', roman: 'mư', viet: 'bàn tay', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAA94\uAAB2\uAA99', roman: 'tin', viet: 'bàn chân', category: 'Gia đình & Con người'),
-    TaiDictEntry(tai: '\uAABB\uAA8A', roman: 'chơ', viet: 'trái tim, tấm lòng', category: 'Gia đình & Con người'),
+  static List<TaiDictEntry> get entries => _entries;
+  static bool get isLoaded => _loaded;
 
-    // ===== THIÊN NHIÊN & BẢN MƯỜNG =====
-    TaiDictEntry(tai: '\uAA9A\uAAB1\uAA99 \uAAB9\uAAA3\uAA89', roman: 'bản mương', viet: 'bản mường, quê hương', category: 'Thiên nhiên & Bản mường'),
-    TaiDictEntry(tai: '\uAAB9\uAAA3\uAA89', roman: 'mương', viet: 'mường, vùng đất, xứ', category: 'Thiên nhiên & Bản mường'),
-    TaiDictEntry(tai: '\uAA99\uAABE', roman: 'nặm', viet: 'nước, sông suối', category: 'Thiên nhiên & Bản mường'),
-    TaiDictEntry(tai: '\uAAAC\uAABA\uAAA5', roman: 'huổi', viet: 'con suối', category: 'Thiên nhiên & Bản mường'),
-    TaiDictEntry(tai: '\uAAA1\uAAB1', roman: 'phạ', viet: 'bầu trời, ông trời', category: 'Thiên nhiên & Bản mường'),
-    TaiDictEntry(tai: '\uAA92\uAAB2\uAA99', roman: 'đin', viet: 'đất', category: 'Thiên nhiên & Bản mường'),
-    TaiDictEntry(tai: '\uAA9D\uAAB4', roman: 'phú', viet: 'núi, đồi núi', category: 'Thiên nhiên & Bản mường'),
-    TaiDictEntry(tai: '\uAA9C\uAAB1', roman: 'pà', viet: 'rừng', category: 'Thiên nhiên & Bản mường'),
-    TaiDictEntry(tai: '\uAAA3\uAABC', roman: 'mạy', viet: 'cây, gỗ', category: 'Thiên nhiên & Bản mường'),
-    TaiDictEntry(tai: '\uAA9A\uAAAE\uAA80', roman: 'bóc', viet: 'bông hoa', category: 'Thiên nhiên & Bản mường'),
-    TaiDictEntry(tai: '\uAA9A\uAAAE\uAA80 \uAA9A\uAAB1\uAA99', roman: 'bóc ban', viet: 'hoa ban (biểu tượng Tây Bắc)', category: 'Thiên nhiên & Bản mường'),
-    TaiDictEntry(tai: '\uAA99\uAAB1', roman: 'nà', viet: 'ruộng nước', category: 'Thiên nhiên & Bản mường'),
-    TaiDictEntry(tai: '\uAAAC\uAABC', roman: 'hày', viet: 'nương rẫy', category: 'Thiên nhiên & Bản mường'),
-    TaiDictEntry(tai: '\uAAA0\uAABC', roman: 'phay', viet: 'lửa', category: 'Thiên nhiên & Bản mường'),
-    TaiDictEntry(tai: '\uAAA9\uAAB6\uAAA3', roman: 'lôm', viet: 'gió', category: 'Thiên nhiên & Bản mường'),
-    TaiDictEntry(tai: '\uAAA0\uAAB6\uAA99', roman: 'phôn', viet: 'mưa', category: 'Thiên nhiên & Bản mường'),
-    TaiDictEntry(tai: '\uAA92\uAAB5\uAA92', roman: 'đét', viet: 'nắng', category: 'Thiên nhiên & Bản mường'),
-    TaiDictEntry(tai: '\uAA92\uAAB1\uAAAB', roman: 'đao', viet: 'ngôi sao', category: 'Thiên nhiên & Bản mường'),
-    TaiDictEntry(tai: '\uAAB9\uAA9A\uAA99', roman: 'bươn', viet: 'mặt trăng, tháng', category: 'Thiên nhiên & Bản mường'),
-    TaiDictEntry(tai: '\uAA94\uAAB1 \uAAAB\uAABD', roman: 'ta văn', viet: 'mặt trời', category: 'Thiên nhiên & Bản mường'),
-    TaiDictEntry(tai: '\uAAB9\uAAAC\uAA99', roman: 'hươn', viet: 'ngôi nhà (nhà sàn)', category: 'Thiên nhiên & Bản mường'),
-    TaiDictEntry(tai: '\uAA95\uAAB1\uAA89', roman: 'tang', viet: 'con đường', category: 'Thiên nhiên & Bản mường'),
-    TaiDictEntry(tai: '\uAA82\uAABA', roman: 'khua', viet: 'cây cầu', category: 'Thiên nhiên & Bản mường'),
+  /// Nạp toàn bộ kho từ điển hợp nhất từ JSON asset & dựng chỉ mục băm O(1)
+  static Future<void> ensureLoaded() async {
+    if (_loaded) return;
+    try {
+      final raw = await rootBundle.loadString('assets/data/thai_sonla_dictionary.json');
+      final decoded = jsonDecode(raw) as List<dynamic>;
+      final list = <TaiDictEntry>[];
+      _byRomanExact.clear();
+      _byRomanToneFree.clear();
+      _byRomanPhonetic.clear();
+      _byVietExact.clear();
+      _byVietNorm.clear();
+      _byVietCore.clear();
+      _byWordCount.clear();
 
-    // ===== ẨM THỰC & ĐỜI SỐNG =====
-    TaiDictEntry(tai: '\uAA82\uAAB9\uAAB1', roman: 'khảu', viet: 'cơm, gạo, lúa', category: 'Ẩm thực & Đời sống'),
-    TaiDictEntry(tai: '\uAA82\uAAB9\uAAB1 \uAA98\uAAB8\uAAAB', roman: 'khảu nẻo', viet: 'xôi nếp', category: 'Ẩm thực & Đời sống'),
-    TaiDictEntry(tai: '\uAA9C\uAAB1', roman: 'pa', viet: 'con cá', category: 'Ẩm thực & Đời sống'),
-    TaiDictEntry(tai: '\uAA9C\uAAB2\uAA89 \uAA9C\uAAB1', roman: 'pỉnh pa', viet: 'cá nướng', category: 'Ẩm thực & Đời sống'),
-    TaiDictEntry(tai: '\uAA9C\uAAB2\uAA89 \uAA94\uAAB6\uAA9A', roman: 'pỉnh tộp', viet: 'cá gập nướng (đặc sản Thái Sơn La)', category: 'Ẩm thực & Đời sống'),
-    TaiDictEntry(tai: '\uAA80\uAABC', roman: 'cáy', viet: 'con gà', category: 'Ẩm thực & Đời sống'),
-    TaiDictEntry(tai: '\uAAA2\uAAB4', roman: 'mu', viet: 'con lợn', category: 'Ẩm thực & Đời sống'),
-    TaiDictEntry(tai: '\uAA81\uAAAB\uAAB1\uAAA5', roman: 'quai', viet: 'con trâu', category: 'Ẩm thực & Đời sống'),
-    TaiDictEntry(tai: '\uAA99\uAAB9', roman: 'nựa', viet: 'thịt', category: 'Ẩm thực & Đời sống'),
-    TaiDictEntry(tai: '\uAA9E\uAAB0\uAA80', roman: 'phắc', viet: 'rau', category: 'Ẩm thực & Đời sống'),
-    TaiDictEntry(tai: '\uAA8A\uAABE \uAAB5\uAA8A\uAAAB', roman: 'chẳm chéo', viet: 'chẩm chéo (gia vị chấm đặc trưng người Thái)', category: 'Ẩm thực & Đời sống'),
-    TaiDictEntry(tai: '\uAA80\uAAB9', roman: 'cưa', viet: 'muối', category: 'Ẩm thực & Đời sống'),
-    TaiDictEntry(tai: '\uAAA2\uAAB1\uAA80 \uAA9E\uAAB2\uAA80', roman: 'mác phic', viet: 'quả ớt', category: 'Ẩm thực & Đời sống'),
-    TaiDictEntry(tai: '\uAAA2\uAAB1\uAA80 \uAA82\uAAB5\uAA99', roman: 'mác khén', viet: 'hạt mắc khén (tiêu rừng Tây Bắc)', category: 'Ẩm thực & Đời sống'),
-    TaiDictEntry(tai: '\uAAA8\uAAB9\uAAB1', roman: 'lảu', viet: 'rượu', category: 'Ẩm thực & Đời sống'),
-    TaiDictEntry(tai: '\uAAA8\uAAB9\uAAB1 \uAA80\uAABD', roman: 'lảu cần', viet: 'rượu cần', category: 'Ẩm thực & Đời sống'),
-    TaiDictEntry(tai: '\uAA8E\uAAB9', roman: 'xửa', viet: 'áo (áo cóm)', category: 'Ẩm thực & Đời sống'),
-    TaiDictEntry(tai: '\uAA8E\uAAB2\uAA99', roman: 'xỉn', viet: 'váy Thái', category: 'Ẩm thực & Đời sống'),
-    TaiDictEntry(tai: '\uAA9C\uAAB8\uAAAB', roman: 'piêu', viet: 'khăn piêu', category: 'Ẩm thực & Đời sống'),
-    TaiDictEntry(tai: '\uAA99\uAAB9\uAA99', roman: 'ngơn', viet: 'tiền, bạc', category: 'Ẩm thực & Đời sống'),
-    TaiDictEntry(tai: '\uAA81\uAABE', roman: 'khăm', viet: 'vàng; lời nói', category: 'Ẩm thực & Đời sống'),
+      const prefixes = ['con ', 'quả ', 'cây ', 'người ', 'bàn ', 'buổi ', 'ngôi ', 'bông '];
 
-    // ===== ĐỘNG TỪ & HOẠT ĐỘNG =====
-    TaiDictEntry(tai: '\uAA9C\uAABC', roman: 'pây', viet: 'đi', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAA80\uAAB2\uAA99', roman: 'kin', viet: 'ăn, uống', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAA99\uAAAE\uAA99', roman: 'nòn', viet: 'ngủ, nằm', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAAB9\uAA93\uAAB8\uAA92', roman: 'dệt', viet: 'làm, thực hiện', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAAAB\uAAB1', roman: 'vạ', viet: 'nói, bảo', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAAAE\uAAB4', roman: 'u', viet: 'nói chuyện, trò chuyện', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAAAC\uAAB4', roman: 'hụ', viet: 'biết, hiểu', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAAAC\uAAB0\uAA80', roman: 'hắc', viet: 'yêu, thương', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAA9A\uAAB9\uAA89', roman: 'bơng', viet: 'nhìn, xem', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAAA0\uAAB0\uAA89', roman: 'phăng', viet: 'nghe', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAAAE\uAAB1\uAA99', roman: 'àn', viet: 'đọc', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAA94\uAAB5\uAAA3', roman: 'tẻm', viet: 'viết, vẽ', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAAAC\uAAB8\uAA99', roman: 'hiên', viet: 'học, học tập', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAA8E\uAAAE\uAA99', roman: 'xon', viet: 'dạy, giảng dạy', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAA8E\uAAB3', roman: 'xự', viet: 'mua', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAA82\uAAB1\uAAA5', roman: 'khai', viet: 'bán', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAAAC\uAABC', roman: 'hạy', viet: 'cho, trao cho; khóc', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAAB9\uAAAE\uAAB1', roman: 'au', viet: 'lấy, mang', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAA99\uAAB0\uAA89', roman: 'nằng', viet: 'ngồi', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAAA5\uAAB3\uAA99', roman: 'dưn', viet: 'đứng', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAAA9\uAAB5\uAA99', roman: 'len', viet: 'chạy', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAAAE\uAAB1\uAA9A \uAA99\uAABE', roman: 'áp nặm', viet: 'tắm', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAA82\uAAB9\uAA99', roman: 'khưn', viet: 'lên, trèo lên', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAAA9\uAAB6\uAA89', roman: 'lông', viet: 'xuống', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAA82\uAAB9\uAAB1', roman: 'khảu', viet: 'vào, đi vào', category: 'Động từ & Hoạt động'),
-    TaiDictEntry(tai: '\uAAAE\uAAAE\uAA80', roman: 'oc', viet: 'ra, đi ra', category: 'Động từ & Hoạt động'),
+      for (final item in decoded) {
+        if (item is! Map) continue;
+        final tai = (item['t'] ?? '').toString();
+        final roman = (item['r'] ?? '').toString();
+        final viet = (item['v'] ?? '').toString();
+        final cat = (item['c'] ?? 'Từ vựng tổng hợp').toString();
+        if (roman.isEmpty || viet.isEmpty) continue;
 
-    // ===== TÍNH TỪ & TRẠNG THÁI =====
-    TaiDictEntry(tai: '\uAA92\uAAB2', roman: 'đi', viet: 'tốt, đẹp, hay', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAA89\uAAB1\uAAA3', roman: 'ngam', viet: 'xinh đẹp, tuyệt đẹp', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAAA8\uAAB1\uAAA5', roman: 'lải', viet: 'nhiều, lắm', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAA99\uAAAE\uAAA5', roman: 'nọi', viet: 'nhỏ, ít', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAAA8\uAABA\uAA89', roman: 'luông', viet: 'to, lớn', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAA8E\uAAB4\uAA89', roman: 'xung', viet: 'cao', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAA94\uAABE', roman: 'tằm', viet: 'thấp', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAAA5\uAAB1\uAAAB', roman: 'dao', viet: 'dài', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAA8E\uAABD', roman: 'xặn', viet: 'ngắn', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAAA2\uAABC', roman: 'mày', viet: 'mới', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAAB9\uAA80\uAAB1', roman: 'càu', viet: 'cũ', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAAAC\uAAAE\uAA99', roman: 'hón', viet: 'nóng', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAA98\uAAB1\uAAAB', roman: 'nao', viet: 'lạnh, rét', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAA92\uAABE', roman: 'đăm', viet: 'đen (Táy Đăm = Thái Đen)', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAA82\uAAB1\uAAAB', roman: 'khao', viet: 'trắng (Táy Khao = Thái Trắng)', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAAB5\uAA92\uAA89', roman: 'đeng', viet: 'đỏ', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAA82\uAAB8\uAAAB', roman: 'khiêu', viet: 'xanh', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAAB9\uAAA8\uAA89', roman: 'lương', viet: 'vàng (màu vàng)', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAAAB\uAAB1\uAA99', roman: 'van', viet: 'ngọt', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAA82\uAAB6\uAAA3', roman: 'khôm', viet: 'đắng', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAA8E\uAAB6\uAAA3', roman: 'xộm', viet: 'chua', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAAA3\uAAB4\uAA99', roman: 'muôn', viet: 'vui vẻ', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAA80\uAABC', roman: 'cay', viet: 'xa', category: 'Tính từ & Trạng thái'),
-    TaiDictEntry(tai: '\uAABB\uAA80', roman: 'cơ', viet: 'gần', category: 'Tính từ & Trạng thái'),
+        final entry = TaiDictEntry(tai: tai, roman: roman, viet: viet, category: cat);
+        list.add(entry);
 
-    // ===== THỜI GIAN & SỐ ĐẾM =====
-    TaiDictEntry(tai: '\uAAAB\uAABD', roman: 'văn', viet: 'ngày', category: 'Thời gian & Số đếm'),
-    TaiDictEntry(tai: '\uAAA3\uAAB3 \uAA99\uAAB2', roman: 'mự nị', viet: 'hôm nay', category: 'Thời gian & Số đếm'),
-    TaiDictEntry(tai: '\uAAA3\uAAB3 \uAA9C\uAAB4\uAA80', roman: 'mự puc', viet: 'ngày mai', category: 'Thời gian & Số đếm'),
-    TaiDictEntry(tai: '\uAAA3\uAAB3 \uAAAB\uAAB1', roman: 'mự và', viet: 'hôm qua', category: 'Thời gian & Số đếm'),
-    TaiDictEntry(tai: '\uAA9C\uAAB2', roman: 'pi', viet: 'năm', category: 'Thời gian & Số đếm'),
-    TaiDictEntry(tai: '\uAA8A\uAAB9\uAAB1', roman: 'chạu', viet: 'buổi sáng, sớm', category: 'Thời gian & Số đếm'),
-    TaiDictEntry(tai: '\uAA81\uAABE', roman: 'khằm', viet: 'buổi tối', category: 'Thời gian & Số đếm'),
-    TaiDictEntry(tai: '\uAA81\uAAB3\uAA99', roman: 'khưn', viet: 'ban đêm', category: 'Thời gian & Số đếm'),
-    TaiDictEntry(tai: '\uAADC', roman: 'nưng', viet: 'một (1 — viết tắt)', category: 'Thời gian & Số đếm'),
-    TaiDictEntry(tai: '\uAA99\uAAB3\uAA89', roman: 'nưng', viet: 'một (1)', category: 'Thời gian & Số đếm'),
-    TaiDictEntry(tai: '\uAA8E\uAAAE\uAA89', roman: 'xong', viet: 'hai (2)', category: 'Thời gian & Số đếm'),
-    TaiDictEntry(tai: '\uAA8E\uAAB1\uAAA3', roman: 'xam', viet: 'ba (3)', category: 'Thời gian & Số đếm'),
-    TaiDictEntry(tai: '\uAA8E\uAAB2', roman: 'xì', viet: 'bốn (4)', category: 'Thời gian & Số đếm'),
-    TaiDictEntry(tai: '\uAAAC\uAAB1', roman: 'hả', viet: 'năm (5)', category: 'Thời gian & Số đếm'),
-    TaiDictEntry(tai: '\uAAAC\uAAB6\uAA80', roman: 'hôc', viet: 'sáu (6)', category: 'Thời gian & Số đếm'),
-    TaiDictEntry(tai: '\uAAB5\uAA8A\uAA92', roman: 'chét', viet: 'bảy (7)', category: 'Thời gian & Số đếm'),
-    TaiDictEntry(tai: '\uAAB5\uAA9C\uAA92', roman: 'pét', viet: 'tám (8)', category: 'Thời gian & Số đếm'),
-    TaiDictEntry(tai: '\uAAB9\uAA80\uAAB1', roman: 'cảu', viet: 'chín (9)', category: 'Thời gian & Số đếm'),
-    TaiDictEntry(tai: '\uAA8E\uAAB2\uAA9A', roman: 'xíp', viet: 'mười (10)', category: 'Thời gian & Số đếm'),
-    TaiDictEntry(tai: '\uAAA7\uAAAE\uAAA5', roman: 'họi', viet: 'trăm (100)', category: 'Thời gian & Số đếm'),
-    TaiDictEntry(tai: '\uAA9D\uAABD', roman: 'păn', viet: 'nghìn (1000)', category: 'Thời gian & Số đếm'),
+        // Chỉ mục theo phiên âm (giữ ưu tiên mục từ xuất hiện trước — 214 mục QĐ 1428 nằm đầu)
+        final rKey = entry.romanLower.replaceAll(RegExp(r'\s+'), ' ').trim();
+        _byRomanExact.putIfAbsent(rKey, () => entry);
+        final rTf = stripTonesKeepVowels(rKey);
+        _byRomanToneFree.putIfAbsent(rTf, () => entry);
+        final rPh = normalizePhonetic(rKey);
+        _byRomanPhonetic.putIfAbsent(rPh, () => entry);
+        if (entry.wordCount > 0) {
+          _byWordCount.putIfAbsent(entry.wordCount, () => <TaiDictEntry>[]).add(entry);
+        }
 
-    // ===== VĂN HÓA THÁI SƠN LA =====
-    TaiDictEntry(tai: '\uAABC\uAA95 \uAA92\uAABE', roman: 'Táy Đăm', viet: 'người Thái Đen', category: 'Văn hóa Thái Sơn La'),
-    TaiDictEntry(tai: '\uAABC\uAA95 \uAA82\uAAB1\uAAAB', roman: 'Táy Khao', viet: 'người Thái Trắng', category: 'Văn hóa Thái Sơn La'),
-    TaiDictEntry(tai: '\uAAB9\uAA8E\uAAB7\uAA99 \uAAA9\uAAB1', roman: 'Sơn La', viet: 'Tỉnh Sơn La', category: 'Văn hóa Thái Sơn La'),
-    TaiDictEntry(tai: '\uAAB9\uAAA3\uAA89 \uAAA9\uAAB1', roman: 'Mương La', viet: 'Mường La (Sơn La)', category: 'Văn hóa Thái Sơn La'),
-    TaiDictEntry(tai: '\uAA8E\uAAB3 \uAABC\uAA95', roman: 'xư Táy', viet: 'chữ Thái', category: 'Văn hóa Thái Sơn La'),
-    TaiDictEntry(tai: '\uAA82\uAAB0\uAA9A \uAABC\uAA95', roman: 'khắp Táy', viet: 'hát dân ca Thái', category: 'Văn hóa Thái Sơn La'),
-    TaiDictEntry(tai: '\uAAB5\uAA8E', roman: 'xòe', viet: 'múa xòe Thái', category: 'Văn hóa Thái Sơn La'),
-    TaiDictEntry(tai: '\uAAAC\uAAB1\uAA99 \uAA82\uAABA\uAA89', roman: 'hạn khuống', viet: 'lễ hội Hạn Khuống của người Thái', category: 'Văn hóa Thái Sơn La'),
-    TaiDictEntry(tai: '\uAAB5\uAA8E\uAA99 \uAA9A\uAAB1\uAA99', roman: 'xên bản', viet: 'lễ cúng bản (Xên bản)', category: 'Văn hóa Thái Sơn La'),
-    TaiDictEntry(tai: '\uAAB5\uAA8E\uAA99 \uAAB9\uAAA3\uAA89', roman: 'xên mương', viet: 'lễ cúng mường (Xên mương)', category: 'Văn hóa Thái Sơn La'),
-    TaiDictEntry(tai: '\uAA80\uAAB6\uAA89 \uAA8A\uAAB8\uAA89', roman: 'công chiêng', viet: 'cồng chiêng', category: 'Văn hóa Thái Sơn La'),
-    TaiDictEntry(tai: '\uAA9C\uAAB2', roman: 'pì', viet: 'sáo pì (nhạc cụ Thái)', category: 'Văn hóa Thái Sơn La'),
-    TaiDictEntry(tai: '\uAA92\uAAB1\uAA99 \uAA94\uAAB2\uAA89', roman: 'đàn tính', viet: 'đàn tính tẩu', category: 'Văn hóa Thái Sơn La'),
-    TaiDictEntry(tai: '\uAA80\uAAB9\uAAB1\uAAA3 \uAA82\uAAB0\uAA9A', roman: 'quam khắp', viet: 'lời ca, bài hát Thái', category: 'Văn hóa Thái Sơn La'),
-    TaiDictEntry(tai: '\uAA80\uAAB9\uAAB1\uAAA3 \uAA94\uAAB6 \uAAB9\uAAA3\uAA89', roman: 'Quam tố mương', viet: 'Kể chuyện bản mường (sử thi Thái cổ)', category: 'Văn hóa Thái Sơn La'),
-    TaiDictEntry(tai: '\uAA8E\uAAB6\uAA89 \uAA8A\uAAB4 \uAA8E\uAAB6\uAA99 \uAA8E\uAAB1\uAAAB', roman: 'Xống chụ xon xao', viet: 'Tiễn dặn người yêu (truyện thơ cổ Thái Tây Bắc)', category: 'Văn hóa Thái Sơn La'),
-  ];
+        // Chỉ mục theo nghĩa tiếng Việt
+        final parts = entry.vietLower
+            .replaceAll(RegExp(r'\([^)]*\)'), '')
+            .split(RegExp(r'[,;/]'))
+            .map((p) => p.trim())
+            .where((p) => p.isNotEmpty);
+        for (final p in parts) {
+          _byVietExact.putIfAbsent(p, () => entry);
+          final pn = normalizeLatin(p);
+          if (pn.isNotEmpty) {
+            _byVietNorm.putIfAbsent(pn, () => entry);
+          }
+          for (final pref in prefixes) {
+            if (p.startsWith(pref)) {
+              final core = p.substring(pref.length).trim();
+              if (core.isNotEmpty) {
+                _byVietCore.putIfAbsent(core, () => entry);
+              }
+            }
+          }
+        }
+      }
+
+      _entries = list;
+      _loaded = true;
+    } catch (_) {
+      _loaded = true;
+    }
+  }
+
+  static TaiDictEntry? lookupRomanExact(String rLower) => _byRomanExact[rLower];
+  static TaiDictEntry? lookupRomanToneFree(String rToneFree) => _byRomanToneFree[rToneFree];
+  static TaiDictEntry? lookupRomanPhonetic(String rPhonetic) => _byRomanPhonetic[rPhonetic];
+  static TaiDictEntry? lookupVietExact(String vLower) => _byVietExact[vLower];
+  static TaiDictEntry? lookupVietNorm(String vNorm) => _byVietNorm[vNorm];
+  static TaiDictEntry? lookupVietCore(String vLower) => _byVietCore[vLower];
+
+  static String stripTonesKeepVowels(String s) {
+    final lower = s.toLowerCase().trim().replaceAll(RegExp(r'\s+'), ' ');
+    const map = {
+      'á': 'a', 'à': 'a', 'ả': 'a', 'ã': 'a', 'ạ': 'a',
+      'ắ': 'ă', 'ằ': 'ă', 'ẳ': 'ă', 'ẵ': 'ă', 'ặ': 'ă',
+      'ấ': 'â', 'ầ': 'â', 'ẩ': 'â', 'ẫ': 'â', 'ậ': 'â',
+      'é': 'e', 'è': 'e', 'ẻ': 'e', 'ẽ': 'e', 'ẹ': 'e',
+      'ế': 'ê', 'ề': 'ê', 'ể': 'ê', 'ễ': 'ê', 'ệ': 'ê',
+      'í': 'i', 'ì': 'i', 'ỉ': 'i', 'ĩ': 'i', 'ị': 'i',
+      'ó': 'o', 'ò': 'o', 'ỏ': 'o', 'õ': 'o', 'ọ': 'o',
+      'ố': 'ô', 'ồ': 'ô', 'ổ': 'ô', 'ỗ': 'ô', 'ộ': 'ô',
+      'ớ': 'ơ', 'ờ': 'ơ', 'ở': 'ơ', 'ỡ': 'ơ', 'ợ': 'ơ',
+      'ú': 'u', 'ù': 'u', 'ủ': 'u', 'ũ': 'u', 'ụ': 'u',
+      'ứ': 'ư', 'ừ': 'ư', 'ử': 'ư', 'ữ': 'ư', 'ự': 'ư',
+      'ý': 'y', 'ỳ': 'y', 'ỷ': 'y', 'ỹ': 'y', 'ỵ': 'y',
+    };
+    final sb = StringBuffer();
+    for (int i = 0; i < lower.length; i++) {
+      final ch = lower[i];
+      sb.write(map[ch] ?? ch);
+    }
+    return sb.toString();
+  }
+
+  static String normalizeLatin(String s) {
+    final lower = s.toLowerCase().trim();
+    const map = {
+      'á': 'a', 'à': 'a', 'ả': 'a', 'ã': 'a', 'ạ': 'a',
+      'ă': 'a', 'ắ': 'a', 'ằ': 'a', 'ẳ': 'a', 'ẵ': 'a', 'ặ': 'a',
+      'â': 'a', 'ấ': 'a', 'ầ': 'a', 'ẩ': 'a', 'ẫ': 'a', 'ậ': 'a',
+      'đ': 'd',
+      'é': 'e', 'è': 'e', 'ẻ': 'e', 'ẽ': 'e', 'ẹ': 'e',
+      'ê': 'e', 'ế': 'e', 'ề': 'e', 'ể': 'e', 'ễ': 'e', 'ệ': 'e',
+      'í': 'i', 'ì': 'i', 'ỉ': 'i', 'ĩ': 'i', 'ị': 'i',
+      'ó': 'o', 'ò': 'o', 'ỏ': 'o', 'õ': 'o', 'ọ': 'o',
+      'ô': 'o', 'ố': 'o', 'ồ': 'o', 'ổ': 'o', 'ỗ': 'o', 'ộ': 'o',
+      'ơ': 'o', 'ớ': 'o', 'ờ': 'o', 'ở': 'o', 'ỡ': 'o', 'ợ': 'o',
+      'ú': 'u', 'ù': 'u', 'ủ': 'u', 'ũ': 'u', 'ụ': 'u',
+      'ư': 'u', 'ứ': 'u', 'ừ': 'u', 'ử': 'u', 'ữ': 'u', 'ự': 'u',
+      'ý': 'y', 'ỳ': 'y', 'ỷ': 'y', 'ỹ': 'y', 'ỵ': 'y',
+    };
+    final sb = StringBuffer();
+    for (int i = 0; i < lower.length; i++) {
+      final ch = lower[i];
+      sb.write(map[ch] ?? ch);
+    }
+    return sb.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  static String normalizePhonetic(String s) {
+    var norm = normalizeLatin(s);
+    norm = norm.replaceAll(RegExp(r'k\b'), 'c');
+    norm = norm.replaceAll('s', 'x');
+    norm = norm.replaceAll('y', 'i');
+    return norm;
+  }
+
+  static int _levenshtein(String a, String b) {
+    if (a == b) return 0;
+    if (a.isEmpty) return b.length;
+    if (b.isEmpty) return a.length;
+    final prev = List<int>.generate(b.length + 1, (i) => i);
+    final curr = List<int>.filled(b.length + 1, 0);
+    for (int i = 1; i <= a.length; i++) {
+      curr[0] = i;
+      for (int j = 1; j <= b.length; j++) {
+        final cost = a.codeUnitAt(i - 1) == b.codeUnitAt(j - 1) ? 0 : 1;
+        final del = prev[j] + 1;
+        final ins = curr[j - 1] + 1;
+        final sub = prev[j - 1] + cost;
+        curr[j] = del < ins ? (del < sub ? del : sub) : (ins < sub ? ins : sub);
+      }
+      for (int j = 0; j <= b.length; j++) {
+        prev[j] = curr[j];
+      }
+    }
+    return prev[b.length];
+  }
+
+  static String loosePhonetic(String s) {
+    var p = normalizePhonetic(s);
+    p = p.replaceAll('q', 'c').replaceAll('k', 'c');
+    p = p.replaceAll('ph', 'f');
+    p = p.replaceAll('gi', 'd').replaceAll('r', 'd');
+    p = p.replaceAll('tr', 'ch');
+    return p;
+  }
+
+  static TaiDictEntry? _fuzzyLookupPhrase(String phrase) {
+    final pLow = phrase.toLowerCase().trim();
+    if (pLow.isEmpty) return null;
+    final exact = _byRomanExact[pLow] ??
+        _byRomanToneFree[stripTonesKeepVowels(pLow)] ??
+        _byRomanPhonetic[normalizePhonetic(pLow)];
+    if (exact != null) return exact;
+
+    final targetLoose = loosePhonetic(pLow);
+    if (targetLoose.length < 2) return null;
+    final targetWords = targetLoose.split(' ').length;
+    final bucket = _byWordCount[targetWords];
+    if (bucket == null || bucket.isEmpty) return null;
+    final firstCh = targetLoose[0];
+
+    TaiDictEntry? best;
+    double bestSim = 0.0;
+    for (final e in bucket) {
+      final candLoose = e.romanLoose;
+      if (candLoose.isEmpty) continue;
+      if (candLoose[0] != firstCh && (candLoose.length - targetLoose.length).abs() > 2) continue;
+      final maxLen = candLoose.length > targetLoose.length ? candLoose.length : targetLoose.length;
+      if ((candLoose.length - targetLoose.length).abs() > (maxLen * 0.35).ceil()) continue;
+      final dist = _levenshtein(targetLoose, candLoose);
+      final sim = 1.0 - (dist / maxLen);
+      if (sim > bestSim) {
+        bestSim = sim;
+        best = e;
+        if (bestSim >= 0.96) break;
+      }
+    }
+    return bestSim >= 0.72 ? best : null;
+  }
+
+  /// So khớp giọng nói tiếng Thái (nhận qua ASR vi-VN) trên toàn bộ 13.247 mục từ
+  static Map<String, String> matchSpokenTaiPhrase(List<String> candidates) {
+    if (candidates.isEmpty) return const {'tai': '', 'roman': '', 'viet': ''};
+
+    // 1. Thử khớp nguyên cụm trên cả 5 ứng viên ASR trả về
+    for (final c in candidates) {
+      final clean = c.replaceAll(RegExp(r'[.,!?;:()"\[\]]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+      final hit = _fuzzyLookupPhrase(clean);
+      if (hit != null) {
+        return {'tai': hit.tai, 'roman': hit.roman, 'viet': hit.viet};
+      }
+    }
+
+    // 2. Ghép cụm dài nhất (4 -> 1 từ) trên ứng viên tốt nhất
+    final words = candidates.first
+        .replaceAll(RegExp(r'[.,!?;:()"\[\]]'), ' ')
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .toList();
+    final taiParts = <String>[];
+    final romanParts = <String>[];
+    final vietParts = <String>[];
+    int i = 0;
+    while (i < words.length) {
+      TaiDictEntry? matched;
+      int usedLen = 1;
+      for (int len = 4; len >= 1; len--) {
+        if (i + len > words.length) continue;
+        final phrase = words.sublist(i, i + len).join(' ');
+        final hit = _fuzzyLookupPhrase(phrase);
+        if (hit != null) {
+          matched = hit;
+          usedLen = len;
+          break;
+        }
+      }
+      if (matched != null) {
+        taiParts.add(matched.tai);
+        romanParts.add(matched.roman);
+        vietParts.add(matched.viet.split(',').first.trim());
+        i += usedLen;
+      } else {
+        romanParts.add(words[i]);
+        vietParts.add('[${words[i]}]');
+        i++;
+      }
+    }
+    return {
+      'tai': taiParts.join(' ').trim(),
+      'roman': romanParts.join(' ').trim(),
+      'viet': vietParts.join(' ').trim(),
+    };
+  }
 }

@@ -224,4 +224,28 @@ class NativeBridgeService {
       return false;
     }
   }
+
+  /// Bật micro nhận diện giọng nói Android gốc (SpeechRecognizer vi-VN) phục vụ Thoại 2 chiều
+  static Future<Map<String, dynamic>> startVoiceRecognition({String locale = 'vi-VN'}) async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('startVoiceRecognition', {
+        'locale': locale,
+      });
+      if (res is Map) {
+        return Map<String, dynamic>.from(res);
+      }
+      return {'status': 'error', 'message': 'Không nhận được dữ liệu giọng nói'};
+    } on PlatformException catch (e) {
+      return {'status': 'error', 'message': e.message ?? 'Lỗi nhận diện giọng nói'};
+    } catch (e) {
+      return {'status': 'error', 'message': 'Thiết bị chưa hỗ trợ nhận diện giọng nói'};
+    }
+  }
+
+  /// Dừng phiên nghe giọng nói đang chạy
+  static Future<void> stopVoiceRecognition() async {
+    try {
+      await _channel.invokeMethod('stopVoiceRecognition');
+    } catch (_) {}
+  }
 }

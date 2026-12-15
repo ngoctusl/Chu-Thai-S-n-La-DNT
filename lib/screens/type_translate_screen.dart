@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../data/tai_sonla_dictionary.dart';
 import '../models/app_models.dart';
 import '../services/ai_ocr_service.dart';
 import '../services/native_bridge_service.dart';
@@ -29,6 +30,7 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
   bool _ancientNoTone = false; // true: Chữ Thái cổ (không dấu thanh)
   bool _showTaiKeyboard = true;
   bool _isTranslatingAi = false;
+  bool _isListeningVoice = false;
   OcrResult? _aiResult;
   String? _aiError;
 
@@ -71,8 +73,57 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
     }
   }
 
+  Future<void> _listenVoiceInput() async {
+    if (_isListeningVoice) {
+      await NativeBridgeService.stopVoiceRecognition();
+      if (mounted) setState(() => _isListeningVoice = false);
+      return;
+    }
+    await TaiSpeechService.stop();
+    setState(() => _isListeningVoice = true);
+    final res = await NativeBridgeService.startVoiceRecognition(locale: 'vi-VN');
+    if (!mounted) return;
+    setState(() => _isListeningVoice = false);
+
+    final status = (res['status'] ?? '').toString();
+    if (status == 'cancelled') return;
+    if (status != 'ok') {
+      final err = (res['message'] ?? 'Không nghe rõ giọng nói').toString();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(err), duration: const Duration(seconds: 3)),
+      );
+      return;
+    }
+    final text = (res['text'] ?? '').toString().trim();
+    if (text.isEmpty) return;
+
+    if (_isVietToTai) {
+      _controller.text = text;
+    } else {
+      final rawCands = res['candidates'];
+      final cands = <String>[];
+      if (rawCands is List) {
+        for (final c in rawCands) {
+          final s = c.toString().trim();
+          if (s.isNotEmpty) cands.add(s);
+        }
+      }
+      if (cands.isEmpty) cands.add(text);
+      final matched = TaiSonLaDictionary.matchSpokenTaiPhrase(cands);
+      final tai = (matched['tai'] ?? '').trim();
+      _controller.text = tai.isNotEmpty ? tai : TaiTransliterator.romanToTai(text);
+    }
+    setState(() {
+      _aiResult = null;
+      _aiError = null;
+    });
+  }
+
   @override
   void dispose() {
+    if (_isListeningVoice) {
+      NativeBridgeService.stopVoiceRecognition();
+    }
     _controller.dispose();
     super.dispose();
   }
@@ -242,6 +293,17 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
                   suffixIcon: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      IconButton(
+                        tooltip: _isListeningVoice
+                            ? 'Dừng nghe'
+                            : (_isVietToTai ? 'Nói Tiếng Việt để dịch' : 'Nói Tiếng Thái để nhập'),
+                        icon: Icon(
+                          _isListeningVoice ? Icons.stop_circle_rounded : Icons.mic_rounded,
+                          color: _isListeningVoice ? Colors.red : AppTheme.primaryIndigo,
+                          size: 20,
+                        ),
+                        onPressed: _listenVoiceInput,
+                      ),
                       if (_controller.text.isNotEmpty)
                         IconButton(
                           icon: const Icon(Icons.clear, size: 19),

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../data/tai_sonla_dictionary.dart';
 import '../models/app_models.dart';
 import '../services/native_bridge_service.dart';
+import '../services/storage_service.dart';
 import '../services/tai_speech_service.dart';
 import '../services/tai_transliterator.dart';
 import '../theme/app_theme.dart';
@@ -28,8 +29,84 @@ class DictionaryScreen extends StatefulWidget {
 }
 
 class _DictionaryScreenState extends State<DictionaryScreen> {
+  static const List<String> _letters = [
+    'Tất cả', 'A', 'B', 'C', 'D', 'Đ', 'E', 'F', 'H', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'S', 'T', 'U', 'V', 'X',
+  ];
+  static const String _kFavCategory = '★ Yêu thích';
+
+  final TextEditingController _searchCtrl = TextEditingController();
   String _query = '';
   String _selectedCategory = 'Tất cả';
+  String _selectedLetter = 'Tất cả';
+  Set<String> _favoriteKeys = <String>{};
+  bool _isListeningVoice = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadFavorites();
+  }
+
+  Future<void> _loadFavorites() async {
+    final loaded = await StorageService.loadFavoriteKeys();
+    if (mounted) {
+      setState(() => _favoriteKeys = loaded);
+    }
+  }
+
+  String _favKey(String roman, String viet) => '${roman.toLowerCase().trim()}|${viet.toLowerCase().trim()}';
+
+  Future<void> _toggleFavorite(String roman, String viet) async {
+    final k = _favKey(roman, viet);
+    final updated = Set<String>.from(_favoriteKeys);
+    if (updated.contains(k)) {
+      updated.remove(k);
+    } else {
+      updated.add(k);
+    }
+    setState(() => _favoriteKeys = updated);
+    await StorageService.saveFavoriteKeys(updated);
+  }
+
+  Future<void> _listenForSearch() async {
+    if (_isListeningVoice) {
+      await NativeBridgeService.stopVoiceRecognition();
+      if (mounted) setState(() => _isListeningVoice = false);
+      return;
+    }
+    await TaiSpeechService.stop();
+    setState(() => _isListeningVoice = true);
+    final res = await NativeBridgeService.startVoiceRecognition(locale: 'vi-VN');
+    if (!mounted) return;
+    setState(() => _isListeningVoice = false);
+
+    final status = (res['status'] ?? '').toString();
+    if (status == 'cancelled') return;
+    if (status != 'ok') {
+      final err = (res['message'] ?? 'Không nghe rõ giọng nói').toString();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(err), duration: const Duration(seconds: 3)),
+      );
+      return;
+    }
+    final text = (res['text'] ?? '').toString().trim();
+    if (text.isNotEmpty) {
+      _searchCtrl.text = text;
+      setState(() {
+        _query = text;
+        _selectedLetter = 'Tất cả';
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_isListeningVoice) {
+      NativeBridgeService.stopVoiceRecognition();
+    }
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   Future<void> _showAddWordDialog() async {
     final romanCtrl = TextEditingController();
@@ -100,52 +177,161 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
     );
   }
 
+  bool _matchesLetter(String romanLower, String romanNorm, String letter) {
+    if (letter == 'Tất cả') return true;
+    if (letter == 'Đ') return romanLower.startsWith('đ');
+    if (letter == 'D') return romanLower.startsWith('d') && !romanLower.startsWith('đ');
+    return romanNorm.startsWith(letter.toLowerCase());
+  }
+
   @override
   Widget build(BuildContext context) {
-    final allCategories = ['Tất cả', 'Từ địa phương tự thêm', ...TaiSonLaDictionary.categories.skip(1)];
-    final q = _query.trim().toLowerCase();
+    final allCategories = ['Tất cả', _kFavCategory, 'Từ địa phương tự thêm', ...TaiSonLaDictionary.categories.skip(1)];
+    final qRaw = _query.trim();
+    final qLow = qRaw.toLowerCase();
+    final qNorm = TaiSonLaDictionary.normalizeLatin(qRaw);
 
-    final combined = <Map<String, dynamic>>[
-      ...widget.customEntries.map((c) => {
-            'id': c.id,
-            'tai': c.tai,
-            'roman': c.roman,
-            'viet': c.viet,
-            'category': c.category,
-            'isCustom': true,
-          }),
-      ...TaiSonLaDictionary.entries.map((e) => {
-            'id': '',
-            'tai': e.tai,
-            'roman': e.roman,
-            'viet': e.viet,
-            'category': e.category,
-            'isCustom': false,
-          }),
-    ];
+    final exactMatches = <Map<String, dynamic>>[];
+    final partialMatches = <Map<String, dynamic>>[];
 
-    final filtered = combined.where((e) {
-      if (_selectedCategory != 'Tất cả' && e['category'] != _selectedCategory) {
-        return false;
+    void consider({
+      required String id,
+      required String tai,
+      required String roman,
+      required String romanLower,
+      required String romanNorm,
+      required String viet,
+      required String vietLower,
+      required String vietNorm,
+      required String category,
+      required bool isCustom,
+    }) {
+      final isFav = _favoriteKeys.contains(_favKey(roman, viet));
+      if (_selectedCategory == _kFavCategory) {
+        if (!isFav) return;
+      } else if (_selectedCategory != 'Tất cả' && category != _selectedCategory) {
+        return;
       }
-      if (q.isEmpty) return true;
-      final rLow = (e['roman'] as String).toLowerCase();
-      final vLow = (e['viet'] as String).toLowerCase();
-      return rLow.contains(q) || vLow.contains(q);
-    }).toList();
+      if (!_matchesLetter(romanLower, romanNorm, _selectedLetter)) return;
+
+      if (qLow.isEmpty) {
+        partialMatches.add({
+          'id': id,
+          'tai': tai,
+          'roman': roman,
+          'viet': viet,
+          'category': category,
+          'isCustom': isCustom,
+          'isFav': isFav,
+        });
+        return;
+      }
+
+      final isExactOrPrefix = romanLower == qLow ||
+          romanNorm == qNorm ||
+          vietLower == qLow ||
+          vietNorm == qNorm ||
+          romanLower.startsWith(qLow) ||
+          romanNorm.startsWith(qNorm) ||
+          tai == qRaw;
+
+      if (isExactOrPrefix) {
+        exactMatches.add({
+          'id': id,
+          'tai': tai,
+          'roman': roman,
+          'viet': viet,
+          'category': category,
+          'isCustom': isCustom,
+          'isFav': isFav,
+        });
+      } else if (romanLower.contains(qLow) ||
+          romanNorm.contains(qNorm) ||
+          vietLower.contains(qLow) ||
+          vietNorm.contains(qNorm) ||
+          tai.contains(qRaw)) {
+        partialMatches.add({
+          'id': id,
+          'tai': tai,
+          'roman': roman,
+          'viet': viet,
+          'category': category,
+          'isCustom': isCustom,
+          'isFav': isFav,
+        });
+      }
+    }
+
+    for (final c in widget.customEntries) {
+      consider(
+        id: c.id,
+        tai: c.tai,
+        roman: c.roman,
+        romanLower: c.roman.toLowerCase(),
+        romanNorm: TaiSonLaDictionary.normalizeLatin(c.roman),
+        viet: c.viet,
+        vietLower: c.viet.toLowerCase(),
+        vietNorm: TaiSonLaDictionary.normalizeLatin(c.viet),
+        category: c.category,
+        isCustom: true,
+      );
+    }
+
+    for (final e in TaiSonLaDictionary.entries) {
+      consider(
+        id: '',
+        tai: e.tai,
+        roman: e.roman,
+        romanLower: e.romanLower,
+        romanNorm: e.romanNorm,
+        viet: e.viet,
+        vietLower: e.vietLower,
+        vietNorm: e.vietNorm,
+        category: e.category,
+        isCustom: false,
+      );
+    }
+
+    final filtered = [...exactMatches, ...partialMatches];
+    final totalCount = TaiSonLaDictionary.entries.length + widget.customEntries.length;
 
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
           child: Row(
             children: [
               Expanded(
                 child: TextField(
+                  controller: _searchCtrl,
                   onChanged: (v) => setState(() => _query = v),
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.search),
-                    hintText: 'Tra theo cách đọc (VD: mương hau, óc nóc) hoặc nghĩa Việt...',
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search),
+                    hintText: _isListeningVoice
+                        ? 'Đang nghe giọng nói để tra từ...'
+                        : 'Tra 3 chiều: Chữ Thái, cách đọc hoặc nghĩa Việt...',
+                    suffixIcon: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_query.isNotEmpty)
+                          IconButton(
+                            icon: const Icon(Icons.clear, size: 18),
+                            onPressed: () {
+                              _searchCtrl.clear();
+                              setState(() => _query = '');
+                            },
+                          ),
+                        IconButton(
+                          tooltip: _isListeningVoice ? 'Dừng nghe' : 'Nói để tra từ',
+                          icon: Icon(
+                            _isListeningVoice ? Icons.stop_circle_rounded : Icons.mic_rounded,
+                            color: _isListeningVoice ? Colors.red : AppTheme.primaryIndigo,
+                            size: 21,
+                          ),
+                          onPressed: _listenForSearch,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -159,8 +345,9 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
             ],
           ),
         ),
+        // Dải lọc nhóm chủ đề
         SizedBox(
-          height: 42,
+          height: 38,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -169,10 +356,49 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
             itemBuilder: (context, idx) {
               final cat = allCategories[idx];
               final selected = cat == _selectedCategory;
+              final label = cat == _kFavCategory && _favoriteKeys.isNotEmpty
+                  ? '$cat (${_favoriteKeys.length})'
+                  : cat;
               return ChoiceChip(
-                label: Text(cat, style: const TextStyle(fontSize: 12)),
+                label: Text(label, style: const TextStyle(fontSize: 12)),
                 selected: selected,
+                visualDensity: VisualDensity.compact,
                 onSelected: (_) => setState(() => _selectedCategory = cat),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 4),
+        // Dải nhảy nhanh A–Z
+        SizedBox(
+          height: 32,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            itemCount: _letters.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 4),
+            itemBuilder: (context, idx) {
+              final lt = _letters[idx];
+              final selected = lt == _selectedLetter;
+              return InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => setState(() => _selectedLetter = lt),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: selected ? AppTheme.primaryIndigo : const Color(0xFFEDF2F7),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    lt,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: selected ? Colors.white : AppTheme.primaryIndigo,
+                    ),
+                  ),
+                ),
               );
             },
           ),
@@ -183,11 +409,11 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
             children: [
               Expanded(
                 child: Text(
-                  'Tìm thấy ${filtered.length} mục từ theo cách đọc (${widget.customEntries.length} từ tự thêm)',
+                  'Hiển thị ${filtered.length} / $totalCount mục từ (QĐ 1428 & Mường So)',
                   style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
                 ),
               ),
-              if (q.isNotEmpty)
+              if (qLow.isNotEmpty)
                 TextButton.icon(
                   onPressed: () => NativeBridgeService.searchGoogleReading(_query),
                   icon: const Icon(Icons.travel_explore_rounded, size: 16, color: Color(0xFF1A73E8)),
@@ -197,87 +423,116 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
           ),
         ),
         Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
-            itemCount: filtered.length,
-            itemBuilder: (context, index) {
-              final item = filtered[index];
-              final isCustom = item['isCustom'] == true;
-              final tai = item['tai'] as String;
-              final roman = item['roman'] as String;
-              final viet = item['viet'] as String;
-              final cat = item['category'] as String;
-
-              return Card(
-                margin: const EdgeInsets.only(bottom: 8),
-                child: ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                  leading: Container(
-                    constraints: const BoxConstraints(minWidth: 68),
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: isCustom ? const Color(0xFFFFF5E0) : AppTheme.softIndigo,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
+          child: filtered.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
                     child: Text(
-                      tai,
+                      _selectedCategory == _kFavCategory
+                          ? 'Chưa có từ yêu thích nào. Chạm biểu tượng ★ ở mục từ để lưu lại.'
+                          : 'Không tìm thấy mục từ phù hợp.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontFamily: widget.settings.taiFontFamily,
-                        fontSize: 22,
-                        color: AppTheme.primaryIndigo,
-                      ),
+                      style: const TextStyle(fontSize: 13.5, color: AppTheme.textMuted),
                     ),
                   ),
-                  title: Text(roman, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                  subtitle: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        viet,
-                        style: const TextStyle(fontSize: 13.5, color: Color(0xFF134E2E), fontWeight: FontWeight.w500),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(cat, style: const TextStyle(fontSize: 11, color: AppTheme.textMuted)),
-                    ],
-                  ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        tooltip: 'Nghe đọc chữ Thái',
-                        icon: const Icon(Icons.volume_up_rounded, color: AppTheme.primaryIndigo, size: 20),
-                        onPressed: () => TaiSpeechService.speakTaiReading(roman, slow: true),
-                      ),
-                      PopupMenuButton<String>(
-                        onSelected: (val) {
-                          if (val == 'copy') {
-                            Clipboard.setData(ClipboardData(text: '$tai ($roman): $viet'));
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Đã sao chép mục từ'), duration: Duration(seconds: 2)),
-                            );
-                          } else if (val == 'type') {
-                            widget.onSendToTranslator(tai);
-                          } else if (val == 'delete' && isCustom) {
-                            widget.onDeleteCustomEntry(item['id'] as String);
-                          }
-                        },
-                        itemBuilder: (_) => [
-                          const PopupMenuItem(value: 'copy', child: Text('Sao chép')),
-                          const PopupMenuItem(value: 'type', child: Text('Đưa sang Gõ & Dịch')),
-                          if (isCustom)
-                            const PopupMenuItem(
-                              value: 'delete',
-                              child: Text('Xóa từ tự thêm', style: TextStyle(color: Colors.red)),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
+                  itemCount: filtered.length,
+                  itemBuilder: (context, index) {
+                    final item = filtered[index];
+                    final isCustom = item['isCustom'] == true;
+                    final isFav = item['isFav'] == true;
+                    final tai = item['tai'] as String;
+                    final roman = item['roman'] as String;
+                    final viet = item['viet'] as String;
+                    final cat = item['category'] as String;
+
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: ListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        leading: Container(
+                          constraints: const BoxConstraints(minWidth: 68, maxWidth: 116),
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: isCustom ? const Color(0xFFFFF5E0) : AppTheme.softIndigo,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            tai,
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: widget.settings.taiFontFamily,
+                              fontSize: 21,
+                              color: AppTheme.primaryIndigo,
                             ),
-                        ],
+                          ),
+                        ),
+                        title: Text(roman, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              viet,
+                              style: const TextStyle(fontSize: 13.5, color: Color(0xFF134E2E), fontWeight: FontWeight.w500),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(cat, style: const TextStyle(fontSize: 11, color: AppTheme.textMuted)),
+                          ],
+                        ),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: isFav ? 'Bỏ yêu thích' : 'Lưu yêu thích',
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                              icon: Icon(
+                                isFav ? Icons.star_rounded : Icons.star_border_rounded,
+                                color: isFav ? const Color(0xFFE69B00) : AppTheme.textMuted,
+                                size: 21,
+                              ),
+                              onPressed: () => _toggleFavorite(roman, viet),
+                            ),
+                            IconButton(
+                              tooltip: 'Nghe đọc chữ Thái',
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                              icon: const Icon(Icons.volume_up_rounded, color: AppTheme.primaryIndigo, size: 20),
+                              onPressed: () => TaiSpeechService.speakTaiReading(roman, slow: true),
+                            ),
+                            PopupMenuButton<String>(
+                              onSelected: (val) {
+                                if (val == 'copy') {
+                                  Clipboard.setData(ClipboardData(text: '$tai ($roman): $viet'));
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('Đã sao chép mục từ'), duration: Duration(seconds: 2)),
+                                  );
+                                } else if (val == 'type') {
+                                  widget.onSendToTranslator(tai);
+                                } else if (val == 'delete' && isCustom) {
+                                  widget.onDeleteCustomEntry(item['id'] as String);
+                                }
+                              },
+                              itemBuilder: (_) => [
+                                const PopupMenuItem(value: 'copy', child: Text('Sao chép')),
+                                const PopupMenuItem(value: 'type', child: Text('Đưa sang Gõ & Dịch')),
+                                if (isCustom)
+                                  const PopupMenuItem(
+                                    value: 'delete',
+                                    child: Text('Xóa từ tự thêm', style: TextStyle(color: Colors.red)),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
-              );
-            },
-          ),
         ),
       ],
     );

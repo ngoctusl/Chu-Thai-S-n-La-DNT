@@ -259,52 +259,25 @@ class TaiTransliterator {
 
   static TaiDictEntry? _findByVietnameseMeaning(String vietPhrase) {
     final targetLower = vietPhrase.toLowerCase().trim();
-    final targetNorm = _normalizeLatin(targetLower);
+    if (targetLower.isEmpty) return null;
+    final targetNorm = TaiSonLaDictionary.normalizeLatin(targetLower);
 
-    // 1. Khớp chính xác một nghĩa trong danh sách nghĩa phân tách bởi dấu phẩy / ngoặc
-    for (final e in _allEntries) {
-      final parts = e.viet
-          .toLowerCase()
+    // Ưu tiên từ địa phương người dùng tự thêm
+    for (final e in _customEntries) {
+      final parts = e.vietLower
           .replaceAll(RegExp(r'\([^)]*\)'), '')
           .split(RegExp(r'[,;/]'))
           .map((p) => p.trim())
           .where((p) => p.isNotEmpty);
       for (final p in parts) {
-        if (p == targetLower) return e;
+        if (p == targetLower || TaiSonLaDictionary.normalizeLatin(p) == targetNorm) return e;
       }
     }
 
-    // 2. Khớp bỏ dấu tiếng Việt
-    for (final e in _allEntries) {
-      final parts = e.viet
-          .toLowerCase()
-          .replaceAll(RegExp(r'\([^)]*\)'), '')
-          .split(RegExp(r'[,;/]'))
-          .map((p) => _normalizeLatin(p))
-          .where((p) => p.isNotEmpty);
-      for (final p in parts) {
-        if (p == targetNorm) return e;
-      }
-    }
-
-    // 3. Khớp bỏ tiền tố phổ biến "con ", "quả ", "cây ", "người ", "bàn ", "buổi "
-    const prefixes = ['con ', 'quả ', 'cây ', 'người ', 'bàn ', 'buổi ', 'ngôi ', 'bông '];
-    for (final e in _allEntries) {
-      final parts = e.viet
-          .toLowerCase()
-          .replaceAll(RegExp(r'\([^)]*\)'), '')
-          .split(RegExp(r'[,;/]'))
-          .map((p) => p.trim());
-      for (final p in parts) {
-        for (final pref in prefixes) {
-          if (p.startsWith(pref) && p.substring(pref.length).trim() == targetLower) {
-            return e;
-          }
-        }
-      }
-    }
-
-    return null;
+    // Tra cứu O(1) trên toàn bộ 13.247 mục từ hợp nhất
+    return TaiSonLaDictionary.lookupVietExact(targetLower) ??
+        TaiSonLaDictionary.lookupVietNorm(targetNorm) ??
+        TaiSonLaDictionary.lookupVietCore(targetLower);
   }
 
   static bool _isSpecialSymbol(int cp) =>
@@ -897,7 +870,8 @@ class TaiTransliterator {
     final out = <String>[];
     for (final w in words) {
       final norm = _normalizeLatin(w);
-      final exact = _allEntries.where((e) => _normalizeLatin(e.roman) == norm).toList();
+      final exactHit = TaiSonLaDictionary.lookupRomanExact(norm) ?? TaiSonLaDictionary.lookupRomanPhonetic(TaiSonLaDictionary.normalizePhonetic(norm));
+      final exact = exactHit != null ? [exactHit] : const <TaiDictEntry>[];
       if (exact.isNotEmpty) {
         out.add(exact.first.tai);
         continue;
@@ -1053,24 +1027,22 @@ class TaiTransliterator {
   static String lookupWordGloss(String taiWord, String romanWord) {
     final rLower = romanWord.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
     if (rLower.isEmpty) return '';
-    final rToneFree = _stripTonesKeepVowels(rLower);
-    final rPhonetic = _normalizePhonetic(rLower);
+    final rToneFree = TaiSonLaDictionary.stripTonesKeepVowels(rLower);
+    final rPhonetic = TaiSonLaDictionary.normalizePhonetic(rLower);
 
-    // 1. Khớp chính xác cách đọc có dấu
-    for (final e in _allEntries) {
-      final er = e.roman.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
-      if (er == rLower) return e.viet;
+    // Ưu tiên từ tự thêm của người dùng
+    for (final e in _customEntries) {
+      final er = e.romanLower.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (er == rLower || TaiSonLaDictionary.stripTonesKeepVowels(er) == rToneFree || TaiSonLaDictionary.normalizePhonetic(er) == rPhonetic) {
+        return e.viet;
+      }
     }
-    // 2. Khớp cách đọc bỏ dấu thanh (giữ nguyên nguyên âm ă/â/ê/ô/ơ/ư)
-    for (final e in _allEntries) {
-      final er = _stripTonesKeepVowels(e.roman);
-      if (er == rToneFree) return e.viet;
-    }
-    // 3. Khớp ngữ âm mềm (-c/-k, x/s, i/y, bỏ toàn bộ dấu)
-    for (final e in _allEntries) {
-      if (_normalizePhonetic(e.roman) == rPhonetic) return e.viet;
-    }
-    return '';
+
+    // Tra cứu O(1) trên toàn bộ 13.247 mục từ hợp nhất
+    final hit = TaiSonLaDictionary.lookupRomanExact(rLower) ??
+        TaiSonLaDictionary.lookupRomanToneFree(rToneFree) ??
+        TaiSonLaDictionary.lookupRomanPhonetic(rPhonetic);
+    return hit?.viet ?? '';
   }
 
   static String _stripTonesKeepVowels(String s) {

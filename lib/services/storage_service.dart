@@ -6,6 +6,7 @@ class StorageService {
   static const String _kSettingsKey = 'thai_sonla_settings_v1';
   static const String _kHistoryKey = 'thai_sonla_history_v1';
   static const String _kCustomDictKey = 'thai_sonla_custom_dict_v1';
+  static const String _kFavoriteDictKey = 'thai_sonla_favorite_dict_v1';
 
   static Future<AppSettings> loadSettings() async {
     final prefs = await SharedPreferences.getInstance();
@@ -46,5 +47,17 @@ class StorageService {
   static Future<void> saveCustomDict(List<CustomDictItem> items) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kCustomDictKey, CustomDictItem.encodeList(items));
+  }
+
+  static Future<Set<String>> loadFavoriteKeys() async {
+    final prefs = await SharedPreferences.getInstance();
+    final list = prefs.getStringList(_kFavoriteDictKey);
+    if (list == null) return <String>{};
+    return list.toSet();
+  }
+
+  static Future<void> saveFavoriteKeys(Set<String> keys) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_kFavoriteDictKey, keys.toList());
   }
 }
