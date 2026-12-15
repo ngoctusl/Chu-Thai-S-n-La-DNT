@@ -206,7 +206,7 @@ class _TaiImageExportSheetState extends State<_TaiImageExportSheet> {
                       'Chữ Thái Sơn La (QĐ 1428/2013) • DNT',
                       style: TextStyle(
                         fontSize: 10,
-                        color: AppTheme.textMuted.withOpacity(0.75),
+                        color: AppTheme.textMuted.withAlpha(190),
                       ),
                     ),
                   ],

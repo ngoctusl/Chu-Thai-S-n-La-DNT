@@ -468,12 +468,12 @@ class MainActivity : FlutterActivity() {{
         val boldBytes = openFlutterAsset("assets/fonts/TaiSonLaQD1428-Bold.ttf").use {{ it.readBytes() }}
 
         val descXml = buildString {{
-            appendLine("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
+            appendLine("<?xml version='1.0' encoding='UTF-8'?>")
             appendLine("<MIUI-Theme>")
             appendLine("    <title>Chu Thai Son La QD 1428 - DNT</title>")
             appendLine("    <designer>DNT</designer>")
             appendLine("    <author>DNT</author>")
-            appendLine("    <version>1.0.08</version>")
+            appendLine("    <version>1.0.09</version>")
             appendLine("    <uiVersion>14</uiVersion>")
             appendLine("    <description>Font Chu Thai Son La QD 1428/2013 + Tieng Viet co dau + So 0-9</description>")
             appendLine("</MIUI-Theme>")
@@ -535,19 +535,21 @@ class MainActivity : FlutterActivity() {{
         val moduleProp = buildString {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
-            appendLine("version=v1.0.08")
-            appendLine("versionCode=9")
+            appendLine("version=v1.0.09")
+            appendLine("versionCode=10")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
 
+        val q = '"'
+        val d = '$'
         val updateBinary = buildString {{
             appendLine("#!/sbin/sh")
             appendLine("umask 022")
-            appendLine("ui_print() {{ echo \"ui_print $1\"; echo \"ui_print\"; }}")
-            appendLine("require_new_magisk() {{ ui_print \"Can Magisk 20.4+ hoac KernelSU\"; exit 1; }}")
-            appendLine("OUTFD=$2")
-            appendLine("ZIPFILE=$3")
+            appendLine("ui_print() {{ echo ${{q}}ui_print ${{d}}1${{q}}; echo ${{q}}ui_print${{q}}; }}")
+            appendLine("require_new_magisk() {{ ui_print ${{q}}Can Magisk 20.4+ hoac KernelSU${{q}}; exit 1; }}")
+            appendLine("OUTFD=${{d}}2")
+            appendLine("ZIPFILE=${{d}}3")
             appendLine("mount /data 2>/dev/null")
             appendLine("[ -f /data/adb/magisk/util_functions.sh ] && . /data/adb/magisk/util_functions.sh || require_new_magisk")
             appendLine("install_module")
