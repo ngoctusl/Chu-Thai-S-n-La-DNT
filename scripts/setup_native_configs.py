@@ -510,7 +510,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("    <title>Chu Thai Son La QD 1428 - DNT</title>")
             appendLine("    <designer>DNT</designer>")
             appendLine("    <author>DNT</author>")
-            appendLine("    <version>1.0.15</version>")
+            appendLine("    <version>1.0.16</version>")
             appendLine("    <uiVersion>14</uiVersion>")
             appendLine("    <description>Font Chu Thai Son La QD 1428/2013 + Tieng Viet co dau + So 0-9</description>")
             appendLine("</MIUI-Theme>")
@@ -572,8 +572,8 @@ class MainActivity : FlutterActivity() {{
         val moduleProp = buildString {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
-            appendLine("version=v1.0.15")
-            appendLine("versionCode=16")
+            appendLine("version=v1.0.16")
+            appendLine("versionCode=17")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -1403,9 +1403,8 @@ object OfflineTaiOcrEngine {{
             }}
         }}
 
-        val rad = max(12, min(w, h) / 18)
+        val rad = max(24, min(w, h) / 8)
         val bg = FloatArray(n)
-        val inv = FloatArray(n)
         val bgHist = IntArray(256)
         for (y in 0 until h) {{
             val y1 = max(0, y - rad)
@@ -1422,22 +1421,10 @@ object OfflineTaiOcrEngine {{
                 val localBg = max(1f, (sum / cnt).toFloat())
                 bg[yOff + x] = localBg
                 bgHist[localBg.toInt().coerceIn(0, 255)]++
-
-                val p = pixels[yOff + x]
-                val r = (p shr 16) and 0xFF
-                val b = p and 0xFF
-                val lum = gray[yOff + x]
-                // Đường kẻ xanh nhạt đặc trưng của vở học sinh -> xóa nhẹ về nền giấy
-                if (lum > 132f && (b - r) > 14) {{
-                    inv[yOff + x] = 0f
-                }} else {{
-                    val norm = ((lum / localBg) * 255f).coerceIn(0f, 255f)
-                    inv[yOff + x] = 255f - norm
-                }}
             }}
         }}
 
-        // Ước lượng độ sáng nền giấy (phân vị 85% của bg)
+        // Ước lượng độ sáng nền giấy (phân vị 85% của bg) và khóa sàn nền để chữ in đậm KHÔNG bị rỗng ruột
         var accBg = 0
         val targetBg = (n * 0.85).toInt()
         var paperBg = 220f
@@ -1448,12 +1435,35 @@ object OfflineTaiOcrEngine {{
                 break
             }}
         }}
+        val safeBgFloor = max(60f, paperBg * 0.72f)
+        val inv = FloatArray(n)
+        for (i in 0 until n) {{
+            val p = pixels[i]
+            val r = (p shr 16) and 0xFF
+            val b = p and 0xFF
+            val lum = gray[i]
+            if (lum > 132f && (b - r) > 14) {{
+                inv[i] = 0f
+            }} else {{
+                val safeBg = max(bg[i], safeBgFloor)
+                val norm = ((lum / safeBg) * 255f).coerceIn(0f, 255f)
+                inv[i] = 255f - norm
+            }}
+        }}
 
-        // Khử đường kẻ ngang/dọc hình thái học (tự động với cả vở ô ly xám & xanh, chịu nghiêng ±3°)
-        val lh = max(18, w / 18)
-        val lv = max(18, h / 15)
-        val hGrid = morphH(morphH(morphV(inv, w, h, 3, true), w, h, lh, false), w, h, lh, true)
-        val vGrid = morphV(morphV(morphH(inv, w, h, 3, true), w, h, lv, false), w, h, lv, true)
+        // Chỉ phát hiện đường kẻ ô ly MẢNH (bỏ qua mọi nét chữ đậm bằng top-hat vuông góc 5px) & DÀI (>= 20% trang)
+        val erodeV5 = morphV(inv, w, h, 5, false)
+        val erodeH5 = morphH(inv, w, h, 5, false)
+        val thinH = FloatArray(n)
+        val thinV = FloatArray(n)
+        for (i in 0 until n) {{
+            thinH[i] = min(95f, max(0f, inv[i] - erodeV5[i]))
+            thinV[i] = min(95f, max(0f, inv[i] - erodeH5[i]))
+        }}
+        val lh = max(36, w / 5)
+        val lv = max(36, h / 5)
+        val hGrid = morphH(morphH(morphV(thinH, w, h, 3, true), w, h, lh, false), w, h, lh, true)
+        val vGrid = morphV(morphV(morphH(thinV, w, h, 3, true), w, h, lv, false), w, h, lv, true)
 
         val cleanInv = FloatArray(n)
         val inkHist = IntArray(256)
@@ -1470,8 +1480,8 @@ object OfflineTaiOcrEngine {{
                 val i = off + x
                 val iv = inv[i]
                 val g = max(hGrid[i], vGrid[i])
-                val ci = if (iv > g * 1.45f + 14f) {{
-                    max(0f, iv - g * 0.55f)
+                val ci = if (iv > g * 1.40f + 16f) {{
+                    max(0f, iv - g * 0.45f)
                 }} else {{
                     max(0f, iv - g * 1.50f)
                 }}
@@ -1496,7 +1506,7 @@ object OfflineTaiOcrEngine {{
                 }}
             }}
         }}
-        val floorT = (p90 * 0.36f).coerceIn(36f, 74f)
+        val floorT = (p90 * 0.34f).coerceIn(36f, 72f)
         val bw = ByteArray(n)
         for (i in 0 until n) {{
             if (cleanInv[i] >= floorT) {{
@@ -1581,39 +1591,48 @@ object OfflineTaiOcrEngine {{
                     }}
                     val cw = x1 - x0 + 1
                     val ch = y1 - y0 + 1
-                    // Bỏ khối chạm viền ảnh (mép bàn / gáy vở) hoặc nằm trên nền tối ngoài trang giấy
-                    if (x0 <= mx || x1 >= sw - mx - 1 || y0 <= my || y1 >= sh - my - 1) continue
+                    // Bỏ khối lớn chạm viền ảnh (mép bàn / gáy vở), nhưng vẫn giữ chữ sát mép trên ảnh chụp gần
+                    if ((x0 <= mx && x1 >= sw - mx - 1) || (y0 <= my && y1 >= sh - my - 1)) continue
+                    if (x0 <= mx || x1 >= sw - mx - 1 || y0 <= my || y1 >= sh - my - 1) {{
+                        if (cw > sw * 0.18f || ch > sh * 0.18f) continue
+                    }}
                     if (bgSum / max(1, cnt) < paperFloor) continue
-                    // Chỉ giữ nét cỡ ký tự thật (bỏ chấm nhiễu & mảng bóng lớn)
-                    if (cnt < 8 || ch < 4 || cw < 3 || cw > sw * 0.14f || ch > sh * 0.16f) continue
+                    // Chấp nhận mọi cỡ chữ từ chữ viết tay nhỏ trên trang vở đến chữ phóng to trên ảnh màn hình
+                    if (cnt < 10 || ch < 5 || cw < 3 || cw > sw * 0.65f || ch > sh * 0.85f) continue
                     val ar = cw.toFloat() / max(1, ch)
-                    if (ar > 3.5f || ar < 0.22f) continue
+                    if (ar > 4.5f || ar < 0.14f) continue
                     chars.add(Box(x0, y0, x1, y1, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f))
                 }}
             }}
         }}
 
-        if (chars.size < 4) {{
+        if (chars.size < 2) {{
             return detectPageQuad(px, sw, sh)
         }}
 
-        // Gom cụm các ký tự thành khối văn bản chính (bỏ nhiễu rời rạc ở trang bên cạnh / lề dưới)
+        // Gom cụm thích nghi theo chiều cao chữ trung vị (tự khớp cả ảnh trang vở lẫn ảnh phóng to 1 dòng)
+        val sortedCh = chars.map {{ it.y1 - it.y0 + 1 }}.sorted()
+        val medCharH = sortedCh[sortedCh.size / 2].toFloat()
+        val linkX = (medCharH * 2.4f).coerceIn(sw * 0.075f, sw * 0.28f)
+        val linkY = (medCharH * 2.0f).coerceIn(sh * 0.11f, sh * 0.30f)
+
         val nC = chars.size
         val seen = BooleanArray(nC)
         val cQueue = IntArray(nC)
         var bestCluster = ArrayList<Box>()
-        val linkX = sw * 0.085f
-        val linkY = sh * 0.135f
+        var bestClusterScore = 0L
         for (i in 0 until nC) {{
             if (seen[i]) continue
             var hq = 0; var tq = 0
             cQueue[tq++] = i
             seen[i] = true
             val cl = ArrayList<Box>()
+            var areaSum = 0L
             while (hq < tq) {{
                 val u = cQueue[hq++]
                 val bu = chars[u]
                 cl.add(bu)
+                areaSum += (bu.x1 - bu.x0 + 1).toLong() * (bu.y1 - bu.y0 + 1).toLong()
                 for (v in 0 until nC) {{
                     if (!seen[v]) {{
                         val bv = chars[v]
@@ -1624,10 +1643,14 @@ object OfflineTaiOcrEngine {{
                     }}
                 }}
             }}
-            if (cl.size > bestCluster.size) bestCluster = cl
+            val clScore = areaSum * (cl.size + 2L)
+            if (clScore > bestClusterScore) {{
+                bestClusterScore = clScore
+                bestCluster = cl
+            }}
         }}
 
-        if (bestCluster.size < 4) {{
+        if (bestCluster.size < 2) {{
             return detectPageQuad(px, sw, sh)
         }}
 
