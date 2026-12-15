@@ -162,10 +162,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       case 'samsung_oneui':
         await _runGuidedBrandInstall(
           title: 'Cài Font tự động cho Samsung ($_displayModel)',
-          steps: '1. Font TaiSonLaQD1428-Regular.ttf đã được lưu vào Download/ThaiSonLa_Fonts.
-'
-              '2. Bấm "Mở zFont 3" (hoặc cài zFont 3 miễn phí) → chọn mục Local → chọn file TaiSonLaQD1428-Regular.ttf → Apply → chọn One UI (Samsung Cloud Backup).
-'
+          steps: '1. Font TaiSonLaQD1428-Regular.ttf đã được lưu vào Download/ThaiSonLa_Fonts.\n'
+              '2. Bấm "Mở zFont 3" (hoặc cài zFont 3 miễn phí) → chọn mục Local → chọn file TaiSonLaQD1428-Regular.ttf → Apply → chọn One UI (Samsung Cloud Backup).\n'
               '3. Hoặc bấm "Cài đặt Phông chữ" để chọn font đã cài trên máy.',
           primaryLabel: _hasZFont ? 'Gửi thẳng zFont 3' : 'Mở Cài đặt Phông chữ',
           onPrimary: () => _hasZFont
@@ -178,10 +176,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       case 'oppo_realme_oneplus':
         await _runGuidedBrandInstall(
           title: 'Cài Font tự động cho $_displayModel (ColorOS)',
-          steps: '1. Font TaiSonLaQD1428-Regular.ttf đã được lưu vào Download/ThaiSonLa_Fonts.
-'
-              '2. Gửi font sang zFont 3 → chọn Apply (Method Support Dai Characters).
-'
+          steps: '1. Font TaiSonLaQD1428-Regular.ttf đã được lưu vào Download/ThaiSonLa_Fonts.\n'
+              '2. Gửi font sang zFont 3 → chọn Apply (Method Support Dai Characters).\n'
               '3. Vào Cài đặt → Ngôn ngữ & Khu vực → đổi Khu vực sang Myanmar → bật "Hỗ trợ ký tự Dai" trong Cài đặt Màn hình.',
           primaryLabel: _hasZFont ? 'Gửi thẳng zFont 3' : 'Mở Ngôn ngữ & Khu vực',
           onPrimary: () => _hasZFont
@@ -195,8 +191,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       case 'huawei_honor':
         await _runGuidedBrandInstall(
           title: 'Cài Font tự động cho $_displayModel',
-          steps: '1. Font TaiSonLaQD1428-Regular.ttf đã được lưu vào Download/ThaiSonLa_Fonts.
-'
+          steps: '1. Font TaiSonLaQD1428-Regular.ttf đã được lưu vào Download/ThaiSonLa_Fonts.\n'
               '2. Bấm nút bên dưới để gửi thẳng sang zFont 3 (tự tạo gói iTheme / Chủ đề cho máy) và bấm Áp dụng.',
           primaryLabel: _hasZFont ? 'Gửi thẳng zFont 3' : 'Tải zFont 3',
           onPrimary: () => _hasZFont
@@ -209,8 +204,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       default:
         await _runGuidedBrandInstall(
           title: 'Cài Font cho $_displayModel',
-          steps: '1. Font TaiSonLaQD1428-Regular.ttf đã được lưu vào Download/ThaiSonLa_Fonts.
-'
+          steps: '1. Font TaiSonLaQD1428-Regular.ttf đã được lưu vào Download/ThaiSonLa_Fonts.\n'
               '2. Android gốc cần dùng zFont 3 (nếu hãng hỗ trợ) hoặc Module Magisk (.zip) nếu máy đã Root.',
           primaryLabel: _hasZFont ? 'Gửi thẳng zFont 3' : 'Mở Cài đặt Phông chữ',
           onPrimary: () => _hasZFont
@@ -292,9 +286,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                 Text(
                   inAllBackup
                       ? 'Gói sao lưu (.bak) đã được ghi thẳng vào thư mục MIUI/backup/AllBackup/ChuThaiSonLa_Font.'
-                      : 'Gói sao lưu (.bak) đã lưu tại:
-$savedPath
-(Nếu máy Android 11+ chặn ghi trực tiếp vào MIUI/backup, hãy chép thư mục ChuThaiSonLa_Font vào Bộ nhớ trong/MIUI/backup/AllBackup/).',
+                      : 'Gói sao lưu (.bak) đã lưu tại:\n$savedPath\n(Nếu máy Android 11+ chặn ghi trực tiếp vào MIUI/backup, hãy chép thư mục ChuThaiSonLa_Font vào Bộ nhớ trong/MIUI/backup/AllBackup/).',
                   style: const TextStyle(fontSize: 12.5, height: 1.4),
                 ),
                 const SizedBox(height: 10),
@@ -304,10 +296,8 @@ $savedPath
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  '1. Mở Cài đặt máy → Giới thiệu điện thoại → Sao lưu & khôi phục → Thiết bị di động.
-'
-                  '2. Chọn bản sao lưu "ChuThaiSonLa_Font" → tích "Chủ đề" → bấm Khôi phục.
-'
+                  '1. Mở Cài đặt máy → Giới thiệu điện thoại → Sao lưu & khôi phục → Thiết bị di động.\n'
+                  '2. Chọn bản sao lưu "ChuThaiSonLa_Font" → tích "Chủ đề" → bấm Khôi phục.\n'
                   '3. Mở ứng dụng Chủ đề → Phông chữ → Phông chữ của tôi → Áp dụng "Chữ Thái Sơn La - DNT" (khởi động lại nếu máy yêu cầu).',
                   style: TextStyle(fontSize: 12.5, height: 1.45),
                 ),

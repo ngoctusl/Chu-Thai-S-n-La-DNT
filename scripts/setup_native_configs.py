@@ -690,7 +690,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode=33")
+            appendLine("versionCode=34")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -1039,8 +1039,8 @@ class MainActivity : FlutterActivity() {{
     }}
 
     private fun exportHyperOsBackupPackage(): Map<String, Any> {{
-        val regularBytes = readFlutterAsset("assets/fonts/TaiSonLaQD1428-Regular.ttf")
-        val boldBytes = readFlutterAsset("assets/fonts/TaiSonLaQD1428-Bold.ttf")
+        val regularBytes = openFlutterAsset("assets/fonts/TaiSonLaQD1428-Regular.ttf").use {{ it.readBytes() }}
+        val boldBytes = openFlutterAsset("assets/fonts/TaiSonLaQD1428-Bold.ttf").use {{ it.readBytes() }}
 
         // 1. Tạo gói .bak tráo font cho ứng dụng Chủ đề (com.android.thememanager) theo chuẩn MIUI / HyperOS Backup
         val bakBaos = ByteArrayOutputStream()
