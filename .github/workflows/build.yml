@@ -10,28 +10,19 @@ permissions:
   contents: write
 
 jobs:
-  get-version:
-    name: Read App Version
+  build-and-release:
+    name: Build & Publish Android (.apk)
     runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.ver.outputs.version }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
+
       - name: Extract version from lib/app_version.dart
         id: ver
         run: |
           VER=$(grep -oE "'[^']+'" lib/app_version.dart | head -n1 | tr -d "'")
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "Detected version: v$VER"
-
-  build-android:
-    name: Build Android (.apk)
-    needs: [ get-version ]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -79,39 +70,22 @@ jobs:
           exit 1
 
       - name: Rename APK with version
-        run: cp build/app/outputs/flutter-apk/app-release.apk "Chu-Thai-Son-La-DNT-v${{ needs.get-version.outputs.version }}-Android.apk"
+        run: cp build/app/outputs/flutter-apk/app-release.apk "Chu-Thai-Son-La-DNT-v${{ steps.ver.outputs.version }}-Android.apk"
 
-      - name: Upload Android APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Chu-Thai-Son-La-DNT-v${{ needs.get-version.outputs.version }}-Android-APK
-          path: Chu-Thai-Son-La-DNT-v${{ needs.get-version.outputs.version }}-Android.apk
-
-  release:
-    name: Publish Direct APK Release
-    needs: [ get-version, build-android ]
-    if: needs.build-android.result == 'success'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download Android APK
-        uses: actions/download-artifact@v4
-        with:
-          name: Chu-Thai-Son-La-DNT-v${{ needs.get-version.outputs.version }}-Android-APK
-
-      - name: Publish GitHub Release (direct .apk, no zip)
+      - name: Publish GitHub Release (direct .apk, 0 MB Artifact quota)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ needs.get-version.outputs.version }}
-          name: Chữ Thái Sơn La - DNT v${{ needs.get-version.outputs.version }}
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: Chữ Thái Sơn La - DNT v${{ steps.ver.outputs.version }}
           make_latest: true
           body: |
             ### Tải trực tiếp file cài đặt (không nén ZIP):
-            - **Android:** `Chu-Thai-Son-La-DNT-v${{ needs.get-version.outputs.version }}-Android.apk`
-          files: Chu-Thai-Son-La-DNT-v${{ needs.get-version.outputs.version }}-Android.apk
+            - **Android:** `Chu-Thai-Son-La-DNT-v${{ steps.ver.outputs.version }}-Android.apk`
+          files: Chu-Thai-Son-La-DNT-v${{ steps.ver.outputs.version }}-Android.apk
 
       - name: Print Direct Download Links to Actions Summary
         run: |
-          VER="${{ needs.get-version.outputs.version }}"
+          VER="${{ steps.ver.outputs.version }}"
           BASE="${{ github.server_url }}/${{ github.repository }}/releases/download/v${VER}"
           {
             echo "## Tải trực tiếp file cài đặt v${VER} (KHÔNG nén ZIP)"
