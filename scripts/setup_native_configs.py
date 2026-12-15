@@ -510,7 +510,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("    <title>Chu Thai Son La QD 1428 - DNT</title>")
             appendLine("    <designer>DNT</designer>")
             appendLine("    <author>DNT</author>")
-            appendLine("    <version>1.0.16</version>")
+            appendLine("    <version>1.0.17</version>")
             appendLine("    <uiVersion>14</uiVersion>")
             appendLine("    <description>Font Chu Thai Son La QD 1428/2013 + Tieng Viet co dau + So 0-9</description>")
             appendLine("</MIUI-Theme>")
@@ -572,8 +572,8 @@ class MainActivity : FlutterActivity() {{
         val moduleProp = buildString {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
-            appendLine("version=v1.0.16")
-            appendLine("versionCode=17")
+            appendLine("version=v1.0.17")
+            appendLine("versionCode=18")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -1460,8 +1460,9 @@ object OfflineTaiOcrEngine {{
             thinH[i] = min(95f, max(0f, inv[i] - erodeV5[i]))
             thinV[i] = min(95f, max(0f, inv[i] - erodeH5[i]))
         }}
-        val lh = max(36, w / 5)
-        val lv = max(36, h / 5)
+        // thinH/thinV da loc bo net chu dam (>=5px), nen chieu dai 1/16 xoa sach ca doan ke o ly ngan giua cac chu viet tay
+        val lh = max(24, w / 16)
+        val lv = max(24, h / 14)
         val hGrid = morphH(morphH(morphV(thinH, w, h, 3, true), w, h, lh, false), w, h, lh, true)
         val vGrid = morphV(morphV(morphH(thinV, w, h, 3, true), w, h, lv, false), w, h, lv, true)
 
@@ -2036,7 +2037,8 @@ object OfflineTaiOcrEngine {{
                         }}
                         val cw = maxX - minX + 1
                         val ch = maxY - minY + 1
-                        if (pix.size >= 16 && cw < w * 0.35f && ch >= 5) {{
+                        val isThinGridDash = (ch <= 3 && cw >= 10) || (cw <= 3 && ch >= 10)
+                        if (!isThinGridDash && pix.size >= 16 && cw < w * 0.35f && ch >= 5) {{
                             comps.add(Comp(minX, minY, maxX, maxY, pix.size, pix))
                         }}
                     }}
@@ -2146,15 +2148,30 @@ object OfflineTaiOcrEngine {{
             merged.clear()
             merged.addAll(splitMerged)
 
-            // Tính khoảng cách từ để chèn dấu cách chính xác
+            // Phân tách dấu cách giữa các từ bằng phân cụm hai đỉnh (bimodal gap clustering)
             val gaps = ArrayList<Int>()
             for (i in 1 until merged.size) {{
                 val g = merged[i].x0 - merged[i - 1].x1
                 if (g > 0) gaps.add(g)
             }}
             gaps.sort()
-            val medGap = if (gaps.isEmpty()) (medH * 0.25f) else gaps[gaps.size / 2].toFloat()
-            val spaceThresh = max(medH * 0.42f, medGap * 1.85f)
+            val q40Gap = if (gaps.isEmpty()) (medH * 0.14f) else gaps[(gaps.size * 4) / 10].toFloat()
+            var bimodalThresh = -1f
+            var bestRatio = 1.85f
+            for (k in 1 until gaps.size) {{
+                val prevG = max(1, gaps[k - 1]).toFloat()
+                val curG = gaps[k].toFloat()
+                val ratio = curG / prevG
+                if (ratio >= bestRatio && curG >= medH * 0.18f) {{
+                    bestRatio = ratio
+                    bimodalThresh = (prevG + curG) * 0.5f
+                }}
+            }}
+            val spaceThresh = if (bimodalThresh > 0f) {{
+                bimodalThresh.coerceIn(medH * 0.16f, medH * 0.65f)
+            }} else {{
+                max(medH * 0.24f, min(medH * 0.52f, q40Gap * 2.15f))
+            }}
 
             // Nhóm các ký tự liên tiếp thành từng TỪ để phân biệt: Chữ Thái QĐ 1428 | Chữ số (0-9) | Chữ tiếng Việt
             val words = ArrayList<MutableList<Comp>>()
@@ -2422,9 +2439,9 @@ object OfflineTaiOcrEngine {{
             val (nnCh, nnProb) = predictHwNn(hwNn, feat, allowedRoles)
             if (nnCh != null) {{
                 if (nnCh == bestCh) {{
-                    return Pair(nnCh, (0.60f * nnProb + 0.40f * max(0f, bestScore)).coerceIn(0f, 0.99f))
-                }} else if (nnProb >= 0.58f && nnProb > bestScore + 0.06f) {{
-                    return Pair(nnCh, (0.72f * nnProb + 0.28f * max(0f, bestScore)).coerceIn(0f, 0.99f))
+                    return Pair(nnCh, (0.68f * nnProb + 0.32f * max(0f, bestScore)).coerceIn(0f, 0.99f))
+                }} else if (nnProb >= 0.42f && nnProb > bestScore + 0.04f) {{
+                    return Pair(nnCh, (0.78f * nnProb + 0.22f * max(0f, bestScore)).coerceIn(0f, 0.99f))
                 }}
             }}
         }}

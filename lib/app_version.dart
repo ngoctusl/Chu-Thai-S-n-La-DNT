@@ -1,4 +1,4 @@
-const String kAppVersion = '1.0.16';
+const String kAppVersion = '1.0.17';
 const String kAppDisplayName = 'Chữ Thái Sơn La - DNT';
 const String kAppContactZalo = '0345511996';
 const String kAppFooterText =

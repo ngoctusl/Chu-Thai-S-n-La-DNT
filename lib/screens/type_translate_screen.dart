@@ -342,12 +342,6 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
                               onPressed: () => TaiSpeechService.speakTaiReading(result.transliteration, slow: true),
                               icon: const Icon(Icons.volume_up_rounded, color: AppTheme.primaryIndigo, size: 20),
                             ),
-                            IconButton(
-                              tooltip: 'Nghe đánh vần QĐ 1428',
-                              visualDensity: VisualDensity.compact,
-                              onPressed: () => TaiSpeechService.speakSpelling(result.spellingGuide),
-                              icon: const Icon(Icons.record_voice_over_rounded, color: AppTheme.accentGold, size: 20),
-                            ),
                           ],
                         ),
                         Row(
@@ -392,32 +386,6 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
                           result.transliteration,
                           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppTheme.textDark),
                         ),
-                        if (result.spellingGuide.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(9),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFFF8E8),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: const Color(0xFFEBD08A)),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text(
-                                  'Đánh vần theo tài liệu (Trang 5 QĐ 1428):',
-                                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF7A4F00)),
-                                ),
-                                const SizedBox(height: 3),
-                                SelectableText(
-                                  result.spellingGuide,
-                                  style: const TextStyle(fontSize: 12.5, color: Color(0xFF5A3B00)),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
                         if (!_isVietToTai) ...[
                           const Divider(height: 16),
                           Row(

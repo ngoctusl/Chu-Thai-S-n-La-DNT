@@ -368,9 +368,6 @@ class _ScanScreenState extends State<ScanScreen> {
     final offlineRule = res.taiScript.isNotEmpty
         ? TaiTransliterator.taiToRoman(res.taiScript)
         : '';
-    final spellingGuide = res.taiScript.isNotEmpty
-        ? TaiTransliterator.spellOutText(res.taiScript)
-        : '';
 
     return Card(
       child: Padding(
@@ -473,43 +470,6 @@ class _ScanScreenState extends State<ScanScreen> {
               ),
             ),
 
-            if (spellingGuide.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFFF8E8),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: const Color(0xFFEBD08A)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Expanded(
-                          child: Text(
-                            'Đánh vần theo tài liệu QĐ 1428 (Trang 5)',
-                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF7A4F00)),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Nghe đánh vần ngoại tuyến',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => TaiSpeechService.speakSpelling(spellingGuide),
-                          icon: const Icon(Icons.record_voice_over_rounded, size: 19, color: Color(0xFF7A4F00)),
-                        ),
-                      ],
-                    ),
-                    SelectableText(
-                      spellingGuide,
-                      style: const TextStyle(fontSize: 12.5, color: Color(0xFF5A3B00)),
-                    ),
-                  ],
-                ),
-              ),
-            ],
             const SizedBox(height: 10),
             Wrap(
               spacing: 8,

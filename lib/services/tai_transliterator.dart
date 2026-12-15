@@ -373,15 +373,18 @@ class TaiTransliterator {
       bool hasVowel = preV != null;
       bool hasMedialW = false;
 
-      // Âm đệm giữa vŏ (ꪫ) theo Quy tắc 1.2 Trang 5 QĐ 1428 (VD: Quang, Khoan, Que, Hùy)
-      if (i < cps.length && cps[i] == 0xAAAB && i + 1 < cps.length) {
+      // Âm đệm giữa vŏ (ꪫ) theo Quy tắc 1.2 Trang 5 & Trang 8 QĐ 1428 (VD: Quang, Khoan, Que, Hùy)
+      // Đồng thời tự chuẩn hóa khi OCR nhận nhầm ꪫ (vŏ) thành ꪯ/ꪮ (o) đứng ngay trước nguyên âm (ꪱ/ꪲ/ꪸ/ꪵ)
+      if (i < cps.length && i + 1 < cps.length) {
+        final curW = cps[i];
         final next = cps[i + 1];
-        if (_isFollowingVowel(next) ||
-            _isCombiningVowel(next) ||
-            _isToneMark(next) ||
-            _finals.containsKey(next)) {
+        final isExplicitV = curW == 0xAAAB &&
+            (_isFollowingVowel(next) || _isCombiningVowel(next) || _isToneMark(next) || _finals.containsKey(next));
+        final isConfusedOAsV = (curW == 0xAAAE || curW == 0xAAAF) &&
+            (next == 0xAAB1 || next == 0xAAB2 || next == 0xAAB8 || next == 0xAAB5);
+        if (isExplicitV || isConfusedOAsV) {
           hasMedialW = true;
-          syl.add(cps[i]);
+          syl.add(0xAAAB);
           i++;
         }
       }
@@ -605,7 +608,9 @@ class TaiTransliterator {
     bool hasMedialW = false;
     String? clusterSecond;
     String? clusterSecondSpell;
-    if (i < cps.length && cps[i] == 0xAAAB && (i + 1 < cps.length)) {
+    if (i < cps.length && (i + 1 < cps.length) &&
+        (cps[i] == 0xAAAB || ((cps[i] == 0xAAAE || cps[i] == 0xAAAF) &&
+            (cps[i + 1] == 0xAAB1 || cps[i + 1] == 0xAAB2 || cps[i + 1] == 0xAAB8 || cps[i + 1] == 0xAAB5)))) {
       final next = cps[i + 1];
       if (_isFollowingVowel(next) || _isCombiningVowel(next) || _isToneMark(next) || _finals.containsKey(next)) {
         hasMedialW = true;
