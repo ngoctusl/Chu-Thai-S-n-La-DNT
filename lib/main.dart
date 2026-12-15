@@ -1,0 +1,195 @@
+import 'package:flutter/material.dart';
+import 'app_version.dart';
+import 'models/app_models.dart';
+import 'screens/dictionary_screen.dart';
+import 'screens/reference_screen.dart';
+import 'screens/scan_screen.dart';
+import 'screens/settings_screen.dart';
+import 'screens/type_translate_screen.dart';
+import 'services/storage_service.dart';
+import 'theme/app_theme.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const ChuThaiSonLaApp());
+}
+
+class ChuThaiSonLaApp extends StatelessWidget {
+  const ChuThaiSonLaApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Chữ Thái Sơn La - DNT',
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.lightTheme(),
+      home: const HomeShell(),
+    );
+  }
+}
+
+class HomeShell extends StatefulWidget {
+  const HomeShell({super.key});
+
+  @override
+  State<HomeShell> createState() => _HomeShellState();
+}
+
+class _HomeShellState extends State<HomeShell> {
+  int _tabIndex = 0;
+  AppSettings _settings = const AppSettings();
+  List<OcrResult> _history = [];
+  String? _pendingTranslatorText;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _initData();
+  }
+
+  Future<void> _initData() async {
+    final loadedSettings = await StorageService.loadSettings();
+    final loadedHistory = await StorageService.loadHistory();
+    if (mounted) {
+      setState(() {
+        _settings = loadedSettings;
+        _history = loadedHistory;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _updateSettings(AppSettings updated) async {
+    setState(() => _settings = updated);
+    await StorageService.saveSettings(updated);
+  }
+
+  Future<void> _addHistory(OcrResult item) async {
+    final next = [item, ..._history];
+    setState(() => _history = next);
+    await StorageService.saveHistory(next);
+  }
+
+  void _openTranslatorWith(String text) {
+    setState(() {
+      _pendingTranslatorText = text;
+      _tabIndex = 1;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    final pages = [
+      ScanScreen(
+        settings: _settings,
+        history: _history,
+        onNewResult: _addHistory,
+        onOpenSettings: () => setState(() => _tabIndex = 4),
+        onSendToTranslator: _openTranslatorWith,
+      ),
+      TypeTranslateScreen(
+        settings: _settings,
+        initialText: _pendingTranslatorText,
+      ),
+      DictionaryScreen(
+        settings: _settings,
+        onSendToTranslator: _openTranslatorWith,
+      ),
+      ReferenceScreen(settings: _settings),
+      SettingsScreen(
+        settings: _settings,
+        onSaveSettings: _updateSettings,
+      ),
+    ];
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.asset(
+                'assets/icon/app_icon.png',
+                width: 30,
+                height: 30,
+                fit: BoxFit.cover,
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Chữ Thái Sơn La - DNT',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                  Text(
+                    'Phiên bản v$kAppVersion',
+                    style: TextStyle(fontSize: 11, color: Color(0xFFD8E4F0)),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          Container(
+            margin: const EdgeInsets.only(right: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: const Text(
+              'v$kAppVersion',
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFFFFE08A)),
+            ),
+          ),
+        ],
+      ),
+      body: IndexedStack(
+        index: _tabIndex,
+        children: pages,
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tabIndex,
+        onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.document_scanner_outlined),
+            selectedIcon: Icon(Icons.document_scanner_rounded),
+            label: 'Quét OCR',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.translate_outlined),
+            selectedIcon: Icon(Icons.translate_rounded),
+            label: 'Gõ & Dịch',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.menu_book_outlined),
+            selectedIcon: Icon(Icons.menu_book_rounded),
+            label: 'Từ điển',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.grid_view_outlined),
+            selectedIcon: Icon(Icons.grid_view_rounded),
+            label: 'QĐ 1428',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.tune_outlined),
+            selectedIcon: Icon(Icons.tune_rounded),
+            label: 'Font & IME',
+          ),
+        ],
+      ),
+    );
+  }
+}

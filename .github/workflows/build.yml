@@ -1,0 +1,119 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  get-version:
+    name: Read App Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Extract version from pubspec.yaml
+        id: ver
+        run: |
+          VER=$(grep -E '^version:' pubspec.yaml | head -n1 | sed -E 's/^version:\s*([^+[:space:]]+).*/\1/')
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "Detected version: v$VER"
+
+  build-android:
+    name: Build Android (.apk)
+    needs: [ get-version ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/pubspec.lock', '**/pubspec.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Generate platform files
+        run: |
+          flutter create --org com.dnt.thaisonla --project-name chu_thai_son_la_dnt --platforms=android .
+          rm -rf test
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Configure Android, IME Keyboard & patch pub-cache
+        run: python3 scripts/setup_native_configs.py
+
+      - name: Build Android Release APK
+        run: |
+          for attempt in 1 2 3; do
+            echo "Build attempt $attempt/3..."
+            if flutter build apk --release; then
+              exit 0
+            fi
+            echo "Build failed, waiting 15s before retry..."
+            sleep 15
+          done
+          exit 1
+
+      - name: Rename APK with version
+        run: cp build/app/outputs/flutter-apk/app-release.apk "Chu-Thai-Son-La-DNT-v${{ needs.get-version.outputs.version }}-Android.apk"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Chu-Thai-Son-La-DNT-v${{ needs.get-version.outputs.version }}-Android-APK
+          path: Chu-Thai-Son-La-DNT-v${{ needs.get-version.outputs.version }}-Android.apk
+
+  release:
+    name: Publish Direct APK Release
+    needs: [ get-version, build-android ]
+    if: needs.build-android.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: Chu-Thai-Son-La-DNT-v${{ needs.get-version.outputs.version }}-Android-APK
+
+      - name: Publish GitHub Release (direct .apk, no zip)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.get-version.outputs.version }}
+          name: Chữ Thái Sơn La - DNT v${{ needs.get-version.outputs.version }}
+          make_latest: true
+          body: |
+            ### Tải trực tiếp file cài đặt (không nén ZIP):
+            - **Android:** `Chu-Thai-Son-La-DNT-v${{ needs.get-version.outputs.version }}-Android.apk`
+          files: Chu-Thai-Son-La-DNT-v${{ needs.get-version.outputs.version }}-Android.apk
+
+      - name: Print Direct Download Links to Actions Summary
+        run: |
+          VER="${{ needs.get-version.outputs.version }}"
+          BASE="${{ github.server_url }}/${{ github.repository }}/releases/download/v${VER}"
+          {
+            echo "## Tải trực tiếp file cài đặt v${VER} (KHÔNG nén ZIP)"
+            echo "- **Android (.apk):** [Chu-Thai-Son-La-DNT-v${VER}-Android.apk](${BASE}/Chu-Thai-Son-La-DNT-v${VER}-Android.apk)"
+          } >> "$GITHUB_STEP_SUMMARY"

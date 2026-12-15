@@ -1,0 +1,38 @@
+name: chu_thai_son_la_dnt
+description: Chữ Thái Sơn La - DNT — Ứng dụng quét OCR chữ Thái cổ truyền tỉnh Sơn La (QĐ 1428/2013), phiên âm & đánh vần chuẩn, đọc phát âm, dịch 2 chiều Thái ↔ Việt theo Tai Dam, cài đặt Font chữ và Bàn phím gõ chữ Thái trên điện thoại.
+publish_to: 'none'
+version: 1.0.1+2
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.2
+  shared_preferences: ^2.3.3
+  image_picker: ^1.1.2
+  intl: ^0.19.0
+  flutter_tts: ^4.2.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icon/app_icon.png
+    - assets/fonts/TaiHeritagePro-Regular.ttf
+    - assets/fonts/TaiHeritagePro-Bold.ttf
+    - assets/fonts/NotoSansTaiViet-Regular.ttf
+  fonts:
+    - family: TaiHeritagePro
+      fonts:
+        - asset: assets/fonts/TaiHeritagePro-Regular.ttf
+        - asset: assets/fonts/TaiHeritagePro-Bold.ttf
+          weight: 700
+    - family: NotoSansTaiViet
+      fonts:
+        - asset: assets/fonts/NotoSansTaiViet-Regular.ttf
