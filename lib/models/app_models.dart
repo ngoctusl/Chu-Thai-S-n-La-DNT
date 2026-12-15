@@ -179,6 +179,7 @@ class OcrResult {
   final String transliteration;
   final String ruleTransliteration;
   final String vietnameseTranslation;
+  final String vietnameseDetected;
   final List<WordGloss> breakdown;
   final String notes;
   final String sourceLabel;
@@ -190,6 +191,7 @@ class OcrResult {
     required this.transliteration,
     required this.ruleTransliteration,
     required this.vietnameseTranslation,
+    this.vietnameseDetected = '',
     required this.breakdown,
     this.notes = '',
     this.sourceLabel = 'OCR Ngoại tuyến (QĐ 1428)',
@@ -203,6 +205,7 @@ class OcrResult {
       transliteration: '$transliteration\n${nextPage.transliteration}'.trim(),
       ruleTransliteration: '$ruleTransliteration\n${nextPage.ruleTransliteration}'.trim(),
       vietnameseTranslation: '$vietnameseTranslation\n${nextPage.vietnameseTranslation}'.trim(),
+      vietnameseDetected: [vietnameseDetected, nextPage.vietnameseDetected].where((s) => s.trim().isNotEmpty).join('\n'),
       breakdown: [...breakdown, ...nextPage.breakdown],
       notes: [notes, nextPage.notes].where((s) => s.trim().isNotEmpty).join(' | '),
       sourceLabel: 'Tài liệu nhiều trang',
@@ -238,6 +241,7 @@ class OcrResult {
         'transliteration': transliteration,
         'ruleTransliteration': ruleTransliteration,
         'vietnameseTranslation': vietnameseTranslation,
+        'vietnameseDetected': vietnameseDetected,
         'breakdown': breakdown.map((e) => e.toJson()).toList(),
         'notes': notes,
         'sourceLabel': sourceLabel,
@@ -250,6 +254,7 @@ class OcrResult {
         transliteration: (json['transliteration'] ?? '').toString(),
         ruleTransliteration: (json['ruleTransliteration'] ?? '').toString(),
         vietnameseTranslation: (json['vietnameseTranslation'] ?? '').toString(),
+        vietnameseDetected: (json['vietnameseDetected'] ?? '').toString(),
         breakdown: (json['breakdown'] is List)
             ? (json['breakdown'] as List)
                 .whereType<Map>()

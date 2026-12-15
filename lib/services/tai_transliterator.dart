@@ -373,6 +373,12 @@ class TaiTransliterator {
       bool hasVowel = preV != null;
       bool hasMedialW = false;
 
+      // Gom dấu thanh đặt ngay trên phụ âm đầu trước khi xét âm đệm vŏ (VD: ꪭ꪿ꪫꪱꪙ -> hoàn)
+      while (i < cps.length && _isToneMark(cps[i])) {
+        syl.add(cps[i]);
+        i++;
+      }
+
       // Âm đệm giữa vŏ (ꪫ) theo Quy tắc 1.2 Trang 5 & Trang 8 QĐ 1428 (VD: Quang, Khoan, Que, Hùy)
       // Đồng thời tự chuẩn hóa khi OCR nhận nhầm ꪫ (vŏ) thành ꪯ/ꪮ (o) đứng ngay trước nguyên âm (ꪱ/ꪲ/ꪸ/ꪵ)
       if (i < cps.length && i + 1 < cps.length) {
@@ -605,6 +611,12 @@ class TaiTransliterator {
     final bool isHigh = initInfo[1] as bool;
     final String initialSpellName = initInfo[2] as String;
 
+    int? earlyToneMark;
+    while (i < cps.length && _isToneMark(cps[i])) {
+      earlyToneMark ??= cps[i];
+      i++;
+    }
+
     bool hasMedialW = false;
     String? clusterSecond;
     String? clusterSecondSpell;
@@ -631,7 +643,7 @@ class TaiTransliterator {
 
     int? combVowel;
     int? followVowel;
-    int? toneMark;
+    int? toneMark = earlyToneMark;
     int? finalCp;
 
     while (i < cps.length) {

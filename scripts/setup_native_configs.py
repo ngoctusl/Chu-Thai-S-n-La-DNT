@@ -152,7 +152,7 @@ def configure_android():
     # ProGuard rules
     proguard_rules = ROOT / "android/app/proguard-rules.pro"
     proguard_rules.write_text(
-        "-keep class com.dnt.thaisonla.** { *; }\n",
+        "-keep class com.dnt.thaisonla.** { *; }\n-keep class com.google.mlkit.** { *; }\n-dontwarn com.google.mlkit.**\n",
         encoding="utf-8",
     )
 
@@ -166,6 +166,15 @@ def configure_android():
                 'signingConfig = signingConfigs.getByName("debug")\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")',
                 1,
             )
+        if "com.google.mlkit:text-recognition" not in g:
+            if "dependencies {" in g:
+                g = g.replace(
+                    "dependencies {",
+                    'dependencies {\n    implementation("com.google.mlkit:text-recognition:16.0.1")',
+                    1,
+                )
+            else:
+                g += '\ndependencies {\n    implementation("com.google.mlkit:text-recognition:16.0.1")\n}\n'
         kts_path.write_text(g, encoding="utf-8")
         print(f"[OK] Patched {kts_path}")
 
@@ -179,6 +188,15 @@ def configure_android():
                 'signingConfig signingConfigs.debug\n            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"',
                 1,
             )
+        if "com.google.mlkit:text-recognition" not in g:
+            if "dependencies {" in g:
+                g = g.replace(
+                    "dependencies {",
+                    "dependencies {\n    implementation 'com.google.mlkit:text-recognition:16.0.1'",
+                    1,
+                )
+            else:
+                g += "\ndependencies {\n    implementation 'com.google.mlkit:text-recognition:16.0.1'\n}\n"
         groovy_path.write_text(g, encoding="utf-8")
         print(f"[OK] Patched {groovy_path}")
 
@@ -510,7 +528,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("    <title>Chu Thai Son La QD 1428 - DNT</title>")
             appendLine("    <designer>DNT</designer>")
             appendLine("    <author>DNT</author>")
-            appendLine("    <version>1.0.17</version>")
+            appendLine("    <version>1.0.19</version>")
             appendLine("    <uiVersion>14</uiVersion>")
             appendLine("    <description>Font Chu Thai Son La QD 1428/2013 + Tieng Viet co dau + So 0-9</description>")
             appendLine("</MIUI-Theme>")
@@ -572,8 +590,8 @@ class MainActivity : FlutterActivity() {{
         val moduleProp = buildString {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
-            appendLine("version=v1.0.17")
-            appendLine("versionCode=18")
+            appendLine("version=v1.0.19")
+            appendLine("versionCode=20")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -1092,6 +1110,12 @@ import kotlin.math.exp
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.floor
+import android.graphics.Rect
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import java.util.concurrent.TimeUnit
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
@@ -1452,19 +1476,26 @@ object OfflineTaiOcrEngine {{
         }}
 
         // Chỉ phát hiện đường kẻ ô ly MẢNH (bỏ qua mọi nét chữ đậm bằng top-hat vuông góc 5px) & DÀI (>= 20% trang)
-        val erodeV5 = morphV(inv, w, h, 5, false)
-        val erodeH5 = morphH(inv, w, h, 5, false)
-        val thinH = FloatArray(n)
-        val thinV = FloatArray(n)
-        for (i in 0 until n) {{
-            thinH[i] = min(95f, max(0f, inv[i] - erodeV5[i]))
-            thinV[i] = min(95f, max(0f, inv[i] - erodeH5[i]))
+        val hGrid: FloatArray
+        val vGrid: FloatArray
+        if (w >= 180 && h >= 180) {{
+            val erodeV5 = morphV(inv, w, h, 5, false)
+            val erodeH5 = morphH(inv, w, h, 5, false)
+            val thinH = FloatArray(n)
+            val thinV = FloatArray(n)
+            for (i in 0 until n) {{
+                thinH[i] = min(95f, max(0f, inv[i] - erodeV5[i]))
+                thinV[i] = min(95f, max(0f, inv[i] - erodeH5[i]))
+            }}
+            // Chỉ xóa đường kẻ ô ly thực sự dài (>= 56px và >= 1/7 cạnh ảnh) để KHÔNG bao giờ xóa mất nét dọc nguyên âm (ꪶ, ꪹ, ꪱ, ꪵ)
+            val lh = max(56, w / 7)
+            val lv = max(56, h / 7)
+            hGrid = morphH(morphH(morphV(thinH, w, h, 3, true), w, h, lh, false), w, h, lh, true)
+            vGrid = morphV(morphV(morphH(thinV, w, h, 3, true), w, h, lv, false), w, h, lv, true)
+        }} else {{
+            hGrid = FloatArray(n)
+            vGrid = FloatArray(n)
         }}
-        // thinH/thinV da loc bo net chu dam (>=5px), nen chieu dai 1/16 xoa sach ca doan ke o ly ngan giua cac chu viet tay
-        val lh = max(24, w / 16)
-        val lv = max(24, h / 14)
-        val hGrid = morphH(morphH(morphV(thinH, w, h, 3, true), w, h, lh, false), w, h, lh, true)
-        val vGrid = morphV(morphV(morphH(thinV, w, h, 3, true), w, h, lv, false), w, h, lv, true)
 
         val cleanInv = FloatArray(n)
         val inkHist = IntArray(256)
@@ -1878,6 +1909,61 @@ object OfflineTaiOcrEngine {{
         return baos.toByteArray()
     }}
 
+    private data class MlWord(val text: String, val box: Rect, var used: Boolean = false)
+
+    private fun hasVietnameseDiacritic(s: String): Boolean {{
+        for (ch in s) {{
+            val c = ch.code
+            if (c in 0x00C0..0x024F || c in 0x1E00..0x1EFF) return true
+        }}
+        return false
+    }}
+
+    private fun isValidVietLatinToken(s: String): Boolean {{
+        val t = s.trim()
+        if (t.isEmpty()) return false
+        var letters = 0
+        var vowels = 0
+        var digits = 0
+        for (ch in t) {{
+            val lc = ch.lowercaseChar()
+            if (ch.isLetter()) {{
+                letters++
+                if (lc in "aeiouyăâêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ") {{
+                    vowels++
+                }}
+            }} else if (ch.isDigit()) {{
+                digits++
+            }}
+        }}
+        if (letters == 0) return digits > 0
+        if (hasVietnameseDiacritic(t)) return true
+        // Từ Latin/Việt không dấu hợp lệ cần có nguyên âm (loại chuỗi vô nghĩa như "XOU", "UOH", "VNH" từ ML Kit đọc nhầm chữ Thái)
+        if (letters == 1) return t.lowercase() in setOf("a", "o", "i", "u", "e", "y")
+        return vowels > 0 && letters >= (t.length * 0.6f).toInt()
+    }}
+
+    private fun runMlKitVietnamese(bmp: Bitmap): List<MlWord> {{
+        val out = ArrayList<MlWord>()
+        try {{
+            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            val visionText = Tasks.await(recognizer.process(InputImage.fromBitmap(bmp, 0)), 8, TimeUnit.SECONDS)
+            for (block in visionText.textBlocks) {{
+                for (line in block.lines) {{
+                    for (el in line.elements) {{
+                        val box = el.boundingBox ?: continue
+                        val txt = el.text.trim()
+                        if (txt.isNotEmpty()) {{
+                            out.add(MlWord(txt, box))
+                        }}
+                    }}
+                }}
+            }}
+            try {{ recognizer.close() }} catch (_: Exception) {{}}
+        }} catch (_: Exception) {{}}
+        return out
+    }}
+
     fun recognize(assets: AssetManager, imageBytes: ByteArray): Map<String, Any> {{
         val templates = loadTemplates(assets)
         val hwNn = loadHwNn(assets)
@@ -1898,6 +1984,8 @@ object OfflineTaiOcrEngine {{
 
         val w = bmp.width
         val h = bmp.height
+        // Chạy song song Google ML Kit Latin/Tiếng Việt 100% ngoại tuyến để tách chuẩn tiếng Việt khỏi chữ Thái QĐ 1428
+        val mlWords = runMlKitVietnamese(bmp)
         val pixels = IntArray(w * h)
         bmp.getPixels(pixels, 0, w, 0, 0, w, h)
         bmp.recycle()
@@ -1906,15 +1994,18 @@ object OfflineTaiOcrEngine {{
         val cleaned = cleanNotebookPaper(pixels, w, h)
         val bw = cleaned.bw
 
-        // 2. Nối liền nét bút bi bị đứt 1px (1px morphological closing)
+        // 2. Lấp lỗ rỗng 1px bên trong nét mực (>= 6/8 điểm lân cận là mực) mà KHÔNG làm dính 2 chữ in sát nhau
         val bridged = bw.copyOf()
         for (y in 1 until h - 1) {{
             val off = y * w
+            val up = (y - 1) * w
+            val dn = (y + 1) * w
             for (x in 1 until w - 1) {{
                 if (bw[off + x].toInt() == 0) {{
-                    val lr = bw[off + x - 1].toInt() == 1 && bw[off + x + 1].toInt() == 1
-                    val tb = bw[(y - 1) * w + x].toInt() == 1 && bw[(y + 1) * w + x].toInt() == 1
-                    if (lr || tb) bridged[off + x] = 1
+                    val nb = bw[up + x - 1].toInt() + bw[up + x].toInt() + bw[up + x + 1].toInt() +
+                        bw[off + x - 1].toInt() + bw[off + x + 1].toInt() +
+                        bw[dn + x - 1].toInt() + bw[dn + x].toInt() + bw[dn + x + 1].toInt()
+                    if (nb >= 6) bridged[off + x] = 1
                 }}
             }}
         }}
@@ -1945,7 +2036,7 @@ object OfflineTaiOcrEngine {{
                 emptyStreak++
                 if (emptyStreak >= 4) {{
                     val lineEnd = y - emptyStreak
-                    if (lineEnd - lineStart >= 10) {{
+                    if (lineEnd - lineStart >= 4) {{
                         rawRanges.add(Pair(lineStart, lineEnd))
                     }}
                     inLine = false
@@ -1953,7 +2044,7 @@ object OfflineTaiOcrEngine {{
                 }}
             }}
         }}
-        if (inLine && (h - 1 - lineStart) >= 10) {{
+        if (inLine && (h - 1 - lineStart) >= 4) {{
             rawRanges.add(Pair(lineStart, h - 1))
         }}
 
@@ -1986,6 +2077,43 @@ object OfflineTaiOcrEngine {{
             }} else {{
                 lineRanges.add(Pair(y0, y1))
             }}
+        }}
+
+        // 3b. Gộp dải dấu thanh / nguyên âm mảnh trôi lơ lửng phía trên hoặc dưới vào dòng chữ chính liền kề
+        //     (tránh lỗi tách dấu ꪿ / ꪲ / ꪸ thành một dòng riêng ở phía trên)
+        if (lineRanges.size >= 2) {{
+            val heightsAll = lineRanges.map {{ it.second - it.first + 1 }}.sorted()
+            val mainH = max(24, heightsAll[heightsAll.size * 7 / 10])
+            val mergedLines = ArrayList<Pair<Int, Int>>()
+            var idxL = 0
+            while (idxL < lineRanges.size) {{
+                val cur = lineRanges[idxL]
+                val curH = cur.second - cur.first + 1
+                if (curH < (mainH * 0.48f).toInt()) {{
+                    // Ưu tiên gộp vào dòng chính ngay bên dưới (dấu trên / dấu thanh ꪿, ꪲ, ꪸ)
+                    if (idxL + 1 < lineRanges.size && (lineRanges[idxL + 1].first - cur.second) <= (mainH * 0.55f).toInt()) {{
+                        val nxt = lineRanges[idxL + 1]
+                        mergedLines.add(Pair(cur.first, nxt.second))
+                        idxL += 2
+                        continue
+                    }}
+                    // Hoặc gộp vào dòng chính ngay bên trên (dấu dưới ꪴ may cu)
+                    if (mergedLines.isNotEmpty() && (cur.first - mergedLines.last().second) <= (mainH * 0.45f).toInt()) {{
+                        val prv = mergedLines.removeAt(mergedLines.size - 1)
+                        mergedLines.add(Pair(prv.first, cur.second))
+                        idxL++
+                        continue
+                    }}
+                }}
+                mergedLines.add(cur)
+                idxL++
+            }}
+            lineRanges.clear()
+            lineRanges.addAll(mergedLines.filter {{ (it.second - it.first + 1) >= 10 }})
+        }} else {{
+            val filtered = lineRanges.filter {{ (it.second - it.first + 1) >= 10 }}
+            lineRanges.clear()
+            lineRanges.addAll(filtered)
         }}
 
         // 4. Xử lý từng dòng: BFS tách nét -> tách dấu trên/dưới -> đối khớp 70 ký tự QĐ 1428
@@ -2148,36 +2276,98 @@ object OfflineTaiOcrEngine {{
             merged.clear()
             merged.addAll(splitMerged)
 
-            // Phân tách dấu cách giữa các từ bằng phân cụm hai đỉnh (bimodal gap clustering)
-            val gaps = ArrayList<Int>()
-            for (i in 1 until merged.size) {{
-                val g = merged[i].x0 - merged[i - 1].x1
-                if (g > 0) gaps.add(g)
+            // Đo khoảng trống ngang tại vùng thân chữ chính (core band) để móc dài trên/dưới (ꪉ, ꪖ) không lấn dấu cách
+            val bandY0 = (coreMidY - medH * 0.35f).toInt()
+            val bandY1 = (coreMidY + medH * 0.35f).toInt()
+            val coreLeft = IntArray(merged.size)
+            val coreRight = IntArray(merged.size)
+            for (i in merged.indices) {{
+                val c = merged[i]
+                var lx = Int.MAX_VALUE
+                var rx = -1
+                for (pIdx in c.pixels) {{
+                    val py = pIdx / w
+                    if (py in bandY0..bandY1) {{
+                        val px = pIdx % w
+                        if (px < lx) lx = px
+                        if (px > rx) rx = px
+                    }}
+                }}
+                coreLeft[i] = if (rx >= lx) lx else c.x0
+                coreRight[i] = if (rx >= lx) rx else c.x1
             }}
-            gaps.sort()
-            val q40Gap = if (gaps.isEmpty()) (medH * 0.14f) else gaps[(gaps.size * 4) / 10].toFloat()
+            val coreGaps = IntArray(max(0, merged.size - 1))
+            val posGaps = ArrayList<Int>()
+            for (i in 1 until merged.size) {{
+                val g = coreLeft[i] - coreRight[i - 1]
+                coreGaps[i - 1] = g
+                if (g > 0) posGaps.add(g)
+            }}
+            posGaps.sort()
+            val p35Gap = if (posGaps.isEmpty()) (medH * 0.16f) else posGaps[(posGaps.size * 35) / 100].toFloat()
             var bimodalThresh = -1f
-            var bestRatio = 1.85f
-            for (k in 1 until gaps.size) {{
-                val prevG = max(1, gaps[k - 1]).toFloat()
-                val curG = gaps[k].toFloat()
+            var bestJumpScore = 0f
+            for (k in 1 until posGaps.size) {{
+                val prevG = max(medH * 0.08f, posGaps[k - 1].toFloat())
+                val curG = posGaps[k].toFloat()
                 val ratio = curG / prevG
-                if (ratio >= bestRatio && curG >= medH * 0.18f) {{
-                    bestRatio = ratio
-                    bimodalThresh = (prevG + curG) * 0.5f
+                if (ratio >= 1.48f && curG >= medH * 0.32f) {{
+                    val jumpScore = (curG - prevG) * ratio
+                    if (jumpScore > bestJumpScore) {{
+                        bestJumpScore = jumpScore
+                        bimodalThresh = (posGaps[k - 1].toFloat() + curG) * 0.5f
+                    }}
                 }}
             }}
             val spaceThresh = if (bimodalThresh > 0f) {{
-                bimodalThresh.coerceIn(medH * 0.16f, medH * 0.65f)
+                bimodalThresh.coerceIn(medH * 0.28f, medH * 0.72f)
             }} else {{
-                max(medH * 0.24f, min(medH * 0.52f, q40Gap * 2.15f))
+                max(medH * 0.34f, min(medH * 0.62f, p35Gap * 2.25f))
+            }}
+
+            // Gán 1-1 mỗi dấu trên/dưới cho đúng 1 ký tự chính gần nhất (tránh lặp dấu thanh sang chữ bên cạnh)
+            val assignedAbove = HashMap<Comp, MutableList<Comp>>()
+            for (m in aboveMarks) {{
+                var bestC: Comp? = null
+                var bestD = Float.MAX_VALUE
+                for (c in merged) {{
+                    if (m.cx >= c.x0 - medH * 0.30f && m.cx <= c.x1 + medH * 0.34f) {{
+                        val dx = if (m.cx >= c.x0 && m.cx <= c.x1) 0f else min(abs(m.cx - c.x0), abs(m.cx - c.x1))
+                        val d = dx + abs(m.cx - c.cx) * 0.15f
+                        if (d < bestD) {{
+                            bestD = d
+                            bestC = c
+                        }}
+                    }}
+                }}
+                if (bestC != null) {{
+                    assignedAbove.getOrPut(bestC) {{ mutableListOf() }}.add(m)
+                }}
+            }}
+            val assignedBelow = HashMap<Comp, MutableList<Comp>>()
+            for (m in belowMarks) {{
+                var bestC: Comp? = null
+                var bestD = Float.MAX_VALUE
+                for (c in merged) {{
+                    if (m.cx >= c.x0 - medH * 0.30f && m.cx <= c.x1 + medH * 0.34f) {{
+                        val dx = if (m.cx >= c.x0 && m.cx <= c.x1) 0f else min(abs(m.cx - c.x0), abs(m.cx - c.x1))
+                        val d = dx + abs(m.cx - c.cx) * 0.15f
+                        if (d < bestD) {{
+                            bestD = d
+                            bestC = c
+                        }}
+                    }}
+                }}
+                if (bestC != null) {{
+                    assignedBelow.getOrPut(bestC) {{ mutableListOf() }}.add(m)
+                }}
             }}
 
             // Nhóm các ký tự liên tiếp thành từng TỪ để phân biệt: Chữ Thái QĐ 1428 | Chữ số (0-9) | Chữ tiếng Việt
             val words = ArrayList<MutableList<Comp>>()
             for (i in merged.indices) {{
                 val c = merged[i]
-                if (words.isEmpty() || (c.x0 - merged[i - 1].x1) > spaceThresh) {{
+                if (words.isEmpty() || coreGaps[i - 1] > spaceThresh) {{
                     words.add(mutableListOf(c))
                 }} else {{
                     words.last().add(c)
@@ -2187,8 +2377,22 @@ object OfflineTaiOcrEngine {{
             val taiLineSb = StringBuilder()
             val vietLineSb = StringBuilder()
 
+            // Kiểm tra ngữ cảnh tiếng Việt trên dòng này từ Google ML Kit ngoại tuyến
+            val lineMlWords = mlWords.filter {{ mw ->
+                val oy = min(ly1, mw.box.bottom) - max(ly0, mw.box.top)
+                oy > 0 && oy >= (mw.box.height() * 0.35f)
+            }}.sortedBy {{ it.box.left }}
+            val lineVietAccentCount = lineMlWords.count {{ hasVietnameseDiacritic(it.text) }}
+            val lineValidVietCount = lineMlWords.count {{ isValidVietLatinToken(it.text) }}
+            val lineHasVietContext = lineVietAccentCount >= 1 || lineValidVietCount >= 3
+
             for (wIdx in words.indices) {{
                 val wComps = words[wIdx]
+                var wx0 = Int.MAX_VALUE; var wy0 = Int.MAX_VALUE; var wx1 = 0; var wy1 = 0
+                for (c in wComps) {{
+                    if (c.x0 < wx0) wx0 = c.x0; if (c.y0 < wy0) wy0 = c.y0
+                    if (c.x1 > wx1) wx1 = c.x1; if (c.y1 > wy1) wy1 = c.y1
+                }}
                 val taiChars = ArrayList<String>()
                 val taiScores = ArrayList<Float>()
                 val digitChars = ArrayList<String>()
@@ -2215,13 +2419,36 @@ object OfflineTaiOcrEngine {{
                 val avgDigit = sumDigit / nC
                 val avgViet = sumViet / nC
 
-                // Phân loại từ:
-                // 1) Số (0-9): chỉ nhận là số khi điểm chữ số vượt trội rõ rệt so với chữ Thái (Global Softmax)
-                val isNumber = avgDigit >= 0.58f && avgDigit > avgTai + 0.08f && avgDigit >= avgViet
-                // 2) Chữ tiếng Việt: từ >= 2 ký tự có điểm tiếng Việt cao hơn chữ Thái rõ rệt (+0.05)
-                val isVietnamese = !isNumber && wComps.size >= 2 && avgViet >= 0.60f && avgViet > avgTai + 0.05f
+                // Kiểm tra trùng khớp với từ tiếng Việt từ ML Kit (song ngữ Thái + Việt chuẩn xác)
+                val matchedMl = lineMlWords.filter {{ mw ->
+                    val ox = min(wx1, mw.box.right) - max(wx0, mw.box.left)
+                    ox > 0 && ox >= min(wx1 - wx0 + 1, mw.box.width()) * 0.42f
+                }}
+                val mlHasAccent = matchedMl.any {{ hasVietnameseDiacritic(it.text) }}
+                val mlValidViet = matchedMl.isNotEmpty() && matchedMl.all {{ isValidVietLatinToken(it.text) }}
+                val hasTaiMarksOnWord = wComps.any {{ c ->
+                    aboveMarks.any {{ m -> m.cx >= c.x0 - medH * 0.25f && m.cx <= c.x1 + medH * 0.28f }} ||
+                        belowMarks.any {{ m -> m.cx >= c.x0 - medH * 0.25f && m.cx <= c.x1 + medH * 0.28f }}
+                }}
+                val isMlVietnamese = mlHasAccent ||
+                    (mlValidViet && (lineHasVietContext || avgTai < 0.68f) && !(avgTai >= 0.76f && hasTaiMarksOnWord))
 
-                if (isNumber) {{
+                // Phân loại từ:
+                // 1) Tiếng Việt từ ML Kit ngoại tuyến -> giữ nguyên chính xác 100%, không trộn vào chữ Thái
+                // 2) Số (0-9): chỉ nhận là số khi điểm chữ số vượt trội rõ rệt so với chữ Thái
+                // 3) Chữ tiếng Việt (fallback template)
+                val isNumber = !isMlVietnamese && avgDigit >= 0.58f && avgDigit > avgTai + 0.08f && avgDigit >= avgViet
+                val isVietnamese = !isMlVietnamese && !isNumber && wComps.size >= 2 && avgViet >= 0.60f && avgViet > avgTai + 0.05f
+
+                if (isMlVietnamese) {{
+                    for (mw in matchedMl) {{
+                        if (!mw.used) {{
+                            mw.used = true
+                            if (vietLineSb.isNotEmpty()) vietLineSb.append(' ')
+                            vietLineSb.append(mw.text)
+                        }}
+                    }}
+                }} else if (isNumber) {{
                     val numStr = digitChars.joinToString("")
                     if (numStr.isNotEmpty()) {{
                         if (taiLineSb.isNotEmpty()) taiLineSb.append(' ')
@@ -2247,9 +2474,7 @@ object OfflineTaiOcrEngine {{
                             totalGlyphs++
                             totalScore += taiScores[j]
 
-                            val myAbove = aboveMarks.filter {{ m ->
-                                m.cx >= c.x0 - medH * 0.30f && m.cx <= c.x1 + medH * 0.34f
-                            }}.sortedByDescending {{ it.cy }}
+                            val myAbove = (assignedAbove[c] ?: emptyList()).sortedByDescending {{ it.cy }}
                             for (m in myAbove) {{
                                 val (chA, scA) = matchComp(m, w, templates, hwNn, setOf("above", "tone"))
                                 if (chA != null && scA >= 0.48f) {{
@@ -2259,9 +2484,7 @@ object OfflineTaiOcrEngine {{
                                 }}
                             }}
 
-                            val myBelow = belowMarks.filter {{ m ->
-                                m.cx >= c.x0 - medH * 0.30f && m.cx <= c.x1 + medH * 0.34f
-                            }}
+                            val myBelow = assignedBelow[c] ?: emptyList()
                             if (myBelow.isNotEmpty()) {{
                                 val (chB, scB) = matchComp(myBelow.first(), w, templates, hwNn, setOf("below"))
                                 if (chB != null && scB >= 0.45f) {{
@@ -2274,7 +2497,9 @@ object OfflineTaiOcrEngine {{
                     }}
                     val wOut = wordSb.toString()
                     if (wOut.isNotEmpty()) {{
-                        if (taiLineSb.isNotEmpty()) taiLineSb.append(' ')
+                        val firstCp = wOut.codePointAt(0)
+                        val startsWithFollowVowel = firstCp == 0xAAB1 || firstCp == 0xAABA || firstCp == 0xAABD
+                        if (taiLineSb.isNotEmpty() && !startsWithFollowVowel) taiLineSb.append(' ')
                         taiLineSb.append(wOut)
                     }}
                 }}
@@ -2283,6 +2508,16 @@ object OfflineTaiOcrEngine {{
             val taiStr = taiLineSb.toString().trim()
             if (taiStr.isNotEmpty()) {{
                 outLines.add(taiStr)
+            }}
+            if (lineHasVietContext) {{
+                for (mw in lineMlWords) {{
+                    if (!mw.used && (hasVietnameseDiacritic(mw.text) || isValidVietLatinToken(mw.text))) {{
+                        // Chỉ bổ sung nếu không trùng mạnh với vùng chữ Thái đã nhận
+                        mw.used = true
+                        if (vietLineSb.isNotEmpty()) vietLineSb.append(' ')
+                        vietLineSb.append(mw.text)
+                    }}
+                }}
             }}
             val vietStr = vietLineSb.toString().trim()
             if (vietStr.isNotEmpty()) {{

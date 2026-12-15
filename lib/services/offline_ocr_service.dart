@@ -64,6 +64,7 @@ class OfflineOcrService {
       transliteration: offline.transliteration,
       ruleTransliteration: offline.transliteration,
       vietnameseTranslation: offline.vietnamese,
+      vietnameseDetected: vietDetected,
       breakdown: breakdown,
       notes: noteParts.join(' '),
       sourceLabel: '$sourceLabel • Ngoại tuyến',

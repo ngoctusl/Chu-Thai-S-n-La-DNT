@@ -437,6 +437,45 @@ class _ScanScreenState extends State<ScanScreen> {
               ),
             ),
 
+            if (res.vietnameseDetected.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              _sectionHeader(
+                'Văn bản tiếng Việt trong ảnh (Nhận diện ngoại tuyến)',
+                () => _copy(res.vietnameseDetected, 'văn bản tiếng Việt'),
+              ),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF0F7FF),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFBFD9F8)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SelectableText(
+                      res.vietnameseDetected,
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        height: 1.45,
+                        color: AppTheme.textDark,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed: () => TaiSpeechService.speakVietnamese(res.vietnameseDetected),
+                        icon: const Icon(Icons.volume_up_rounded, size: 17),
+                        label: const Text('Đọc tiếng Việt', style: TextStyle(fontSize: 12)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+
             const SizedBox(height: 12),
 
             // 2. Phiên âm QĐ 1428/2013
