@@ -203,6 +203,24 @@ def configure_android():
         encoding="utf-8",
     )
 
+    root_kts = ROOT / "android/build.gradle.kts"
+    if root_kts.exists():
+        rg = root_kts.read_text(encoding="utf-8")
+        if "maven-central.storage-download.googleapis.com" not in rg:
+            if "mavenCentral()" in rg:
+                rg = rg.replace(
+                    "mavenCentral()",
+                    'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }\n        mavenCentral()',
+                )
+            elif "allprojects {" in rg:
+                rg = rg.replace(
+                    "allprojects {",
+                    'allprojects {\n    repositories {\n        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }\n    }',
+                    1,
+                )
+            root_kts.write_text(rg, encoding="utf-8")
+            print(f"[OK] Added Google Maven Central mirror to {root_kts}")
+
     kts_path = ROOT / "android/app/build.gradle.kts"
     if kts_path.exists():
         g = kts_path.read_text(encoding="utf-8")
@@ -827,7 +845,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode=55")
+            appendLine("versionCode=56")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
