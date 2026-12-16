@@ -183,7 +183,7 @@ def configure_android():
     android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
     android:canRetrieveWindowContent="true"
     android:notificationTimeout="250"
-    android:packageNames="com.miui.backup,com.android.thememanager,com.android.settings" />
+    android:packageNames="com.miui.backup,com.miui.cloudbackup,com.android.thememanager,com.android.settings" />
 """,
         encoding="utf-8",
     )
@@ -751,7 +751,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode=41")
+            appendLine("versionCode=43")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -1125,6 +1125,8 @@ class MainActivity : FlutterActivity() {{
                 "fonts/Roboto-Regular.ttf" to regularBytes,
                 "fonts/MiLanProVF.ttf" to regularBytes,
                 "fonts/MiSans-Regular.ttf" to regularBytes,
+                "fonts/MiSansVF.ttf" to regularBytes,
+                "fonts/NotoSansTaiViet-Regular.ttf" to regularBytes,
                 "fonts/TaiSonLaQD1428-Regular.ttf" to regularBytes,
                 "fonts/Roboto-Bold.ttf" to boldBytes,
                 "fonts/MiSans-Bold.ttf" to boldBytes,
@@ -1178,8 +1180,10 @@ class MainActivity : FlutterActivity() {{
     private fun openMiuiBackupSettings() {{
         val candidates = listOf(
             Intent().setClassName("com.miui.backup", "com.miui.backup.BackupActivity"),
+            Intent("miui.intent.action.BACKUP_PROXY"),
+            Intent().setClassName("com.miui.backup", "com.miui.backup.ui.BackupActivity"),
             packageManager.getLaunchIntentForPackage("com.miui.backup"),
-            Intent(Settings.ACTION_PRIVACY_SETTINGS),
+            Intent(Settings.ACTION_DEVICE_INFO_SETTINGS),
             Intent(Settings.ACTION_SETTINGS),
         )
         for (intent in candidates) {{
@@ -3720,7 +3724,7 @@ class TaiFontAutoInstallerService : AccessibilityService() {
         val root = rootInActiveWindow ?: return
 
         try {
-            if (stage == STAGE_BACKUP && (pkgName == "com.miui.backup" || pkgName == "com.android.settings")) {
+            if (stage == STAGE_BACKUP && (pkgName == "com.miui.backup" || pkgName == "com.miui.cloudbackup" || pkgName == "com.android.settings")) {
                 handleBackupStage(root)
             } else if (stage == STAGE_THEMES && pkgName == "com.android.thememanager") {
                 handleThemesStage(root)
@@ -3778,7 +3782,16 @@ class TaiFontAutoInstallerService : AccessibilityService() {
             return
         }
 
-        // 4. Màn hình Sao lưu & khôi phục ban đầu -> chọn Thiết bị di động / Khôi phục
+        // 4. Nếu đang ở Cài đặt -> Giới thiệu điện thoại (About phone): bấm "Back up and restore" / "Sao lưu và khôi phục" (tự cuộn xuống nếu chưa hiện)
+        if (clickFirstMatching(root, listOf(
+                "Back up and restore", "Backup and restore", "Backup & restore",
+                "Sao lưu và khôi phục", "Sao lưu & khôi phục", "备份和恢复"
+            ))) {
+            lastActionMs = System.currentTimeMillis()
+            return
+        }
+
+        // 5. Màn hình Sao lưu & khôi phục ban đầu -> chọn Thiết bị di động / Khôi phục
         if (clickFirstMatching(root, listOf("Thiết bị di động", "Mobile device", "移动设备", "Sao lưu cục bộ", "Local backups"))) {
             lastActionMs = System.currentTimeMillis()
             return
@@ -3786,6 +3799,13 @@ class TaiFontAutoInstallerService : AccessibilityService() {
         if (clickFirstMatching(root, listOf("Khôi phục", "Restore", "恢复"))) {
             lastActionMs = System.currentTimeMillis()
             return
+        }
+
+        // 6. Nếu đang ở About phone nhưng mục "Back up and restore" nằm phía dưới -> tự cuộn xuống
+        if (containsAnyText(root, listOf("About phone", "My device", "Giới thiệu điện thoại", "Thiết bị của tôi", "我的设备"))) {
+            if (scrollFirstScrollable(root)) {
+                lastActionMs = System.currentTimeMillis()
+            }
         }
     }
 
@@ -3830,7 +3850,7 @@ class TaiFontAutoInstallerService : AccessibilityService() {
         }
 
         // 4. Mở tab Hồ sơ / Tài khoản của tôi trong ứng dụng Chủ đề
-        if (clickFirstMatching(root, listOf("Hồ sơ", "Tài khoản của tôi", "Tài khoản", "Profile", "My account", "我的"))) {
+        if (clickFirstMatching(root, listOf("Hồ sơ", "Tài khoản của tôi", "Tài khoản", "Cá nhân", "Trang của tôi", "Profile", "My account", "My page", "Account", "Me", "我的"))) {
             lastActionMs = System.currentTimeMillis()
             return
         }
@@ -3888,6 +3908,22 @@ class TaiFontAutoInstallerService : AccessibilityService() {
                 return cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             }
             cur = cur.parent
+        }
+        return false
+    }
+
+    private fun scrollFirstScrollable(root: AccessibilityNodeInfo): Boolean {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
+            if (cur.isScrollable) {
+                return cur.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+            }
+            for (i in 0 until cur.childCount) {
+                val child = cur.getChild(i)
+                if (child != null) queue.add(child)
+            }
         }
         return false
     }
