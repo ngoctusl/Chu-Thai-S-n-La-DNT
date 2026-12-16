@@ -41,6 +41,125 @@ class _ScanScreenState extends State<ScanScreen> {
   bool _includeVietnameseInBox = true;
   String? _errorMsg;
   OcrResult? _currentResult;
+  bool _onnxLoaded = false;
+  String _onnxSource = 'none';
+  int _sampleCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshOcrStatus();
+  }
+
+  Future<void> _refreshOcrStatus() async {
+    final st = await NativeBridgeService.getOcrEngineStatus();
+    if (!mounted) return;
+    setState(() {
+      _onnxLoaded = st['onnxLoaded'] == true;
+      _onnxSource = (st['source'] ?? 'none').toString();
+      _sampleCount = (st['sampleCount'] is num) ? (st['sampleCount'] as num).toInt() : 0;
+    });
+  }
+
+  Future<void> _importOnnxModel() async {
+    try {
+      final res = await NativeBridgeService.importOnnxOcrModel();
+      if (!mounted) return;
+      await _refreshOcrStatus();
+      if (!mounted) return;
+      final ok = res['ok'] == true;
+      final msg = (res['message'] ?? (ok ? 'Đã nạp model AI ONNX CTC!' : 'Đã hủy chọn model')).toString();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          backgroundColor: ok ? AppTheme.emerald : Colors.orange.shade800,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Lỗi nạp model: $e'), backgroundColor: Colors.red.shade700),
+      );
+    }
+  }
+
+  Future<void> _saveTrainingSampleDialog(OcrResult res) async {
+    final bytes = _selectedImageBytes;
+    if (bytes == null) return;
+    final ctrl = TextEditingController(text: res.taiScript);
+    final confirmed = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Lưu mẫu luyện OCR viết tay', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Sửa lại chữ Thái cho thật chuẩn khớp với ảnh vừa quét, sau đó lưu để nạp vào Google Colab huấn luyện:',
+                style: TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: ctrl,
+                maxLines: 4,
+                style: TextStyle(fontFamily: widget.settings.taiFontFamily, fontSize: 20, height: 1.5),
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
+                  labelText: 'Nhãn chữ Thái chuẩn (QĐ 1428)',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Hủy')),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Lưu mẫu'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (confirmed == null || confirmed.isEmpty || !mounted) return;
+    try {
+      final cnt = await NativeBridgeService.saveOcrTrainingSample(bytes, confirmed);
+      if (!mounted) return;
+      setState(() => _sampleCount = cnt);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Đã lưu mẫu #$cnt! Khi đủ 150–300 mẫu bấm "Xuất mẫu" để nạp Colab.'),
+          backgroundColor: AppTheme.emerald,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Lỗi lưu mẫu: $e'), backgroundColor: Colors.red.shade700),
+      );
+    }
+  }
+
+  Future<void> _exportTrainingSamples() async {
+    try {
+      final res = await NativeBridgeService.exportOcrTrainingSamplesZip();
+      if (!mounted) return;
+      final cnt = res['count'] ?? _sampleCount;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Đã đóng gói $cnt mẫu thành TaiSonLa_OCR_Samples.zip!'),
+          backgroundColor: AppTheme.emerald,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Lỗi xuất mẫu: $e'), backgroundColor: Colors.red.shade700),
+      );
+    }
+  }
 
   Future<void> _pickAndScan(ImageSource source, {bool appendPage = false}) async {
     setState(() {
@@ -208,6 +327,76 @@ class _ScanScreenState extends State<ScanScreen> {
         ),
 
         const SizedBox(height: 12),
+
+        // Thanh trạng thái lõi OCR (ONNX CTC vs Cổ điển) + Nạp model + Xuất mẫu viết tay
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          margin: const EdgeInsets.only(bottom: 10),
+          decoration: BoxDecoration(
+            color: _onnxLoaded ? AppTheme.emerald.withValues(alpha: 0.08) : Colors.amber.withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: _onnxLoaded ? AppTheme.emerald.withValues(alpha: 0.35) : Colors.amber.shade700.withValues(alpha: 0.35),
+            ),
+          ),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    _onnxLoaded ? Icons.auto_awesome_rounded : Icons.memory_rounded,
+                    size: 16,
+                    color: _onnxLoaded ? AppTheme.emerald : Colors.amber.shade900,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    _onnxLoaded
+                        ? 'Lõi AI ONNX CTC (${_onnxSource == "imported" ? "đã nạp" : "sẵn"})'
+                        : 'Lõi cổ điển QĐ 1428',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: _onnxLoaded ? AppTheme.emerald : Colors.amber.shade900,
+                    ),
+                  ),
+                ],
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _importOnnxModel,
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: const Icon(Icons.upload_file_rounded, size: 15),
+                    label: const Text('Nạp model (.zip)', style: TextStyle(fontSize: 11.5)),
+                  ),
+                  if (_sampleCount > 0) ...[
+                    const SizedBox(width: 6),
+                    FilledButton.tonalIcon(
+                      onPressed: _exportTrainingSamples,
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: const Icon(Icons.archive_outlined, size: 15),
+                      label: Text('Xuất mẫu ($_sampleCount)', style: const TextStyle(fontSize: 11.5)),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        ),
 
         // 2 nút chụp camera & chọn ảnh thư viện
         Row(
@@ -425,6 +614,13 @@ class _ScanScreenState extends State<ScanScreen> {
                       meaningText: res.vietnameseTranslation,
                     ),
                     icon: const Icon(Icons.image_rounded, size: 19, color: AppTheme.primaryIndigo),
+                  ),
+                if (_selectedImageBytes != null && res.taiScript.isNotEmpty)
+                  IconButton(
+                    tooltip: 'Lưu mẫu luyện OCR viết tay',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _saveTrainingSampleDialog(res),
+                    icon: const Icon(Icons.bookmark_add_outlined, size: 19, color: AppTheme.emerald),
                   ),
                 TextButton.icon(
                   onPressed: () => widget.onSendToTranslator(

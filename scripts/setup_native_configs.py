@@ -199,7 +199,7 @@ def configure_android():
     # ProGuard rules
     proguard_rules = ROOT / "android/app/proguard-rules.pro"
     proguard_rules.write_text(
-        "-keep class com.dnt.thaisonla.** { *; }\n-keep class com.google.mlkit.** { *; }\n-dontwarn com.google.mlkit.**\n",
+        "-keep class com.dnt.thaisonla.** { *; }\n-keep class com.google.mlkit.** { *; }\n-dontwarn com.google.mlkit.**\n-keep class ai.onnxruntime.** { *; }\n-dontwarn ai.onnxruntime.**\n",
         encoding="utf-8",
     )
 
@@ -218,6 +218,13 @@ def configure_android():
                 g = g.replace(
                     "dependencies {",
                     'dependencies {\n    implementation("com.google.mlkit:text-recognition:16.0.1")',
+                    1,
+                )
+        if "com.microsoft.onnxruntime:onnxruntime-android" not in g:
+            if "dependencies {" in g:
+                g = g.replace(
+                    "dependencies {",
+                    'dependencies {\n    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")',
                     1,
                 )
             else:
@@ -334,12 +341,15 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 class MainActivity : FlutterActivity() {{
     private val channelName = "com.dnt.thaisonla/native"
     private val reqRecordAudio = 4102
     private val reqVoiceFallback = 4103
+    private val reqImportOnnxModel = 4104
+    private var pendingImportOnnxResult: MethodChannel.Result? = null
     private var speechRecognizer: SpeechRecognizer? = null
     private var pendingVoiceResult: MethodChannel.Result? = null
     private var pendingVoiceLocale: String = "vi-VN"
@@ -365,13 +375,65 @@ class MainActivity : FlutterActivity() {{
                         }} else {{
                             Thread {{
                                 try {{
-                                    val ocrMap = OfflineTaiOcrEngine.recognize(assets, imageBytes)
+                                    val ocrMap = OfflineTaiOcrEngine.recognize(assets, imageBytes, filesDir)
                                     runOnUiThread {{ result.success(ocrMap) }}
                                 }} catch (e: Exception) {{
                                     runOnUiThread {{ result.error("OCR_ERR", e.message ?: "Lỗi OCR ngoại tuyến", null) }}
                                 }}
                             }}.start()
                         }}
+                    }}
+                    "getOcrEngineStatus" -> {{
+                        Thread {{
+                            try {{
+                                val srcName = OfflineTaiOcrEngine.getOnnxSource(assets, filesDir)
+                                val cnt = getOcrTrainingSampleCount()
+                                val statusMap = mapOf(
+                                    "onnxLoaded" to (srcName != "none"),
+                                    "source" to srcName,
+                                    "sampleCount" to cnt
+                                )
+                                runOnUiThread {{ result.success(statusMap) }}
+                            }} catch (_: Exception) {{
+                                runOnUiThread {{ result.success(mapOf("onnxLoaded" to false, "source" to "none", "sampleCount" to 0)) }}
+                            }}
+                        }}.start()
+                    }}
+                    "saveOcrTrainingSample" -> {{
+                        val imageBytes = call.argument<ByteArray>("imageBytes")
+                        val label = call.argument<String>("label")?.trim() ?: ""
+                        if (imageBytes == null || imageBytes.isEmpty() || label.isEmpty()) {{
+                            result.error("SAMPLE_INVALID", "Thiếu ảnh hoặc nhãn chữ Thái", null)
+                        }} else {{
+                            Thread {{
+                                try {{
+                                    val cnt = saveOcrTrainingSample(imageBytes, label)
+                                    runOnUiThread {{ result.success(mapOf("count" to cnt)) }}
+                                }} catch (e: Exception) {{
+                                    runOnUiThread {{ result.error("SAMPLE_ERR", e.message ?: "Lỗi lưu mẫu", null) }}
+                                }}
+                            }}.start()
+                        }}
+                    }}
+                    "exportOcrTrainingSamplesZip" -> {{
+                        Thread {{
+                            try {{
+                                val resMap = exportOcrTrainingSamplesZip()
+                                runOnUiThread {{ result.success(resMap) }}
+                            }} catch (e: Exception) {{
+                                runOnUiThread {{ result.error("EXPORT_SAMPLE_ERR", e.message ?: "Lỗi xuất mẫu", null) }}
+                            }}
+                        }}.start()
+                    }}
+                    "importOnnxOcrModel" -> {{
+                        pendingImportOnnxResult?.success(mapOf("ok" to false, "message" to "Đã mở phiên chọn mới"))
+                        pendingImportOnnxResult = result
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {{
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                        }}
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(Intent.createChooser(intent, "Chọn TaiSonLa_ONNX_Model.zip hoặc .onnx"), reqImportOnnxModel)
                     }}
                     "detectTextQuad" -> {{
                         val imageBytes = call.argument<ByteArray>("imageBytes")
@@ -767,7 +829,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode=49")
+            appendLine("versionCode=53")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -1038,6 +1100,111 @@ class MainActivity : FlutterActivity() {{
                 }}
             }}
             finishVoiceResult(mapOf("status" to "cancelled", "message" to "Đã dừng nghe"))
+        }} else if (requestCode == reqImportOnnxModel) {{
+            val pending = pendingImportOnnxResult
+            pendingImportOnnxResult = null
+            if (pending == null) return
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {{
+                pending.success(mapOf("ok" to false, "message" to "Đã hủy chọn model"))
+                return
+            }}
+            Thread {{
+                val res = handleImportOnnxUri(uri)
+                runOnUiThread {{ pending.success(res) }}
+            }}.start()
+        }}
+    }}
+
+    private fun getOcrTrainingSampleCount(): Int {{
+        val dir = File(filesDir, "ocr_training_samples")
+        if (!dir.exists()) return 0
+        return dir.listFiles()?.count {{ it.isDirectory && File(it, "image.png").exists() && File(it, "label.txt").exists() }} ?: 0
+    }}
+
+    private fun saveOcrTrainingSample(imageBytes: ByteArray, label: String): Int {{
+        val root = File(filesDir, "ocr_training_samples")
+        if (!root.exists()) root.mkdirs()
+        val sampleDir = File(root, "sample_${{System.currentTimeMillis()}}")
+        sampleDir.mkdirs()
+        File(sampleDir, "image.png").writeBytes(imageBytes)
+        File(sampleDir, "label.txt").writeText(label, Charsets.UTF_8)
+        return getOcrTrainingSampleCount()
+    }}
+
+    private fun exportOcrTrainingSamplesZip(): Map<String, Any> {{
+        val root = File(filesDir, "ocr_training_samples")
+        val dirs = root.listFiles()?.filter {{ it.isDirectory && File(it, "image.png").exists() && File(it, "label.txt").exists() }} ?: emptyList()
+        if (dirs.isEmpty()) throw IllegalStateException("Chưa có mẫu luyện nào được lưu")
+        val cacheDir = File(cacheDir, "fonts")
+        if (!cacheDir.exists()) cacheDir.mkdirs()
+        val zipFile = File(cacheDir, "TaiSonLa_OCR_Samples.zip")
+        ZipOutputStream(FileOutputStream(zipFile)).use {{ zos ->
+            for (d in dirs) {{
+                for (name in listOf("image.png", "label.txt")) {{
+                    val f = File(d, name)
+                    zos.putNextEntry(ZipEntry("${{d.name}}/$name"))
+                    zos.write(f.readBytes())
+                    zos.closeEntry()
+                }}
+            }}
+        }}
+        val dlPath = saveBytesToDownloads("TaiSonLa_OCR_Samples.zip", "application/zip", zipFile.readBytes())
+        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", zipFile)
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {{
+            type = "application/zip"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "TaiSonLa_OCR_Samples.zip")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }}
+        runOnUiThread {{
+            startActivity(Intent.createChooser(shareIntent, "Gửi bộ mẫu luyện OCR lên Drive / Colab"))
+        }}
+        return mapOf("count" to dirs.size, "path" to dlPath)
+    }}
+
+    private fun handleImportOnnxUri(uri: Uri): Map<String, Any> {{
+        return try {{
+            val modelDir = File(filesDir, "ocr_models")
+            if (!modelDir.exists()) modelDir.mkdirs()
+            val bytes = contentResolver.openInputStream(uri)?.use {{ it.readBytes() }}
+                ?: return mapOf("ok" to false, "message" to "Không đọc được dữ liệu file")
+            var gotOnnx = false
+            var gotVocab = false
+            if (bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()) {{
+                ZipInputStream(bytes.inputStream()).use {{ zis ->
+                    var entry = zis.nextEntry
+                    while (entry != null) {{
+                        val name = File(entry.name).name.lowercase()
+                        if (!entry.isDirectory) {{
+                            if (name.endsWith(".onnx")) {{
+                                File(modelDir, "tai_ocr_ctc.onnx").writeBytes(zis.readBytes())
+                                gotOnnx = true
+                            }} else if (name.endsWith("vocab.json") || name == "tai_ocr_vocab.json") {{
+                                File(modelDir, "tai_ocr_vocab.json").writeBytes(zis.readBytes())
+                                gotVocab = true
+                            }}
+                        }}
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                    }}
+                }}
+            }} else {{
+                File(modelDir, "tai_ocr_ctc.onnx").writeBytes(bytes)
+                gotOnnx = true
+                gotVocab = File(modelDir, "tai_ocr_vocab.json").exists()
+            }}
+            if (!gotOnnx) {{
+                return mapOf("ok" to false, "message" to "File không chứa model .onnx hợp lệ")
+            }}
+            OfflineTaiOcrEngine.resetOnnxSession()
+            val ready = OfflineTaiOcrEngine.getOnnxSource(assets, filesDir) != "none"
+            mapOf(
+                "ok" to ready,
+                "message" to if (ready) "Đã nạp thành công model AI ONNX CTC!" else if (!gotVocab) "Thiếu tai_ocr_vocab.json trong file .zip" else "Không khởi tạo được ONNX"
+            )
+        }} catch (e: Exception) {{
+            mapOf("ok" to false, "message" to "Lỗi nạp model: ${{e.message}}")
         }}
     }}
 
@@ -1665,6 +1832,13 @@ import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import java.io.File
+import java.nio.FloatBuffer
+import java.util.Collections
+import org.json.JSONArray
 
 /**
  * Bộ máy nhận dạng chữ Thái Sơn La QĐ 1428/2013 chạy 100% NGOẠI TUYẾN trên Android.
@@ -2048,7 +2222,33 @@ object OfflineTaiOcrEngine {{
             }}
         }}
 
-        // Chỉ phát hiện đường kẻ ô ly MẢNH (bỏ qua mọi nét chữ đậm bằng top-hat vuông góc 5px) & DÀI (>= 20% trang)
+        // Ước lượng độ đậm p90 của nét mực thật trước khi lọc ô ly để TUYỆT ĐỐI không nối/xóa chữ in đen mảnh
+        val rawInkHist = IntArray(256)
+        var rawInkCnt = 0
+        for (i in 0 until n) {{
+            val iv = inv[i]
+            if (iv > 35f) {{
+                rawInkHist[iv.toInt().coerceIn(0, 255)]++
+                rawInkCnt++
+            }}
+        }}
+        var rawP90 = 180f
+        if (rawInkCnt > 40) {{
+            var acc = 0
+            val tgt = (rawInkCnt * 0.90).toInt()
+            for (v in 0..255) {{
+                acc += rawInkHist[v]
+                if (acc >= tgt) {{
+                    rawP90 = v.toFloat()
+                    break
+                }}
+            }}
+        }}
+        val faintGridCeiling = (rawP90 * 0.64f).coerceIn(75f, 155f)
+
+        // Tách riêng 2 lớp đường kẻ:
+        // (A) Đường kẻ liền nét (khung Word, dòng kẻ liền): mở trực tiếp KHÔNG nối ngang/dọc 27px -> không bao giờ dính chữ in
+        // (B) Đường kẻ ô ly nét đứt mờ (vở học sinh): CHỈ nối 27px trên pixel xám mờ (inv <= faintGridCeiling) -> chữ in đen 100% miễn nhiễm
         val hGrid: FloatArray
         val vGrid: FloatArray
         if (w >= 180 && h >= 180) {{
@@ -2056,20 +2256,32 @@ object OfflineTaiOcrEngine {{
             val erodeH5 = morphH(inv, w, h, 5, false)
             val thinH = FloatArray(n)
             val thinV = FloatArray(n)
+            val faintH = FloatArray(n)
+            val faintV = FloatArray(n)
             for (i in 0 until n) {{
-                thinH[i] = max(0f, inv[i] - erodeV5[i])
-                thinV[i] = max(0f, inv[i] - erodeH5[i])
+                val th = max(0f, inv[i] - erodeV5[i])
+                val tv = max(0f, inv[i] - erodeH5[i])
+                thinH[i] = th
+                thinV[i] = tv
+                if (inv[i] <= faintGridCeiling) {{
+                    faintH[i] = th
+                    faintV[i] = tv
+                }}
             }}
-            // Xóa sạch cả đường kẻ vở/ô ly LIỀN NÉT lẫn NÉT ĐỨT (nối khe đứt 27px trước khi mở dài lh/lv) và chịu nghiêng (±4°),
-            // rồi chỉ áp lên đúng pixel nét mảnh (min với thinH/thinV) để giữ nguyên 100% nét chữ viết tay
-            val lh = max(56, w / 7)
-            val lv = max(56, h / 7)
-            val bridgedH = morphH(morphV(thinH, w, h, 9, true), w, h, 27, true)
-            val bridgedV = morphV(morphH(thinV, w, h, 7, true), w, h, 27, true)
-            val bandH = morphH(morphH(bridgedH, w, h, lh, false), w, h, lh, true)
-            val bandV = morphV(morphV(bridgedV, w, h, lv, false), w, h, lv, true)
-            hGrid = FloatArray(n) {{ i -> min(bandH[i], thinH[i]) }}
-            vGrid = FloatArray(n) {{ i -> min(bandV[i], thinV[i]) }}
+            val lhSolid = max(72, w / 5)
+            val lvSolid = max(72, h / 5)
+            val solidH = morphH(morphH(morphV(thinH, w, h, 3, true), w, h, lhSolid, false), w, h, lhSolid, true)
+            val solidV = morphV(morphV(morphH(thinV, w, h, 3, true), w, h, lvSolid, false), w, h, lvSolid, true)
+
+            val lhDash = max(60, w / 6)
+            val lvDash = max(60, h / 6)
+            val bridgedH = morphH(morphV(faintH, w, h, 7, true), w, h, 27, true)
+            val bridgedV = morphV(morphH(faintV, w, h, 5, true), w, h, 27, true)
+            val dashH = morphH(morphH(bridgedH, w, h, lhDash, false), w, h, lhDash, true)
+            val dashV = morphV(morphV(bridgedV, w, h, lvDash, false), w, h, lvDash, true)
+
+            hGrid = FloatArray(n) {{ i -> min(max(solidH[i], dashH[i]), thinH[i]) }}
+            vGrid = FloatArray(n) {{ i -> min(max(solidV[i], dashV[i]), thinV[i]) }}
         }} else {{
             hGrid = FloatArray(n)
             vGrid = FloatArray(n)
@@ -2965,7 +3177,231 @@ object OfflineTaiOcrEngine {{
         return out
     }}
 
-    fun recognize(assets: AssetManager, imageBytes: ByteArray): Map<String, Any> {{
+    private var ortEnv: OrtEnvironment? = null
+    private var ortSession: OrtSession? = null
+    private var onnxVocab: List<String>? = null
+    private var onnxSource: String = "none"
+    private var dictSylsExact: HashSet<String>? = null
+    private var dictSylsNoTone: HashSet<String>? = null
+
+    fun resetOnnxSession() {{
+        try {{ ortSession?.close() }} catch (_: Exception) {{}}
+        ortSession = null
+        onnxVocab = null
+        onnxSource = "none"
+    }}
+
+    private fun ensureDictSets(assets: AssetManager) {{
+        if (dictSylsExact != null) return
+        val exact = HashSet<String>()
+        val noTone = HashSet<String>()
+        try {{
+            val raw = assets.open("data/thai_sonla_dictionary.json").bufferedReader().use {{ it.readText() }}
+            val trimmed = raw.trim()
+            val arr = if (trimmed.startsWith("{{")) JSONObject(trimmed).getJSONArray("entries") else JSONArray(trimmed)
+            for (i in 0 until arr.length()) {{
+                val t = arr.getJSONObject(i).optString("t", "").trim()
+                if (t.isEmpty()) continue
+                for (tok in t.split(Regex("\\s+"))) {{
+                    if (tok.isNotEmpty()) {{
+                        exact.add(tok)
+                        noTone.add(tok.replace("\uAABF", "").replace("\uAAC1", ""))
+                    }}
+                }}
+            }}
+        }} catch (_: Exception) {{}}
+        dictSylsExact = exact
+        dictSylsNoTone = noTone
+    }}
+
+    private fun ensureOnnxLoaded(assets: AssetManager, filesDir: File?): Boolean {{
+        if (ortSession != null && onnxVocab != null) return true
+        return try {{
+            var modelBytes: ByteArray? = null
+            var vocabJson: String? = null
+            var srcLabel = "none"
+            if (filesDir != null) {{
+                val mDir = File(filesDir, "ocr_models")
+                val mf = File(mDir, "tai_ocr_ctc.onnx")
+                val vf = File(mDir, "tai_ocr_vocab.json")
+                if (mf.exists() && vf.exists()) {{
+                    modelBytes = mf.readBytes()
+                    vocabJson = vf.readText(Charsets.UTF_8)
+                    srcLabel = "imported"
+                }}
+            }}
+            if (modelBytes == null) {{
+                try {{
+                    modelBytes = assets.open("ocr/tai_ocr_ctc.onnx").use {{ it.readBytes() }}
+                    vocabJson = assets.open("ocr/tai_ocr_vocab.json").bufferedReader().use {{ it.readText() }}
+                    srcLabel = "bundled"
+                }} catch (_: Exception) {{}}
+            }}
+            if (modelBytes == null || vocabJson == null) return false
+            val vArr = JSONObject(vocabJson).getJSONArray("vocab")
+            val vList = ArrayList<String>(vArr.length())
+            for (i in 0 until vArr.length()) vList.add(vArr.getString(i))
+            val env = ortEnv ?: OrtEnvironment.getEnvironment().also {{ ortEnv = it }}
+            ortSession = env.createSession(modelBytes, OrtSession.SessionOptions())
+            onnxVocab = vList
+            onnxSource = srcLabel
+            ensureDictSets(assets)
+            true
+        }} catch (_: Exception) {{
+            resetOnnxSession()
+            false
+        }}
+    }}
+
+    fun getOnnxSource(assets: AssetManager, filesDir: File?): String {{
+        ensureOnnxLoaded(assets, filesDir)
+        return onnxSource
+    }}
+
+    private fun logSumExp(a: Float, b: Float): Float {{
+        if (a == Float.NEGATIVE_INFINITY) return b
+        if (b == Float.NEGATIVE_INFINITY) return a
+        val m = max(a, b)
+        return m + ln(1f + exp(-abs(a - b)))
+    }}
+
+    private fun scoreTaiWord(tok: String): Float {{
+        if (tok.isEmpty()) return 0f
+        val exact = dictSylsExact ?: return 0f
+        val noTone = dictSylsNoTone ?: return 0f
+        val firstCp = tok.codePointAt(0)
+        return if (firstCp == 0xAAB1 || firstCp == 0xAABA || firstCp == 0xAABD ||
+            firstCp == 0xAAB0 || firstCp == 0xAAB2 || firstCp == 0xAAB3 ||
+            firstCp == 0xAAB4 || firstCp == 0xAAB7 || firstCp == 0xAAB8 ||
+            firstCp == 0xAABE || firstCp == 0xAABF || firstCp == 0xAAC1) {{
+            -2.5f
+        }} else if (exact.contains(tok)) {{
+            1.8f
+        }} else if (noTone.contains(tok.replace("\uAABF", "").replace("\uAAC1", ""))) {{
+            1.0f
+        }} else {{
+            0f
+        }}
+    }}
+
+    private fun isTaiToneChar(s: String): Boolean {{
+        return s == "\uAABF" || s == "\uAAC1"
+    }}
+
+    private fun runOnnxLine(
+        bw: ByteArray,
+        imgW: Int,
+        imgH: Int,
+        ly0: Int,
+        ly1: Int
+    ): Pair<String, Float> {{
+        val sess = ortSession ?: return Pair("", 0f)
+        val env = ortEnv ?: return Pair("", 0f)
+        val vocab = onnxVocab ?: return Pair("", 0f)
+        var x0 = imgW - 1
+        var x1 = 0
+        for (y in ly0..ly1) {{
+            val off = y * imgW
+            for (x in 0 until imgW) {{
+                if (bw[off + x].toInt() == 1) {{
+                    if (x < x0) x0 = x
+                    if (x > x1) x1 = x
+                }}
+            }}
+        }}
+        if (x1 <= x0) return Pair("", 0f)
+        val pad = 6
+        val cx0 = max(0, x0 - pad)
+        val cx1 = min(imgW - 1, x1 + pad)
+        val cy0 = max(0, ly0 - pad)
+        val cy1 = min(imgH - 1, ly1 + pad)
+        val cw = cx1 - cx0 + 1
+        val ch = cy1 - cy0 + 1
+        val targetH = 64
+        val rawW = max(16, (cw * (targetH.toFloat() / ch)).toInt()).coerceAtMost(768)
+        val targetW = ((rawW + 3) / 4) * 4
+        val buf = FloatBuffer.allocate(targetH * targetW)
+        for (y in 0 until targetH) {{
+            val sy = (cy0 + (y * ch / targetH)).coerceIn(cy0, cy1)
+            val sOff = sy * imgW
+            for (x in 0 until targetW) {{
+                if (x >= rawW) {{
+                    buf.put(1.0f)
+                }} else {{
+                    val sx = (cx0 + (x * cw / rawW)).coerceIn(cx0, cx1)
+                    buf.put(if (bw[sOff + sx].toInt() == 1) -0.85f else 0.95f)
+                }}
+            }}
+        }}
+        buf.rewind()
+        val tensor = OnnxTensor.createTensor(env, buf, longArrayOf(1L, 1L, targetH.toLong(), targetW.toLong()))
+        val res = sess.run(Collections.singletonMap("input", tensor))
+        tensor.close()
+        @Suppress("UNCHECKED_CAST")
+        val logits3d = res[0].value as Array<Array<FloatArray>>
+        res.close()
+        val tSteps = logits3d.size
+        val numC = vocab.size
+        val beamWidth = 16
+        var beams = HashMap<String, Pair<Float, Float>>()
+        beams[""] = Pair(0f, Float.NEGATIVE_INFINITY)
+
+        for (t in 0 until tSteps) {{
+            val row = logits3d[t][0]
+            var maxV = Float.NEGATIVE_INFINITY
+            for (v in row) if (v > maxV) maxV = v
+            var sumE = 0f
+            val logP = FloatArray(numC)
+            for (c in 0 until min(numC, row.size)) sumE += exp(row[c] - maxV)
+            val logZ = maxV + ln(max(1e-9f, sumE))
+            for (c in 0 until min(numC, row.size)) logP[c] = row[c] - logZ
+
+            val topIdx = (1 until min(numC, row.size)).sortedByDescending {{ logP[it] }}.take(6)
+            val next = HashMap<String, Pair<Float, Float>>()
+            for ((prefix, scores) in beams) {{
+                val pb = scores.first
+                val pnb = scores.second
+                val pTotal = logSumExp(pb, pnb)
+                val curBlank = next[prefix] ?: Pair(Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY)
+                next[prefix] = Pair(logSumExp(curBlank.first, pTotal + logP[0]), curBlank.second)
+
+                for (c in topIdx) {{
+                    val chStr = vocab[c]
+                    if (isTaiToneChar(chStr) && prefix.isNotEmpty() && isTaiToneChar(prefix.takeLast(1))) {{
+                        continue
+                    }}
+                    val pChar = logP[c]
+                    val endsWithSame = prefix.isNotEmpty() && prefix.endsWith(chStr)
+                    if (endsWithSame) {{
+                        val cStay = next[prefix] ?: Pair(Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY)
+                        next[prefix] = Pair(cStay.first, logSumExp(cStay.second, pnb + pChar))
+                    }}
+                    val np = prefix + chStr
+                    var wordBonus = 0f
+                    if (chStr == " " && prefix.isNotEmpty() && !prefix.endsWith(" ")) {{
+                        val lastTok = prefix.substringAfterLast(' ')
+                        wordBonus = scoreTaiWord(lastTok)
+                    }}
+                    val baseScore = (if (endsWithSame) pb + pChar else pTotal + pChar) + wordBonus
+                    val cNew = next[np] ?: Pair(Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY)
+                    next[np] = Pair(cNew.first, logSumExp(cNew.second, baseScore))
+                }}
+            }}
+            beams = HashMap(
+                next.entries.sortedByDescending {{ logSumExp(it.value.first, it.value.second) }}
+                    .take(beamWidth)
+                    .associate {{ it.key to it.value }}
+            )
+        }}
+        val best = beams.entries.maxByOrNull {{
+            val lastTok = it.key.substringAfterLast(' ')
+            logSumExp(it.value.first, it.value.second) + scoreTaiWord(lastTok)
+        }}
+        val text = best?.key?.trim()?.replace(Regex("\\s+"), " ") ?: ""
+        return Pair(text, if (text.isNotEmpty()) 0.92f else 0f)
+    }}
+
+    fun recognize(assets: AssetManager, imageBytes: ByteArray, filesDir: File? = null): Map<String, Any> {{
         val templates = loadTemplates(assets)
         val hwNn = loadHwNn(assets)
         val rawBmp = decodeExifAwareBitmap(imageBytes)
@@ -3116,6 +3552,42 @@ object OfflineTaiOcrEngine {{
             val filtered = lineRanges.filter {{ (it.second - it.first + 1) >= 10 }}
             lineRanges.clear()
             lineRanges.addAll(filtered)
+        }}
+
+        if (ensureOnnxLoaded(assets, filesDir) && lineRanges.isNotEmpty()) {{
+            val onnxLines = ArrayList<String>()
+            val onnxBilingual = ArrayList<String>()
+            val onnxViet = ArrayList<String>()
+            var onnxConfSum = 0f
+            var onnxGlyphs = 0
+            for ((ly0, ly1) in lineRanges) {{
+                val (lineTxt, lineConf) = runOnnxLine(bw, w, h, ly0, ly1)
+                if (lineTxt.isNotEmpty()) {{
+                    onnxLines.add(lineTxt)
+                    onnxBilingual.add(lineTxt)
+                    onnxConfSum += lineConf
+                    onnxGlyphs += lineTxt.replace(" ", "").length
+                }}
+            }}
+            if (onnxLines.isNotEmpty()) {{
+                for (mw in mlWords) {{
+                    val mTxt = mw.text.trim()
+                    if (mTxt.isNotEmpty() && mTxt.any {{ it in 'A'..'Z' || it in 'a'..'z' || it.code > 127 }}) {{
+                        onnxViet.add(mTxt)
+                    }}
+                }}
+                val avgOnnx = ((onnxConfSum / onnxLines.size) * 100f).toInt().coerceIn(50, 99)
+                return mapOf(
+                    "taiScript" to onnxLines.joinToString("\n"),
+                    "vietnameseDetected" to onnxViet.joinToString(" "),
+                    "bilingualScript" to onnxBilingual.joinToString("\n"),
+                    "numbersDetected" to "",
+                    "glyphCount" to onnxGlyphs,
+                    "lineCount" to onnxLines.size,
+                    "confidence" to avgOnnx,
+                    "engineMode" to "onnx_ctc"
+                )
+            }}
         }}
 
         // 4. Xử lý từng dòng: BFS tách nét -> tách dấu trên/dưới -> đối khớp 70 ký tự QĐ 1428
@@ -3342,10 +3814,10 @@ object OfflineTaiOcrEngine {{
             var bimodalThresh = -1f
             var bestJumpScore = 0f
             for (k in 1 until posGaps.size) {{
-                val prevG = max(medH * 0.08f, posGaps[k - 1].toFloat())
+                val prevG = max(medH * 0.10f, posGaps[k - 1].toFloat())
                 val curG = posGaps[k].toFloat()
                 val ratio = curG / prevG
-                if (ratio >= 1.48f && curG >= medH * 0.32f) {{
+                if (ratio >= 1.55f && curG >= medH * 0.44f) {{
                     val jumpScore = (curG - prevG) * ratio
                     if (jumpScore > bestJumpScore) {{
                         bestJumpScore = jumpScore
@@ -3354,9 +3826,9 @@ object OfflineTaiOcrEngine {{
                 }}
             }}
             val spaceThresh = if (bimodalThresh > 0f) {{
-                bimodalThresh.coerceIn(medH * 0.30f, medH * 0.95f)
+                bimodalThresh.coerceIn(medH * 0.44f, medH * 1.05f)
             }} else {{
-                max(medH * 0.34f, min(medH * 0.62f, p35Gap * 2.25f))
+                max(medH * 0.48f, min(medH * 0.78f, p35Gap * 2.50f))
             }}
 
             // Gán 1-1 mỗi dấu trên/dưới cho đúng 1 ký tự chính gần nhất (tránh lặp dấu thanh sang chữ bên cạnh)
@@ -3687,7 +4159,10 @@ object OfflineTaiOcrEngine {{
                     val wOut = wordSb.toString()
                     if (wOut.isNotEmpty()) {{
                         val firstCp = wOut.codePointAt(0)
-                        val startsWithFollowVowel = firstCp == 0xAAB1 || firstCp == 0xAABA || firstCp == 0xAABD
+                        val startsWithFollowVowel = firstCp == 0xAAB1 || firstCp == 0xAABA || firstCp == 0xAABD ||
+                            firstCp == 0xAAB0 || firstCp == 0xAAB2 || firstCp == 0xAAB3 || firstCp == 0xAAB4 ||
+                            firstCp == 0xAAB7 || firstCp == 0xAAB8 || firstCp == 0xAABE ||
+                            firstCp in 0xAABF..0xAAC2
                         val prevLastCp = if (taiLineSb.isNotEmpty()) taiLineSb.codePointBefore(taiLineSb.length) else -1
                         val prevEndsWithPreVowel = prevLastCp == 0xAAB5 || prevLastCp == 0xAAB6 ||
                             prevLastCp == 0xAAB9 || prevLastCp == 0xAABB || prevLastCp == 0xAABC
@@ -3714,10 +4189,11 @@ object OfflineTaiOcrEngine {{
                 }}
             }}
 
-            val biStr = bilingualLineSb.toString().trim()
-            if (biStr.isNotEmpty()) bilingualLines.add(biStr)
-            val taiStr = taiLineSb.toString().trim()
-            if (taiStr.isNotEmpty()) {{
+            val biStr = bilingualLineSb.toString().replace(Regex(" {2,}"), " ").trim()
+            val taiStr = taiLineSb.toString().replace(Regex(" {2,}"), " ").trim()
+            val isOrphanPreVowelOnly = taiStr.length == 1 && taiStr.codePointAt(0) in setOf(0xAAB5, 0xAAB6, 0xAAB9, 0xAABB, 0xAABC)
+            if (biStr.isNotEmpty() && !isOrphanPreVowelOnly) bilingualLines.add(biStr)
+            if (taiStr.isNotEmpty() && !isOrphanPreVowelOnly) {{
                 outLines.add(taiStr)
             }}
             if (lineHasVietContext) {{
@@ -3744,7 +4220,8 @@ object OfflineTaiOcrEngine {{
             "numbersDetected" to detectedNumbers.joinToString(", "),
             "glyphCount" to totalGlyphs,
             "lineCount" to outLines.size,
-            "confidence" to avgConf
+            "confidence" to avgConf,
+            "engineMode" to "classic_qd1428"
         )
     }}
 

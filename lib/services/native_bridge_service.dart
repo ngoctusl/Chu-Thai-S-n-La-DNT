@@ -370,4 +370,57 @@ class NativeBridgeService {
       await _channel.invokeMethod('stopVoiceRecognition');
     } catch (_) {}
   }
+
+  /// Trạng thái lõi OCR (ONNX CTC đã nạp hay đang dùng lõi cổ điển + số mẫu luyện đã lưu)
+  static Future<Map<String, dynamic>> getOcrEngineStatus() async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('getOcrEngineStatus');
+      if (res is Map) {
+        return Map<String, dynamic>.from(res);
+      }
+    } catch (_) {}
+    return {'onnxLoaded': false, 'source': 'none', 'sampleCount': 0};
+  }
+
+  /// Lưu 1 cặp mẫu (ảnh đã cắt + nhãn chữ Thái chuẩn) để fine-tune model viết tay trên Colab
+  static Future<int> saveOcrTrainingSample(Uint8List imageBytes, String label) async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('saveOcrTrainingSample', {
+        'imageBytes': imageBytes,
+        'label': label,
+      });
+      if (res is Map && res['count'] is num) {
+        return (res['count'] as num).toInt();
+      }
+      return 0;
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'Không thể lưu mẫu luyện OCR');
+    }
+  }
+
+  /// Đóng gói toàn bộ mẫu đã lưu thành TaiSonLa_OCR_Samples.zip và mở chia sẻ
+  static Future<Map<String, dynamic>> exportOcrTrainingSamplesZip() async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('exportOcrTrainingSamplesZip');
+      if (res is Map) {
+        return Map<String, dynamic>.from(res);
+      }
+      throw Exception('Không thể xuất file mẫu');
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'Không thể xuất bộ mẫu luyện OCR');
+    }
+  }
+
+  /// Mở bộ chọn file Android để nạp TaiSonLa_ONNX_Model.zip (hoặc tai_ocr_ctc.onnx) từ Colab
+  static Future<Map<String, dynamic>> importOnnxOcrModel() async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('importOnnxOcrModel');
+      if (res is Map) {
+        return Map<String, dynamic>.from(res);
+      }
+      return {'ok': false, 'message': 'Không nhận được phản hồi'};
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'Không thể nạp model ONNX');
+    }
+  }
 }

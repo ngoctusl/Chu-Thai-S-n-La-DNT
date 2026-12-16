@@ -30,6 +30,7 @@ class OfflineOcrService {
     final glyphCount = (raw['glyphCount'] is num) ? (raw['glyphCount'] as num).toInt() : 0;
     final lineCount = (raw['lineCount'] is num) ? (raw['lineCount'] as num).toInt() : 0;
     final confidence = (raw['confidence'] is num) ? (raw['confidence'] as num).toInt() : 0;
+    final engineMode = (raw['engineMode'] ?? 'classic_qd1428').toString();
 
     if (recognizedTai.isEmpty && vietDetected.isEmpty) {
       throw Exception(
@@ -54,8 +55,11 @@ class OfflineOcrService {
             ))
         .toList();
 
+    final engineDesc = engineMode == 'onnx_ctc'
+        ? 'AI ONNX CTC + Từ điển'
+        : 'Ngoại tuyến QĐ 1428';
     final noteParts = <String>[
-      'Nhận diện ngoại tuyến QĐ 1428: $glyphCount ký tự ($lineCount dòng), độ khớp TB $confidence%.',
+      'Nhận diện $engineDesc: $glyphCount ký tự ($lineCount dòng), độ khớp TB $confidence%.',
     ];
     if (numbersDetected.isNotEmpty) {
       noteParts.add('Số nhận diện được: $numbersDetected.');
