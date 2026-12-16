@@ -181,7 +181,7 @@ class TaiSonLaDictionary {
   static TaiDictEntry? lookupVietCore(String vLower) => _byVietCore[vLower];
 
   static String stripTonesKeepVowels(String s) {
-    final lower = s.toLowerCase().trim().replaceAll(RegExp(r'\s+'), ' ');
+    final lower = s.toLowerCase().replaceAll('ˉ', '').trim().replaceAll(RegExp(r'\s+'), ' ');
     const map = {
       'á': 'a', 'à': 'a', 'ả': 'a', 'ã': 'a', 'ạ': 'a',
       'ắ': 'ă', 'ằ': 'ă', 'ẳ': 'ă', 'ẵ': 'ă', 'ặ': 'ă',
@@ -205,7 +205,7 @@ class TaiSonLaDictionary {
   }
 
   static String normalizeLatin(String s) {
-    final lower = s.toLowerCase().trim();
+    final lower = s.toLowerCase().replaceAll('ˉ', '').trim();
     const map = {
       'á': 'a', 'à': 'a', 'ả': 'a', 'ã': 'a', 'ạ': 'a',
       'ă': 'a', 'ắ': 'a', 'ằ': 'a', 'ẳ': 'a', 'ẵ': 'a', 'ặ': 'a',

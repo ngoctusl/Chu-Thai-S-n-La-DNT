@@ -455,24 +455,44 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            // Dòng 1: Chữ Thái Sơn La rộng hết chiều ngang (không bao giờ bị cắt mất nét) + các nút thao tác
+                            // Dòng 1: Chữ Thái Sơn La (chạm để phóng to) + nút Yêu thích, Nghe đọc, Sao chép
                             Row(
                               crossAxisAlignment: CrossAxisAlignment.center,
                               children: [
                                 Expanded(
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                    decoration: BoxDecoration(
-                                      color: isCustom ? const Color(0xFFFFF5E0) : AppTheme.softIndigo,
-                                      borderRadius: BorderRadius.circular(10),
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(10),
+                                    onTap: () => _showTaiZoomDialog(
+                                      context,
+                                      tai: tai,
+                                      roman: roman,
+                                      viet: viet,
                                     ),
-                                    child: Text(
-                                      tai,
-                                      style: TextStyle(
-                                        fontFamily: widget.settings.taiFontFamily,
-                                        fontSize: 23,
-                                        height: 1.45,
-                                        color: AppTheme.primaryIndigo,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                      decoration: BoxDecoration(
+                                        color: isCustom ? const Color(0xFFFFF5E0) : AppTheme.softIndigo,
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              tai,
+                                              style: TextStyle(
+                                                fontFamily: widget.settings.taiFontFamily,
+                                                fontSize: 23,
+                                                height: 1.45,
+                                                color: AppTheme.primaryIndigo,
+                                              ),
+                                            ),
+                                          ),
+                                          Icon(
+                                            Icons.zoom_in_rounded,
+                                            size: 16,
+                                            color: AppTheme.primaryIndigo.withValues(alpha: 0.45),
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   ),
@@ -496,30 +516,29 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                                   icon: const Icon(Icons.volume_up_rounded, color: AppTheme.primaryIndigo, size: 20),
                                   onPressed: () => TaiSpeechService.speakTaiReading(roman, slow: true),
                                 ),
-                                PopupMenuButton<String>(
+                                IconButton(
+                                  tooltip: 'Sao chép chữ Thái',
                                   padding: EdgeInsets.zero,
-                                  onSelected: (val) {
-                                    if (val == 'copy') {
-                                      Clipboard.setData(ClipboardData(text: '$tai ($roman): $viet'));
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(content: Text('Đã sao chép mục từ'), duration: Duration(seconds: 2)),
-                                      );
-                                    } else if (val == 'type') {
-                                      widget.onSendToTranslator(tai);
-                                    } else if (val == 'delete' && isCustom) {
-                                      widget.onDeleteCustomEntry(item['id'] as String);
-                                    }
-                                  },
-                                  itemBuilder: (_) => [
-                                    const PopupMenuItem(value: 'copy', child: Text('Sao chép')),
-                                    const PopupMenuItem(value: 'type', child: Text('Đưa sang Gõ & Dịch')),
-                                    if (isCustom)
-                                      const PopupMenuItem(
-                                        value: 'delete',
-                                        child: Text('Xóa từ tự thêm', style: TextStyle(color: Colors.red)),
+                                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                                  icon: const Icon(Icons.copy_rounded, color: AppTheme.primaryIndigo, size: 19),
+                                  onPressed: () {
+                                    Clipboard.setData(ClipboardData(text: tai));
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text('Đã sao chép: $tai ($roman)'),
+                                        duration: const Duration(seconds: 2),
                                       ),
-                                  ],
+                                    );
+                                  },
                                 ),
+                                if (isCustom)
+                                  IconButton(
+                                    tooltip: 'Xóa từ tự thêm',
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                    icon: const Icon(Icons.delete_outline_rounded, color: Colors.red, size: 19),
+                                    onPressed: () => widget.onDeleteCustomEntry(item['id'] as String),
+                                  ),
                               ],
                             ),
                             const SizedBox(height: 8),
@@ -576,4 +595,126 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
       ],
     );
   }
+
+  void _showTaiZoomDialog(
+    BuildContext context, {
+    required String tai,
+    required String roman,
+    required String viet,
+  }) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.zoom_in_rounded, color: AppTheme.primaryIndigo, size: 20),
+                  const SizedBox(width: 6),
+                  const Expanded(
+                    child: Text(
+                      'Phóng to chữ Thái Sơn La',
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: AppTheme.primaryIndigo),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Đóng',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                    icon: const Icon(Icons.close_rounded, color: AppTheme.textMuted),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                constraints: const BoxConstraints(minHeight: 150, maxHeight: 260),
+                decoration: BoxDecoration(
+                  color: AppTheme.softIndigo,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppTheme.primaryIndigo.withValues(alpha: 0.18)),
+                ),
+                child: InteractiveViewer(
+                  minScale: 0.8,
+                  maxScale: 4.0,
+                  boundaryMargin: const EdgeInsets.all(24),
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          tai,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontFamily: widget.settings.taiFontFamily,
+                            fontSize: 56,
+                            height: 1.55,
+                            color: AppTheme.primaryIndigo,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Chụm hai ngón tay để phóng to / thu nhỏ nét chữ',
+                style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                roman,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17, color: AppTheme.textDark),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                viet,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 14.5, color: Color(0xFF134E2E), fontWeight: FontWeight.w500),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => TaiSpeechService.speakTaiReading(roman, slow: true),
+                      icon: const Icon(Icons.volume_up_rounded, size: 18),
+                      label: const Text('Nghe đọc'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: tai));
+                        Navigator.of(ctx).pop();
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Đã sao chép: $tai ($roman)'),
+                            duration: const Duration(seconds: 2),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 18),
+                      label: const Text('Sao chép'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
 }

@@ -182,16 +182,16 @@ class TaiSonLaData {
     ),
   ];
 
-  /// 8 THANH ĐIỆU CHÍNH — Trang 10–11 QĐ 1428/2013
+  /// 8 THANH ĐIỆU CHÍNH — Trang 10–11 QĐ 1428/2013 (chuẩn hóa đọc Sơn La)
   static const List<TaiToneRule> toneRules = [
-    TaiToneRule(toneNumber: 1, title: 'Thanh 1 (Tổ thấp không dấu)', consonantSeries: 'Tổ thấp', markChar: 'Không dấu', vietToneEquiv: 'Thanh ngang (bằng)', exampleTai: '\uAAA2\uAAB1', exampleRead: 'ma', exampleMeaning: 'chó'),
-    TaiToneRule(toneNumber: 2, title: 'Thanh 2 (Mai siêng 1 + Tổ thấp)', consonantSeries: 'Tổ thấp', markChar: '\uAABF (mai siêng 1)', vietToneEquiv: 'Dấu sắc (´)', exampleTai: '\uAAA2\uAABF\uAAB1', exampleRead: 'má', exampleMeaning: 'ngâm (gạo)'),
-    TaiToneRule(toneNumber: 3, title: 'Thanh 3 (Mai siêng 2 + Tổ thấp)', consonantSeries: 'Tổ thấp', markChar: '\uAAC1 (mai siêng 2)', vietToneEquiv: 'Dấu hỏi (̉)', exampleTai: '\uAAA2\uAAC1\uAAB1', exampleRead: 'mả', exampleMeaning: 'lãi'),
-    TaiToneRule(toneNumber: 4, title: 'Thanh 4 (Tổ cao không dấu)', consonantSeries: 'Tổ cao', markChar: 'Không dấu', vietToneEquiv: 'Thanh ngang cao', exampleTai: '\uAAA3\uAAB1', exampleRead: 'ma', exampleMeaning: 'về'),
-    TaiToneRule(toneNumber: 5, title: 'Thanh 5 (Mai siêng 1 + Tổ cao)', consonantSeries: 'Tổ cao', markChar: '\uAABF (mai siêng 1)', vietToneEquiv: 'Dấu huyền / hạ giọng (`)', exampleTai: '\uAAA3\uAABF\uAAB1', exampleRead: 'mà', exampleMeaning: 'nặm ma (ngâm)'),
-    TaiToneRule(toneNumber: 6, title: 'Thanh 6 (Mai siêng 2 + Tổ cao)', consonantSeries: 'Tổ cao', markChar: '\uAAC1 (mai siêng 2)', vietToneEquiv: 'Dấu nặng (.)', exampleTai: '\uAAA3\uAAC1\uAAB1', exampleRead: 'mạ', exampleMeaning: 'ngựa'),
-    TaiToneRule(toneNumber: 7, title: 'Thanh 7 (Âm tắc cuối + Tổ thấp)', consonantSeries: 'Tổ thấp', markChar: 'Cuối ꪀ / ꪚ / ꪒ', vietToneEquiv: 'Bán sắc (không cần dấu)', exampleTai: '\uAAA2\uAAB1\uAA80', exampleRead: 'mác', exampleMeaning: 'quả'),
-    TaiToneRule(toneNumber: 8, title: 'Thanh 8 (Âm tắc cuối + Tổ cao)', consonantSeries: 'Tổ cao', markChar: 'Cuối ꪀ / ꪚ / ꪒ', vietToneEquiv: 'Bán nặng (không cần dấu)', exampleTai: '\uAAA3\uAAB1\uAA80', exampleRead: 'mạc', exampleMeaning: 'mẩy, chắc'),
+    TaiToneRule(toneNumber: 1, title: 'Thanh 1 (Tổ thấp không dấu)', consonantSeries: 'Tổ thấp', markChar: 'Không dấu', vietToneEquiv: 'Đọc như dấu huyền (`)', exampleTai: '\uAAA2\uAAB1', exampleRead: 'mà', exampleMeaning: 'chó'),
+    TaiToneRule(toneNumber: 2, title: 'Thanh 2 (Tổ thấp + Mai xiêng nưng)', consonantSeries: 'Tổ thấp', markChar: '\uAABF (mai xiêng nưng)', vietToneEquiv: 'Đọc như dấu sắc (´)', exampleTai: '\uAAA2\uAABF\uAAB1', exampleRead: 'má', exampleMeaning: 'ngâm (gạo)'),
+    TaiToneRule(toneNumber: 3, title: 'Thanh 3 (Tổ thấp + Mai xiêng song)', consonantSeries: 'Tổ thấp', markChar: '\uAAC1 (mai xiêng song)', vietToneEquiv: 'Đọc như dấu hỏi (̉)', exampleTai: '\uAAA2\uAAC1\uAAB1', exampleRead: 'mả', exampleMeaning: 'lãi'),
+    TaiToneRule(toneNumber: 4, title: 'Thanh 4 (Tổ cao không dấu)', consonantSeries: 'Tổ cao', markChar: 'Không dấu', vietToneEquiv: 'Đọc âm cao không dấu', exampleTai: '\uAAA3\uAAB1', exampleRead: 'ma', exampleMeaning: 'về'),
+    TaiToneRule(toneNumber: 5, title: 'Thanh 5 (Tổ cao + Mai xiêng nưng)', consonantSeries: 'Tổ cao', markChar: '\uAABF (mai xiêng nưng)', vietToneEquiv: 'Âm kéo dài giữa không dấu và huyền (ˉ)', exampleTai: '\uAAA3\uAABF\uAAB1', exampleRead: 'maˉ', exampleMeaning: 'nặm ma (ngâm)'),
+    TaiToneRule(toneNumber: 6, title: 'Thanh 6 (Tổ cao + Mai xiêng song)', consonantSeries: 'Tổ cao', markChar: '\uAAC1 (mai xiêng song)', vietToneEquiv: 'Đọc như dấu nặng (.)', exampleTai: '\uAAA3\uAAC1\uAAB1', exampleRead: 'mạ', exampleMeaning: 'ngựa'),
+    TaiToneRule(toneNumber: 7, title: 'Thanh 7 (Âm tắc cuối + Tổ thấp)', consonantSeries: 'Tổ thấp', markChar: 'Cuối ꪀ / ꪚ / ꪒ (không dấu)', vietToneEquiv: 'Đọc như dấu sắc bỏ âm cuối (vd: Mák → Má)', exampleTai: '\uAAA2\uAAB1\uAA80', exampleRead: 'má', exampleMeaning: 'quả (mák)'),
+    TaiToneRule(toneNumber: 8, title: 'Thanh 8 (Âm tắc cuối + Tổ cao)', consonantSeries: 'Tổ cao', markChar: 'Cuối ꪀ / ꪚ / ꪒ (không dấu)', vietToneEquiv: 'Bán nặng, giữ nguyên âm cuối theo QĐ 1428', exampleTai: '\uAAA3\uAAB1\uAA80', exampleRead: 'mạc', exampleMeaning: 'mẩy, chắc'),
   ];
 
   /// 8 PHỤ ÂM THƯỜNG ĐỨNG ĐẰNG SAU (PHỤ ÂM CUỐI) — Trang 11–12 QĐ 1428/2013

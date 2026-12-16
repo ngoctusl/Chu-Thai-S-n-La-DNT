@@ -762,54 +762,64 @@ class TaiTransliterator {
     String toneDesc;
     String toneType = 'none';
     String toneSpell = '';
+    bool isProlongedHigh = false;
+    bool dropDeadFinalInDisplay = false;
 
     if (toneMark == 0xAABF || toneMark == 0xAAC0) {
       if (!isHigh) {
         toneNum = 2;
-        toneDesc = 'Thanh 2 (Mai siêng 1 + Tổ thấp → sắc)';
+        toneDesc = 'Thanh 2 (Tổ thấp + Mai xiêng nưng → sắc)';
         toneType = 'sac';
-        toneSpell = 'siêng 1';
+        toneSpell = 'xiêng nưng';
       } else {
         toneNum = 5;
-        toneDesc = 'Thanh 5 (Mai siêng 1 + Tổ cao → huyền)';
-        toneType = 'huyen';
-        toneSpell = 'siêng 1';
+        toneDesc = 'Thanh 5 (Tổ cao + Mai xiêng nưng → kéo dài giữa không dấu & huyền)';
+        toneType = 'none';
+        isProlongedHigh = true;
+        toneSpell = 'xiêng nưng';
       }
     } else if (toneMark == 0xAAC1 || toneMark == 0xAAC2) {
       if (!isHigh) {
         toneNum = 3;
-        toneDesc = 'Thanh 3 (Mai siêng 2 + Tổ thấp → hỏi)';
+        toneDesc = 'Thanh 3 (Tổ thấp + Mai xiêng song → hỏi)';
         toneType = 'hoi';
-        toneSpell = 'siêng 2';
+        toneSpell = 'xiêng song';
       } else {
         toneNum = 6;
-        toneDesc = 'Thanh 6 (Mai siêng 2 + Tổ cao → nặng)';
+        toneDesc = 'Thanh 6 (Tổ cao + Mai xiêng song → nặng)';
         toneType = 'nang';
-        toneSpell = 'siêng 2';
+        toneSpell = 'xiêng song';
       }
     } else if (isDeadFinal) {
       if (!isHigh) {
         toneNum = 7;
-        toneDesc = 'Thanh 7 (Âm tắc cuối + Tổ thấp → bán sắc)';
+        toneDesc = 'Thanh 7 (Âm tắc cuối + Tổ thấp → đọc như dấu sắc bỏ âm cuối)';
         toneType = 'sac';
+        dropDeadFinalInDisplay = true;
       } else {
         toneNum = 8;
-        toneDesc = 'Thanh 8 (Âm tắc cuối + Tổ cao → bán nặng)';
+        toneDesc = 'Thanh 8 (Âm tắc cuối + Tổ cao → bán nặng theo QĐ 1428)';
         toneType = 'nang';
       }
     } else {
       if (!isHigh) {
         toneNum = 1;
-        toneDesc = 'Thanh 1 (Tổ thấp không dấu)';
+        toneDesc = 'Thanh 1 (Tổ thấp không dấu → huyền)';
+        toneType = 'huyen';
       } else {
         toneNum = 4;
-        toneDesc = 'Thanh 4 (Tổ cao không dấu)';
+        toneDesc = 'Thanh 4 (Tổ cao không dấu → âm cao không dấu)';
+        toneType = 'none';
       }
     }
 
     final tonedVowel = _applyVietnameseTone(vowel, toneType);
     final onset = clusterSecond != null ? '$initialSound$clusterSecond' : initialSound;
-    final roman = _stripRawTaiChars('$onset$tonedVowel$finalSound');
+    final fullRoman = _stripRawTaiChars('$onset$tonedVowel$finalSound');
+    final baseRoman = dropDeadFinalInDisplay
+        ? _stripRawTaiChars('$onset$tonedVowel')
+        : fullRoman;
+    final roman = isProlongedHigh ? '$baseRomanˉ' : baseRoman;
 
     // Ghép cách đánh vần chuẩn Trang 5 QĐ 1428/2013:
     // 1.1: Nguyên âm (may) - phụ âm cuối - phụ âm chính (tô) - (dấu thanh) lò <tiếng>
@@ -823,7 +833,13 @@ class TaiTransliterator {
     if (toneSpell.isNotEmpty) spellParts.add(toneSpell);
     final spelling = '${spellParts.join(' - ')} lò $roman';
 
-    final gloss = lookupWordGloss(word, roman);
+    String gloss = lookupWordGloss(word, fullRoman);
+    if (gloss.isEmpty && fullRoman.endsWith('c')) {
+      gloss = lookupWordGloss(word, '${fullRoman.substring(0, fullRoman.length - 1)}k');
+    }
+    if (gloss.isEmpty && roman != fullRoman) {
+      gloss = lookupWordGloss(word, roman);
+    }
 
     return SyllableAnalysis(
       tai: word,
@@ -902,6 +918,10 @@ class TaiTransliterator {
     String tone = 'none';
     final sb = StringBuffer();
     for (final ch in lower.split('')) {
+      if (ch == 'ˉ') {
+        tone = 'prolonged';
+        continue;
+      }
       final info = _stripTone(ch);
       if (info[1] != 'none') tone = info[1];
       sb.write(info[0]);
@@ -937,21 +957,13 @@ class TaiTransliterator {
       'r': ['\uAAA6', '\uAAA7'],
     };
 
-    String initialTai = '\uAAAE';
-    bool useHigh = tone == 'huyen' || tone == 'nang';
+    String? matchedOnsetKey;
     for (final key in onsetMap.keys) {
       if (s.startsWith(key)) {
-        initialTai = useHigh ? onsetMap[key]![1] : onsetMap[key]![0];
+        matchedOnsetKey = key;
         s = s.substring(key.length);
         break;
       }
-    }
-
-    String toneTai = '';
-    if (tone == 'sac' || tone == 'huyen') {
-      toneTai = '\uAABF';
-    } else if (tone == 'hoi' || tone == 'nang') {
-      toneTai = '\uAAC1';
     }
 
     String finalTai = '';
@@ -989,6 +1001,41 @@ class TaiTransliterator {
       finalTai = '\uAAAB';
       s = s.substring(0, s.length - 1);
     }
+
+    final bool isDeadFinal = finalTai == '\uAA80' || finalTai == '\uAA92' || finalTai == '\uAA9A';
+    bool useHigh;
+    String toneTai = '';
+    if (isDeadFinal) {
+      // Âm tắc cuối: không thêm dấu thanh; Tổ cao cho dấu nặng/huyền/ngã, Tổ thấp cho dấu sắc/không dấu
+      useHigh = tone == 'nang' || tone == 'huyen' || tone == 'nga';
+      toneTai = '';
+    } else {
+      switch (tone) {
+        case 'huyen':
+          useHigh = false;
+          toneTai = '';
+        case 'sac':
+          useHigh = false;
+          toneTai = '\uAABF';
+        case 'hoi':
+          useHigh = false;
+          toneTai = '\uAAC1';
+        case 'prolonged':
+        case 'nga':
+          useHigh = true;
+          toneTai = '\uAABF';
+        case 'nang':
+          useHigh = true;
+          toneTai = '\uAAC1';
+        default: // 'none' -> Tổ cao không dấu
+          useHigh = true;
+          toneTai = '';
+      }
+    }
+
+    final String initialTai = matchedOnsetKey != null
+        ? (useHigh ? onsetMap[matchedOnsetKey]![1] : onsetMap[matchedOnsetKey]![0])
+        : (useHigh ? '\uAAAF' : '\uAAAE');
 
     switch (s) {
       case 'a':
@@ -1149,7 +1196,7 @@ class TaiTransliterator {
       'ư': ['ứ', 'ừ', 'ử', 'ữ', 'ự'],
       'y': ['ý', 'ỳ', 'ỷ', 'ỹ', 'ỵ'],
     };
-    const toneNames = ['sac', 'huyen', 'hoi', 'hoi', 'nang'];
+    const toneNames = ['sac', 'huyen', 'hoi', 'nga', 'nang'];
     for (final entry in groups.entries) {
       final pos = entry.value.indexOf(ch);
       if (pos >= 0) {
@@ -1160,7 +1207,7 @@ class TaiTransliterator {
   }
 
   static String _normalizeLatin(String s) {
-    final lower = s.toLowerCase().trim();
+    final lower = s.toLowerCase().replaceAll('ˉ', '').trim();
     final sb = StringBuffer();
     for (final ch in lower.split('')) {
       final base = _stripTone(ch)[0];

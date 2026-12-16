@@ -29,10 +29,16 @@ class TaiSpeechService {
     var s = romanText.trim();
     if (s.isEmpty) return '';
 
-    // Chuyển dấu ŏ (tổ cao trong bảng QĐ 1428) sang o để TTS đọc trơn tru
-    s = s.replaceAll('ŏ', 'o').replaceAll('Ŏ', 'O');
+    // Chuyển dấu ŏ (tổ cao trong bảng QĐ 1428) sang o và bỏ ký hiệu kéo dài ˉ để TTS đọc tự nhiên
+    s = s.replaceAll('ŏ', 'o').replaceAll('Ŏ', 'O').replaceAll('ˉ', '');
 
-    // Chuyển đuôi âm tắc -k sang -c cho TTS tiếng Việt đọc đúng âm cuối
+    // Quy tắc âm tắc Tổ thấp: dấu sắc + âm tắc cuối (-k/-c/-t/-p) đọc như dấu sắc bỏ âm cuối (vd: Mák → Má)
+    s = s.replaceAllMapped(
+      RegExp(r'([áắấéếíóốớúứý])[kctp]\b', caseSensitive: false),
+      (m) => m.group(1)!,
+    );
+
+    // Chuyển đuôi âm tắc -k còn lại (Tổ cao bán nặng) sang -c cho TTS tiếng Việt đọc đúng âm cuối
     s = s.replaceAllMapped(RegExp(r'([aăâeêioôơuưyáàảãạắằẳẵặéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữự])k\b', caseSensitive: false), (m) => '${m.group(1)}c');
 
     // Chuẩn hóa phụ âm cổ khho -> kh, phho -> ph

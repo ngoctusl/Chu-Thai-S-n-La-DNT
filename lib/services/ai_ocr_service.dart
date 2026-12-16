@@ -21,8 +21,8 @@ QUY TẮC BẮT BUỘC KHI ĐỌC CHỮ THÁI SƠN LA (BỘ CHỮ THÁI CỔ TRU
 2. 19 Nguyên âm (May):
    - ꪱ (a), ꪺ (ua/uô), ꪮ (o giữa 3 ký tự), ꪹ (ưa/ươ), ꪵ (e), ꪼ (ay), ꪹ...ꪸ (ê), ꪹ...ꪷ (ơ), ꪶ (ô), ꪻ (aư), ꪲ (i/y), ꪸ (ia/iê), ꪾ (ăm), ꪳ (ư), ꪷ (o trên), ꪴ (u dưới), ꪽ (ăn), ꪹ...ꪱ (au), ꪰ (ă trước ꪉ/ꪒ/ꪀ).
 3. 8 Thanh điệu:
-   - Tổ thấp: không dấu = thanh 1; mai siêng 1 (꪿) = sắc; mai siêng 2 (꫁) = hỏi; âm tắc cuối ꪀ/ꪚ/ꪒ = bán sắc.
-   - Tổ cao: không dấu = thanh 4; mai siêng 1 (꪿) = huyền; mai siêng 2 (꫁) = nặng; âm tắc cuối ꪀ/ꪚ/ꪒ = bán nặng.
+   - Tổ thấp: không dấu = huyền; mai xiêng nưng (꪿) = sắc; mai xiêng song (꫁) = hỏi; âm tắc cuối ꪀ/ꪚ/ꪒ = đọc như dấu sắc bỏ âm cuối (vd: Mák → Má).
+   - Tổ cao: không dấu = âm cao không dấu; mai xiêng nưng (꪿) = kéo dài giữa không dấu & huyền (ˉ); mai xiêng song (꫁) = nặng; âm tắc cuối ꪀ/ꪚ/ꪒ = bán nặng theo QĐ 1428.
 4. 5 Ký tự đặc biệt: ꫛ (côn = người), ꫜ (nưng = một), ꫝ (nhắc lại từ trước), ꫞ (mở đầu thơ/hát), ꫟ (kết thúc thơ/hát).
 
 NHIỆM VỤ:
