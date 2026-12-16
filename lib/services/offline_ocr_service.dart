@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import '../data/tai_sonla_dictionary.dart';
 import '../models/app_models.dart';
 import 'native_bridge_service.dart';
 import 'tai_transliterator.dart';
@@ -16,10 +17,15 @@ class OfflineOcrService {
     required AppSettings settings,
     String sourceLabel = 'OCR Ngoại tuyến (QĐ 1428)',
   }) async {
+    await TaiSonLaDictionary.ensureLoaded();
     final raw = await NativeBridgeService.runOfflineOcr(imageBytes);
-    final recognizedTai = (raw['taiScript'] ?? '').toString().trim();
+    final rawTai = (raw['taiScript'] ?? '').toString().trim();
+    final recognizedTai = TaiSonLaDictionary.refineHandwrittenSpacing(rawTai);
     final vietDetected = (raw['vietnameseDetected'] ?? '').toString().trim();
-    final bilingualRaw = (raw['bilingualScript'] ?? '').toString().trim();
+    final bilingualRawOrig = (raw['bilingualScript'] ?? '').toString().trim();
+    final bilingualRaw = bilingualRawOrig.isNotEmpty
+        ? TaiSonLaDictionary.refineHandwrittenSpacing(bilingualRawOrig)
+        : '';
     final numbersDetected = (raw['numbersDetected'] ?? '').toString().trim();
     final glyphCount = (raw['glyphCount'] is num) ? (raw['glyphCount'] as num).toInt() : 0;
     final lineCount = (raw['lineCount'] is num) ? (raw['lineCount'] as num).toInt() : 0;

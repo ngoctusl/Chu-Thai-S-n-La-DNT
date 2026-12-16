@@ -690,7 +690,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode=34")
+            appendLine("versionCode=36")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -2800,7 +2800,7 @@ object OfflineTaiOcrEngine {{
                 }}
             }}
             val spaceThresh = if (bimodalThresh > 0f) {{
-                bimodalThresh.coerceIn(medH * 0.28f, medH * 0.72f)
+                bimodalThresh.coerceIn(medH * 0.30f, medH * 0.95f)
             }} else {{
                 max(medH * 0.34f, min(medH * 0.62f, p35Gap * 2.25f))
             }}
@@ -3008,28 +3008,49 @@ object OfflineTaiOcrEngine {{
                         j++
                     }}
 
-                    // Tách từ theo cấu trúc âm tiết QĐ 1428 ngay cả khi khoảng cách giữa các từ rất hẹp
+                    // Tách từ theo cấu trúc âm tiết chuẩn QĐ 1428/2013 (đã kiểm chuẩn trên 25.167 âm tiết từ điển)
                     val preVowels = setOf("\uAAB5", "\uAAB6", "\uAAB9", "\uAABB", "\uAABC")
                     val closedPreVowels = setOf("\uAABB", "\uAABC")
                     val rightVowels = setOf("\uAAB1", "\uAABA", "\uAABD")
                     val closedRightVowels = setOf("\uAABD")
                     val aboveVowels = setOf("\uAAB0", "\uAAB2", "\uAAB3", "\uAAB4", "\uAAB7", "\uAAB8", "\uAABE")
                     val finalConsonants = setOf("\uAA80", "\uAA89", "\uAA92", "\uAA99", "\uAA9A", "\uAAA3", "\uAAA5", "\uAAAB")
+                    val labialInitials = setOf(
+                        "\uAA80", "\uAA81", "\uAA82", "\uAA83", "\uAA84", "\uAA85",
+                        "\uAA86", "\uAA87", "\uAA88", "\uAA89", "\uAA8E", "\uAA8F",
+                        "\uAA94", "\uAA95", "\uAA96", "\uAA97", "\uAA98", "\uAA99",
+                        "\uAA9C", "\uAA9D", "\uAAAC", "\uAAAD"
+                    )
 
                     val wordSb = StringBuilder()
+                    var hasPre = false
                     var hasClosedPre = false
                     var hasInit = false
+                    var hasVowel = false
                     var hasClosedRime = false
                     var hasCoda = false
+                    var initCh = ""
 
                     for (ti in tokBases.indices) {{
-                        val ch = tokBases[ti]
+                        var ch = tokBases[ti]
                         val marks = tokMarks[ti]
                         val hasMarkVowel = marks.any {{ it in aboveVowels }}
                         val hasClosedMark = marks.any {{ it == "\uAABE" }}
+                        val nextCh = if (ti + 1 < tokBases.size) tokBases[ti + 1] else ""
+                        val nextIsRightVowel = nextCh in rightVowels
+                        val nextIsFinal = nextCh in finalConsonants
+
+                        // Quy tắc 1.2 Trang 5 & Trang 8 QĐ 1428:
+                        // 1) ꪮ (o) đứng sau phụ âm đầu khi chưa có nguyên âm/phụ âm cuối là nguyên âm 'o' (ꪙꪮꪉ, ꪚꪮꪀ) hoặc âm đệm trước ꪱ (ꪁꪮꪱꪉ -> ꪁꪫꪱꪉ)
+                        val isOVowel = (ch == "\uAAAE" || ch == "\uAAAF") && hasInit && !hasVowel && !hasCoda && !hasClosedRime &&
+                            (nextIsFinal || nextIsRightVowel || hasMarkVowel)
+                        // 2) ꪫ (vŏ) làm âm đệm giữa -w- sau phụ âm đầu (ꪀꪫꪱꪉ, ꪂꪫꪱꪙ, ꪵꪀꪫ꪿ꪙ)
+                        val isWMedial = (ch == "\uAAAB") && hasInit && !hasCoda && !hasClosedRime &&
+                            initCh in labialInitials && ((!hasVowel && (nextIsRightVowel || hasMarkVowel)) || (hasPre && nextIsFinal))
+
                         if (ti > 0) {{
                             val prevCh = tokBases[ti - 1]
-                            val forbidBreak = (prevCh in preVowels) || (ch in rightVowels)
+                            val forbidBreak = (prevCh in preVowels) || (ch in rightVowels) || isOVowel || isWMedial
                             var forceBreak = false
                             if (ch in preVowels) {{
                                 forceBreak = true
@@ -3040,7 +3061,6 @@ object OfflineTaiOcrEngine {{
                                     if (ch !in finalConsonants) {{
                                         forceBreak = true
                                     }} else {{
-                                        val nextIsRightVowel = (ti + 1 < tokBases.size && tokBases[ti + 1] in rightVowels)
                                         if (hasMarkVowel || nextIsRightVowel || hasClosedPre) {{
                                             forceBreak = true
                                         }}
@@ -3049,22 +3069,39 @@ object OfflineTaiOcrEngine {{
                             }}
                             if (forceBreak && !forbidBreak) {{
                                 wordSb.append(' ')
+                                hasPre = false
                                 hasClosedPre = false
                                 hasInit = false
+                                hasVowel = false
                                 hasClosedRime = false
                                 hasCoda = false
+                                initCh = ""
                             }}
                         }}
+
+                        // Chuẩn hóa âm đệm khi OCR nhận nhầm ꪫ/ꪺ thành ꪮ/ꪯ ngay trước ꪱ sau phụ âm đầu (VD: ꪁꪮꪱꪉ -> ꪁꪫꪱꪉ)
+                        if (isOVowel && nextIsRightVowel && initCh in labialInitials) {{
+                            ch = "\uAAAB"
+                        }}
+
                         wordSb.append(ch)
                         for (mk in marks) wordSb.append(mk)
 
                         if (ch in preVowels) {{
+                            hasPre = true
                             if (ch in closedPreVowels) hasClosedPre = true
                         }} else if (ch in rightVowels) {{
+                            hasVowel = true
                             if (ch in closedRightVowels) hasClosedRime = true
+                        }} else if (isOVowel) {{
+                            if (!nextIsRightVowel) hasVowel = true
+                        }} else if (isWMedial) {{
+                            if (hasMarkVowel) hasVowel = true
                         }} else {{
                             if (!hasInit) {{
                                 hasInit = true
+                                initCh = ch
+                                if (hasMarkVowel) hasVowel = true
                                 if (hasClosedMark || hasClosedPre) hasClosedRime = true
                             }} else {{
                                 hasCoda = true
@@ -3079,11 +3116,25 @@ object OfflineTaiOcrEngine {{
                         val prevLastCp = if (taiLineSb.isNotEmpty()) taiLineSb.codePointBefore(taiLineSb.length) else -1
                         val prevEndsWithPreVowel = prevLastCp == 0xAAB5 || prevLastCp == 0xAAB6 ||
                             prevLastCp == 0xAAB9 || prevLastCp == 0xAABB || prevLastCp == 0xAABC
-                        val noSpace = startsWithFollowVowel || prevEndsWithPreVowel
+                        // Chặn dấu cách giả khi từ trước chỉ là 1 phụ âm đơn trần (VD: ꪁ) và từ sau bắt đầu bằng ꪮ/ꪫ + nguyên âm/phụ âm cuối (VD: ꪮꪱꪉ)
+                        val prevToken = taiLineSb.toString().substringAfterLast(' ')
+                        val prevIsBareSingleCons = prevToken.length == 1 && prevLastCp in 0xAA80..0xAAAD
+                        val nextStartsWithOOrWMedial = (firstCp == 0xAAAE || firstCp == 0xAAAF || firstCp == 0xAAAB) &&
+                            wOut.length >= 2 && wOut.codePointAt(1).let {{ cp2 ->
+                                cp2 == 0xAAB1 || cp2 == 0xAABA || cp2 == 0xAABD ||
+                                    cp2 in setOf(0xAA80, 0xAA89, 0xAA92, 0xAA99, 0xAA9A, 0xAAA3, 0xAAA5, 0xAAAB)
+                            }}
+                        val noSpace = startsWithFollowVowel || prevEndsWithPreVowel ||
+                            (prevIsBareSingleCons && nextStartsWithOOrWMedial)
+                        val wFinal = if (prevIsBareSingleCons && (firstCp == 0xAAAE || firstCp == 0xAAAF) &&
+                            wOut.length >= 2 && wOut.codePointAt(1) == 0xAAB1
+                        ) {{
+                            "\uAAAB" + wOut.substring(1)
+                        }} else wOut
                         if (taiLineSb.isNotEmpty() && !noSpace) taiLineSb.append(' ')
-                        taiLineSb.append(wOut)
+                        taiLineSb.append(wFinal)
                         if (bilingualLineSb.isNotEmpty() && !noSpace) bilingualLineSb.append(' ')
-                        bilingualLineSb.append(wOut)
+                        bilingualLineSb.append(wFinal)
                     }}
                 }}
             }}

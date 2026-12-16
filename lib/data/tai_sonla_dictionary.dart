@@ -68,6 +68,11 @@ class TaiSonLaDictionary {
   static final Map<String, TaiDictEntry> _byVietCore = {};
   // Chỉ mục gom theo số âm tiết giúp so khớp giọng nói mờ nhanh gấp ~15-20 lần
   static final Map<int, List<TaiDictEntry>> _byWordCount = {};
+  // Chỉ mục âm tiết & cụm từ chữ Thái QĐ 1428 phục vụ tinh chỉnh dấu cách chữ viết tay (Global Viterbi)
+  static final Set<String> _validTaiSyls = {};
+  static final Set<String> _validTaiSylsNoTone = {};
+  static final Set<String> _validTaiSylsSeriesFree = {};
+  static final Set<String> _validTaiPhrases = {};
 
   static List<TaiDictEntry> get entries => _entries;
   static bool get isLoaded => _loaded;
@@ -87,6 +92,10 @@ class TaiSonLaDictionary {
       _byVietNorm.clear();
       _byVietCore.clear();
       _byWordCount.clear();
+      _validTaiSyls.clear();
+      _validTaiSylsNoTone.clear();
+      _validTaiSylsSeriesFree.clear();
+      _validTaiPhrases.clear();
 
       const prefixes = ['con ', 'quả ', 'cây ', 'người ', 'bàn ', 'buổi ', 'ngôi ', 'bông '];
 
@@ -112,6 +121,25 @@ class TaiSonLaDictionary {
         _byRomanBridge.putIfAbsent(rBr, () => entry);
         if (entry.wordCount > 0) {
           _byWordCount.putIfAbsent(entry.wordCount, () => <TaiDictEntry>[]).add(entry);
+        }
+
+        // Nạp chỉ mục âm tiết & cụm chữ Thái QĐ 1428 cho bộ sửa dấu cách viết tay (Viterbi)
+        final taiClean = tai.trim();
+        if (taiClean.isNotEmpty) {
+          final tParts = taiClean.split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+          if (tParts.isNotEmpty && tParts.every(_isPureTaiWord)) {
+            for (final p in tParts) {
+              _validTaiSyls.add(p);
+              final nt = _stripTaiTones(p);
+              _validTaiSylsNoTone.add(nt);
+              _validTaiSylsSeriesFree.add(_foldTaiSeries(nt));
+            }
+            if (tParts.length >= 2) {
+              final joined = tParts.join(' ');
+              _validTaiPhrases.add(joined);
+              _validTaiPhrases.add(_stripTaiTones(joined));
+            }
+          }
         }
 
         // Chỉ mục theo nghĩa tiếng Việt
@@ -363,5 +391,216 @@ class TaiSonLaDictionary {
       'roman': romanParts.join(' ').trim(),
       'viet': vietParts.join(' ').trim(),
     };
+  }
+
+  // ===========================================================================
+  // BỘ TINH CHỈNH DẤU CÁCH CHỮ VIẾT TAY (GLOBAL VITERBI + TỪ ĐIỂN QĐ 1428)
+  // Tự xử lý cả 2 trường hợp viết tay:
+  //   1) Khoảng trống trong từ quá rộng -> tự ghép lại thành từ có nghĩa
+  //   2) Khoảng trống giữa hai từ quá hẹp/dính nhau -> tự tách đúng ranh giới từ
+  // Giữ nguyên 100% ký tự đã nhận diện, chỉ tối ưu vị trí dấu cách.
+  // ===========================================================================
+  static bool _isPureTaiWord(String s) {
+    if (s.isEmpty) return false;
+    for (final cp in s.runes) {
+      if (cp < 0xAA80 || cp > 0xAADF) return false;
+    }
+    return true;
+  }
+
+  static bool _isTaiPreVowel(int cp) =>
+      cp == 0xAAB5 || cp == 0xAAB6 || cp == 0xAAB9 || cp == 0xAABB || cp == 0xAABC;
+
+  static bool _isTaiRightVowel(int cp) =>
+      cp == 0xAAB1 || cp == 0xAABA || cp == 0xAABD;
+
+  static bool _isTaiAboveBelowVowel(int cp) =>
+      cp == 0xAAB0 || cp == 0xAAB2 || cp == 0xAAB3 || cp == 0xAAB4 ||
+      cp == 0xAAB7 || cp == 0xAAB8 || cp == 0xAABE;
+
+  static bool _isTaiTone(int cp) => cp == 0xAABF || cp == 0xAAC1;
+
+  static String _stripTaiTones(String s) {
+    final sb = StringBuffer();
+    for (final cp in s.runes) {
+      if (!_isTaiTone(cp)) sb.writeCharCode(cp);
+    }
+    return sb.toString();
+  }
+
+  /// Gộp cặp tổ thấp/tổ cao (0xAA80..0xAAAF) về cùng mã để nhận diện biến thể âm tiết
+  static String _foldTaiSeries(String s) {
+    final sb = StringBuffer();
+    for (final cp in s.runes) {
+      if (cp >= 0xAA80 && cp <= 0xAAAF) {
+        sb.writeCharCode(cp & ~1);
+      } else {
+        sb.writeCharCode(cp);
+      }
+    }
+    return sb.toString();
+  }
+
+  static bool _isLegalQd1428Candidate(List<String> clusters) {
+    if (clusters.isEmpty || clusters.length > 5) return false;
+    for (int idx = 1; idx < clusters.length; idx++) {
+      if (_isTaiPreVowel(clusters[idx].runes.first)) return false;
+    }
+    final firstCp = clusters.first.runes.first;
+    if (_isTaiRightVowel(firstCp) || _isTaiAboveBelowVowel(firstCp) || _isTaiTone(firstCp)) {
+      return false;
+    }
+    if (_isTaiPreVowel(clusters.last.runes.first)) return false;
+    return true;
+  }
+
+  static bool _isValidQd1428Shape(List<String> clusters) {
+    if (!_isLegalQd1428Candidate(clusters)) return false;
+    bool hasVowel = false;
+    for (int idx = 0; idx < clusters.length; idx++) {
+      for (final cp in clusters[idx].runes) {
+        if (_isTaiPreVowel(cp) || _isTaiRightVowel(cp) || _isTaiAboveBelowVowel(cp)) {
+          hasVowel = true;
+          break;
+        }
+      }
+      if (idx > 0 && clusters[idx].runes.first == 0xAAAE) {
+        hasVowel = true;
+      }
+    }
+    if (clusters.length == 1 && !hasVowel) return false;
+    return true;
+  }
+
+  static String _globalViterbiTaiSpan(List<String> taiTokens) {
+    if (_validTaiSyls.isEmpty) return taiTokens.join(' ');
+    final clusters = <String>[];
+    final hadSpaceBefore = <bool>[];
+    for (int ti = 0; ti < taiTokens.length; ti++) {
+      final tok = taiTokens[ti];
+      bool firstInTok = true;
+      for (final cp in tok.runes) {
+        final ch = String.fromCharCode(cp);
+        if (_isTaiAboveBelowVowel(cp) || _isTaiTone(cp)) {
+          if (clusters.isNotEmpty) {
+            clusters[clusters.length - 1] += ch;
+          } else {
+            clusters.add(ch);
+            hadSpaceBefore.add(ti > 0 && firstInTok);
+            firstInTok = false;
+          }
+        } else {
+          clusters.add(ch);
+          hadSpaceBefore.add(ti > 0 && firstInTok);
+          firstInTok = false;
+        }
+      }
+    }
+
+    final n = clusters.length;
+    if (n <= 1) return taiTokens.join(' ');
+
+    final dpScore = List<double>.filled(n + 1, double.negativeInfinity);
+    final dpWords = List<List<String>?>.filled(n + 1, null);
+    dpScore[0] = 0.0;
+    dpWords[0] = const <String>[];
+
+    for (int i = 1; i <= n; i++) {
+      double bestSc = double.negativeInfinity;
+      List<String>? bestWords;
+      final startJ = (i - 5) > 0 ? (i - 5) : 0;
+      for (int j = startJ; j < i; j++) {
+        if (dpWords[j] == null) continue;
+        final sub = clusters.sublist(j, i);
+        final cand = sub.join();
+        double sc;
+        if (!_isLegalQd1428Candidate(sub)) {
+          if (i - j == 1) {
+            sc = -25.0;
+          } else {
+            continue;
+          }
+        } else {
+          final candNt = _stripTaiTones(cand);
+          if (_validTaiSyls.contains(cand)) {
+            sc = 15.0;
+          } else if (_validTaiSylsNoTone.contains(candNt)) {
+            sc = 10.0;
+          } else if (_validTaiSylsSeriesFree.contains(_foldTaiSeries(candNt))) {
+            sc = 7.0;
+          } else if (_isValidQd1428Shape(sub)) {
+            sc = 1.5;
+          } else {
+            sc = -14.0;
+          }
+          if (sc > 0) {
+            sc += 0.35 * (i - j);
+          }
+        }
+
+        // Ưu tiên mềm theo khoảng trống hình học OCR đo được (từ điển vẫn dễ dàng sửa khi viết tay quá rộng/hẹp)
+        if (j > 0 && hadSpaceBefore[j]) {
+          sc += 2.4;
+        }
+        for (int k = j + 1; k < i; k++) {
+          if (hadSpaceBefore[k]) sc -= 1.2;
+        }
+
+        final prevWords = dpWords[j]!;
+        if (prevWords.isNotEmpty) {
+          final bi = '${prevWords.last} $cand';
+          if (_validTaiPhrases.contains(bi)) {
+            sc += 9.0;
+          } else if (_validTaiPhrases.contains(_stripTaiTones(bi))) {
+            sc += 5.5;
+          }
+        }
+
+        final total = dpScore[j] + sc;
+        if (total > bestSc) {
+          bestSc = total;
+          bestWords = <String>[...prevWords, cand];
+        }
+      }
+      if (bestWords != null) {
+        dpScore[i] = bestSc;
+        dpWords[i] = bestWords;
+      }
+    }
+
+    final res = dpWords[n];
+    return res != null ? res.join(' ') : taiTokens.join(' ');
+  }
+
+  /// Tinh chỉnh dấu cách trên toàn bộ văn bản (hỗ trợ nhiều dòng & song ngữ Thái + Việt)
+  static String refineHandwrittenSpacing(String rawText) {
+    if (rawText.trim().isEmpty || _validTaiSyls.isEmpty) return rawText;
+    final lines = rawText.split('\n');
+    final outLines = <String>[];
+    for (final line in lines) {
+      final tokens = line.trim().split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
+      if (tokens.isEmpty) {
+        outLines.add('');
+        continue;
+      }
+      final out = <String>[];
+      final taiBuf = <String>[];
+      for (final tok in tokens) {
+        if (_isPureTaiWord(tok)) {
+          taiBuf.add(tok);
+        } else {
+          if (taiBuf.isNotEmpty) {
+            out.add(_globalViterbiTaiSpan(taiBuf));
+            taiBuf.clear();
+          }
+          out.add(tok);
+        }
+      }
+      if (taiBuf.isNotEmpty) {
+        out.add(_globalViterbiTaiSpan(taiBuf));
+      }
+      outLines.add(out.join(' '));
+    }
+    return outLines.join('\n').trim();
   }
 }
