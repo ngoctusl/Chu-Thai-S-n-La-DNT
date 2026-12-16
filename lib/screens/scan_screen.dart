@@ -72,7 +72,7 @@ class _ScanScreenState extends State<ScanScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(msg),
-          backgroundColor: ok ? AppTheme.emerald : Colors.orange.shade800,
+          backgroundColor: ok ? const Color(0xFF0E7C66) : Colors.orange.shade800,
         ),
       );
     } catch (e) {
@@ -131,7 +131,7 @@ class _ScanScreenState extends State<ScanScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Đã lưu mẫu #$cnt! Khi đủ 150–300 mẫu bấm "Xuất mẫu" để nạp Colab.'),
-          backgroundColor: AppTheme.emerald,
+          backgroundColor: const Color(0xFF0E7C66),
         ),
       );
     } catch (e) {
@@ -150,7 +150,7 @@ class _ScanScreenState extends State<ScanScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Đã đóng gói $cnt mẫu thành TaiSonLa_OCR_Samples.zip!'),
-          backgroundColor: AppTheme.emerald,
+          backgroundColor: const Color(0xFF0E7C66),
         ),
       );
     } catch (e) {
@@ -333,10 +333,10 @@ class _ScanScreenState extends State<ScanScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           margin: const EdgeInsets.only(bottom: 10),
           decoration: BoxDecoration(
-            color: _onnxLoaded ? AppTheme.emerald.withValues(alpha: 0.08) : Colors.amber.withValues(alpha: 0.10),
+            color: _onnxLoaded ? const Color(0xFF0E7C66).withValues(alpha: 0.08) : Colors.amber.withValues(alpha: 0.10),
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
-              color: _onnxLoaded ? AppTheme.emerald.withValues(alpha: 0.35) : Colors.amber.shade700.withValues(alpha: 0.35),
+              color: _onnxLoaded ? const Color(0xFF0E7C66).withValues(alpha: 0.35) : Colors.amber.shade700.withValues(alpha: 0.35),
             ),
           ),
           child: Wrap(
@@ -351,7 +351,7 @@ class _ScanScreenState extends State<ScanScreen> {
                   Icon(
                     _onnxLoaded ? Icons.auto_awesome_rounded : Icons.memory_rounded,
                     size: 16,
-                    color: _onnxLoaded ? AppTheme.emerald : Colors.amber.shade900,
+                    color: _onnxLoaded ? const Color(0xFF0E7C66) : Colors.amber.shade900,
                   ),
                   const SizedBox(width: 6),
                   Text(
@@ -361,7 +361,7 @@ class _ScanScreenState extends State<ScanScreen> {
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: _onnxLoaded ? AppTheme.emerald : Colors.amber.shade900,
+                      color: _onnxLoaded ? const Color(0xFF0E7C66) : Colors.amber.shade900,
                     ),
                   ),
                 ],
@@ -620,7 +620,7 @@ class _ScanScreenState extends State<ScanScreen> {
                     tooltip: 'Lưu mẫu luyện OCR viết tay',
                     visualDensity: VisualDensity.compact,
                     onPressed: () => _saveTrainingSampleDialog(res),
-                    icon: const Icon(Icons.bookmark_add_outlined, size: 19, color: AppTheme.emerald),
+                    icon: const Icon(Icons.bookmark_add_outlined, size: 19, color: Color(0xFF0E7C66)),
                   ),
                 TextButton.icon(
                   onPressed: () => widget.onSendToTranslator(

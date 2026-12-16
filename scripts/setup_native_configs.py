@@ -213,22 +213,20 @@ def configure_android():
                 'signingConfig = signingConfigs.getByName("debug")\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")',
                 1,
             )
+        if "dependencies {" not in g:
+            g += '\ndependencies {\n}\n'
         if "com.google.mlkit:text-recognition" not in g:
-            if "dependencies {" in g:
-                g = g.replace(
-                    "dependencies {",
-                    'dependencies {\n    implementation("com.google.mlkit:text-recognition:16.0.1")',
-                    1,
-                )
+            g = g.replace(
+                "dependencies {",
+                'dependencies {\n    implementation("com.google.mlkit:text-recognition:16.0.1")',
+                1,
+            )
         if "com.microsoft.onnxruntime:onnxruntime-android" not in g:
-            if "dependencies {" in g:
-                g = g.replace(
-                    "dependencies {",
-                    'dependencies {\n    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")',
-                    1,
-                )
-            else:
-                g += '\ndependencies {\n    implementation("com.google.mlkit:text-recognition:16.0.1")\n}\n'
+            g = g.replace(
+                "dependencies {",
+                'dependencies {\n    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")',
+                1,
+            )
         kts_path.write_text(g, encoding="utf-8")
         print(f"[OK] Patched {kts_path}")
 
@@ -829,7 +827,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode=53")
+            appendLine("versionCode=55")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -3202,7 +3200,7 @@ object OfflineTaiOcrEngine {{
             for (i in 0 until arr.length()) {{
                 val t = arr.getJSONObject(i).optString("t", "").trim()
                 if (t.isEmpty()) continue
-                for (tok in t.split(Regex("\\s+"))) {{
+                for (tok in t.split(Regex("\\\\s+"))) {{
                     if (tok.isNotEmpty()) {{
                         exact.add(tok)
                         noTone.add(tok.replace("\uAABF", "").replace("\uAAC1", ""))
@@ -3397,7 +3395,7 @@ object OfflineTaiOcrEngine {{
             val lastTok = it.key.substringAfterLast(' ')
             logSumExp(it.value.first, it.value.second) + scoreTaiWord(lastTok)
         }}
-        val text = best?.key?.trim()?.replace(Regex("\\s+"), " ") ?: ""
+        val text = best?.key?.trim()?.replace(Regex("\\\\s+"), " ") ?: ""
         return Pair(text, if (text.isNotEmpty()) 0.92f else 0f)
     }}
 
@@ -3578,9 +3576,9 @@ object OfflineTaiOcrEngine {{
                 }}
                 val avgOnnx = ((onnxConfSum / onnxLines.size) * 100f).toInt().coerceIn(50, 99)
                 return mapOf(
-                    "taiScript" to onnxLines.joinToString("\n"),
+                    "taiScript" to onnxLines.joinToString("\\n"),
                     "vietnameseDetected" to onnxViet.joinToString(" "),
-                    "bilingualScript" to onnxBilingual.joinToString("\n"),
+                    "bilingualScript" to onnxBilingual.joinToString("\\n"),
                     "numbersDetected" to "",
                     "glyphCount" to onnxGlyphs,
                     "lineCount" to onnxLines.size,
