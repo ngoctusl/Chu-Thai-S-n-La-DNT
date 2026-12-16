@@ -180,7 +180,39 @@ class TaiTransliterator {
   }
 
   /// Dịch chiều 2 (Dịch ngược): Tiếng Việt → Chữ Thái cổ Sơn La (Sơn La Offline)
-  static OfflineTranslationResult translateVietnameseToTaiOffline(String vietInput) {
+  static const Set<String> _vnSurnames = {
+    'lò', 'cầm', 'quàng', 'lường', 'tòng', 'vì', 'lù', 'điêu', 'bạc', 'đèo',
+    'nguyễn', 'trần', 'lê', 'phạm', 'hoàng', 'huỳnh', 'phan', 'vũ', 'võ',
+    'đặng', 'bùi', 'đỗ', 'hồ', 'ngô', 'dương', 'lý', 'đào', 'đinh', 'đoàn',
+    'tạ', 'trịnh', 'mai', 'chu', 'lương', 'hà', 'tô', 'vương', 'phùng',
+    'trương', 'vàng', 'sùng', 'giàng', 'thào', 'hạng', 'lầu', 'mùa', 'châu',
+    'nông', 'vi', 'hứa', 'la', 'triệu', 'bàn', 'đàm', 'phương', 'nghiêm',
+  };
+
+  static const Set<String> _vnMiddleNames = {
+    'văn', 'thị', 'ngọc', 'minh', 'quốc', 'đức', 'hoàng', 'thanh', 'anh',
+    'thu', 'thúy', 'kim', 'hồng', 'xuân', 'hải', 'trung', 'tiến', 'duy',
+    'tuấn', 'quang', 'khánh', 'bảo', 'gia', 'phương', 'khắc', 'đình', 'hữu',
+    'công', 'thế', 'mạnh', 'tấn', 'viết', 'trọng', 'bá', 'đăng', 'nhật',
+    'thảo', 'linh', 'hương', 'lan', 'mai', 'nguyệt', 'phúc', 'như', 'mỹ',
+    'yến', 'huyền', 'tuệ', 'nhã', 'khải', 'tùng', 'chí', 'huy', 'bích',
+    'diệu', 'kiều', 'tuyết', 'phạm', 'nguyễn', 'trần', 'lê', 'vũ',
+  };
+
+  static bool _looksLikePersonName(List<String> words) {
+    if (words.length < 2 || words.length > 5) return false;
+    final first = words[0].toLowerCase();
+    if (!_vnSurnames.contains(first)) return false;
+    if (words.length >= 3 && _vnMiddleNames.contains(words[1].toLowerCase())) {
+      return true;
+    }
+    return false;
+  }
+
+  static OfflineTranslationResult translateVietnameseToTaiOffline(
+    String vietInput, {
+    bool phoneticNameMode = false,
+  }) {
     final trimmed = vietInput.trim();
     if (trimmed.isEmpty) {
       return const OfflineTranslationResult(
@@ -202,6 +234,34 @@ class TaiTransliterator {
     final taiOut = <String>[];
     final romanOut = <String>[];
     final breakdown = <SyllableAnalysis>[];
+
+    final bool usePhoneticOnly = phoneticNameMode || _looksLikePersonName(cleanedWords);
+    if (usePhoneticOnly) {
+      for (final w in cleanedWords) {
+        final taiWord = _convertSingleRomanSyllable(w);
+        final spell = spellOutText(taiWord);
+        taiOut.add(taiWord);
+        romanOut.add(w);
+        breakdown.add(SyllableAnalysis(
+          tai: taiWord,
+          roman: w,
+          series: 'Phiên âm tên riêng',
+          toneDesc: 'Chuyển âm trực tiếp theo QĐ 1428',
+          spelling: spell,
+          vietGloss: w,
+        ));
+      }
+      final taiFull = taiOut.join(' ');
+      final romanFull = romanOut.join(' ');
+      final spellFull = breakdown.where((b) => b.spelling.isNotEmpty).map((b) => b.spelling).join(' • ');
+      return OfflineTranslationResult(
+        taiScript: taiFull,
+        transliteration: romanFull,
+        spellingGuide: spellFull,
+        vietnamese: trimmed,
+        breakdown: breakdown,
+      );
+    }
 
     int i = 0;
     while (i < cleanedWords.length) {
@@ -940,6 +1000,8 @@ class TaiTransliterator {
       'ngh': ['\uAA88', '\uAA89'],
       'kh': ['\uAA82', '\uAA83'],
       'ng': ['\uAA88', '\uAA89'],
+      'gh': ['\uAA86', '\uAA87'],
+      'gi': ['\uAAA4', '\uAAA5'],
       'ch': ['\uAA8A', '\uAA8B'],
       'nh': ['\uAA90', '\uAA91'],
       'th': ['\uAA96', '\uAA97'],
@@ -966,11 +1028,32 @@ class TaiTransliterator {
     };
 
     String? matchedOnsetKey;
-    for (final key in onsetMap.keys) {
-      if (s.startsWith(key)) {
-        matchedOnsetKey = key;
-        s = s.substring(key.length);
-        break;
+    if (s.startsWith('gi')) {
+      matchedOnsetKey = 'gi';
+      final rest = s.substring(2);
+      // Nếu sau 'gi' không có nguyên âm khác (VD: gì, gìn, giết) thì giữ lại 'i' làm nguyên âm chính;
+      // ngược lại (VD: giang, gia, giàu, giáp, giờ) thì 'gi' là phụ âm đầu hoàn chỉnh.
+      final startsWithVowel = rest.isNotEmpty && 'aăâeêoôơuư'.contains(rest[0]);
+      s = startsWithVowel ? rest : 'i$rest';
+    } else {
+      for (final key in onsetMap.keys) {
+        if (s.startsWith(key)) {
+          matchedOnsetKey = key;
+          s = s.substring(key.length);
+          break;
+        }
+      }
+    }
+
+    // Xử lý âm đệm tròn môi (-w- viết bằng ꪫ) cho oa, oă, oe, uy, uê, uâ, uơ (VD: hoa, hoàng, xuân, tuấn, nguyễn)
+    String medialGlide = '';
+    if (matchedOnsetKey != 'qu') {
+      if (s.length >= 2 && s.startsWith('o') && 'aăe'.contains(s[1])) {
+        medialGlide = '\uAAAB';
+        s = s.substring(1);
+      } else if (s.length >= 2 && s.startsWith('u') && 'yêâơ'.contains(s[1])) {
+        medialGlide = '\uAAAB';
+        s = s.substring(1);
       }
     }
 
@@ -984,10 +1067,10 @@ class TaiTransliterator {
     } else if (s.endsWith('ch')) {
       finalTai = '\uAA80';
       s = s.substring(0, s.length - 2);
-    } else if (s.endsWith('n') && s != 'ăn') {
+    } else if (s.endsWith('n') && s != 'ăn' && s != 'ân') {
       finalTai = '\uAA99';
       s = s.substring(0, s.length - 1);
-    } else if (s.endsWith('m') && s != 'ăm') {
+    } else if (s.endsWith('m') && s != 'ăm' && s != 'âm') {
       finalTai = '\uAAA3';
       s = s.substring(0, s.length - 1);
     } else if (s.endsWith('p')) {
@@ -1005,7 +1088,7 @@ class TaiTransliterator {
     } else if (s.endsWith('o') && s.length > 1) {
       finalTai = '\uAAAB';
       s = s.substring(0, s.length - 1);
-    } else if (s.endsWith('u') && s.length > 1 && s != 'au' && s != 'ua' && s != 'uô') {
+    } else if (s.endsWith('u') && s.length > 1 && s != 'au' && s != 'âu' && s != 'ua' && s != 'uô') {
       finalTai = '\uAAAB';
       s = s.substring(0, s.length - 1);
     }
@@ -1041,18 +1124,22 @@ class TaiTransliterator {
       }
     }
 
-    final String initialTai = matchedOnsetKey != null
+    final String baseInitial = matchedOnsetKey != null
         ? (useHigh ? onsetMap[matchedOnsetKey]![1] : onsetMap[matchedOnsetKey]![0])
         : (useHigh ? '\uAAAF' : '\uAAAE');
+    final String initialTai = '$baseInitial$medialGlide';
 
     switch (s) {
       case 'a':
         return '$initialTai$toneTai\uAAB1$finalTai';
       case 'ăn':
+      case 'ân':
         return '$initialTai$toneTai\uAABD';
       case 'ăm':
+      case 'âm':
         return '$initialTai$toneTai\uAABE';
       case 'ă':
+      case 'â':
         return '$initialTai$toneTai\uAAB0$finalTai';
       case 'e':
         return '\uAAB5$initialTai$toneTai$finalTai';
@@ -1083,10 +1170,12 @@ class TaiTransliterator {
       case 'ươ':
         return '\uAAB9$initialTai$toneTai$finalTai';
       case 'ay':
+      case 'ây':
         return '\uAABC$initialTai$toneTai';
       case 'aư':
         return '\uAABB$initialTai$toneTai';
       case 'au':
+      case 'âu':
         return '\uAAB9$initialTai$toneTai\uAAB1';
       default:
         return '$initialTai$toneTai$finalTai';

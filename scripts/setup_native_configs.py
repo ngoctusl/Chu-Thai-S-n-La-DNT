@@ -767,7 +767,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode=47")
+            appendLine("versionCode=48")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)

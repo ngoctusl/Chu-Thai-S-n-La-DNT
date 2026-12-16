@@ -27,7 +27,8 @@ class TypeTranslateScreen extends StatefulWidget {
 class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
   final TextEditingController _controller = TextEditingController();
   bool _isVietToTai = false; // false: Thái -> Việt | true: Việt -> Thái (dịch ngược)
-  bool _ancientNoTone = false; // true: Chữ Thái cổ (không dấu thanh)
+  bool _ancientNoTone = false;
+  bool _phoneticNameMode = false; // true: Chữ Thái cổ (không dấu thanh)
   bool _showTaiKeyboard = true;
   bool _isTranslatingAi = false;
   bool _isListeningVoice = false;
@@ -212,7 +213,7 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
   @override
   Widget build(BuildContext context) {
     final OfflineTranslationResult result = _isVietToTai
-        ? TaiTransliterator.translateVietnameseToTaiOffline(_controller.text)
+        ? TaiTransliterator.translateVietnameseToTaiOffline(_controller.text, phoneticNameMode: _phoneticNameMode)
         : TaiTransliterator.translateOffline(_controller.text);
     final samples = _isVietToTai ? _vietSamples : _taiSamples;
 
@@ -427,7 +428,9 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
                             ),
                           ],
                         ),
-                        Row(
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
                           children: [
                             FilterChip(
                               label: Text(
@@ -438,6 +441,16 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
                               onSelected: (v) => setState(() => _ancientNoTone = v),
                               visualDensity: VisualDensity.compact,
                             ),
+                            if (_isVietToTai)
+                              FilterChip(
+                                label: const Text(
+                                  'Viết tên / Phiên âm',
+                                  style: TextStyle(fontSize: 11.5),
+                                ),
+                                selected: _phoneticNameMode,
+                                onSelected: (v) => setState(() => _phoneticNameMode = v),
+                                visualDensity: VisualDensity.compact,
+                              ),
                           ],
                         ),
                         const SizedBox(height: 4),
