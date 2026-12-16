@@ -100,6 +100,15 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     if (mounted) setState(() => _deviceInfo = info);
   }
 
+  Future<void> _refreshAutoInstallPerms() async {
+    final perms = await NativeBridgeService.getAutoInstallPermissions();
+    if (!mounted) return;
+    setState(() {
+      _hasAllFilesPerm = perms['allFiles'] == true;
+      _hasAccessibilityPerm = perms['accessibility'] == true;
+    });
+  }
+
   Future<void> _refreshSystemFontStatus() async {
     if (mounted) setState(() => _checkingSysFont = true);
     final st = await NativeBridgeService.checkSystemFontStatus();
