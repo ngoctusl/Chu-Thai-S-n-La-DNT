@@ -908,11 +908,12 @@ class TaiTransliterator {
     final words = input.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
     final out = <String>[];
     for (final w in words) {
-      final norm = _normalizeLatin(w);
-      final exactHit = TaiSonLaDictionary.lookupRomanExact(norm) ?? TaiSonLaDictionary.lookupRomanPhonetic(TaiSonLaDictionary.normalizePhonetic(norm));
-      final exact = exactHit != null ? [exactHit] : const <TaiDictEntry>[];
-      if (exact.isNotEmpty) {
-        out.add(exact.first.tai);
+      final lower = w.toLowerCase().trim();
+      // Chỉ tra từ điển khi khớp CHÍNH XÁC CÓ DẤU THANH; tuyệt đối không xóa dấu thanh
+      // để tránh ghép nhầm dấu (VD: 'tú' bị ghép nhầm thành 'tụ' ꪕꪴ꫁).
+      final exactHit = TaiSonLaDictionary.lookupRomanExact(lower);
+      if (exactHit != null) {
+        out.add(exactHit.tai);
         continue;
       }
       out.add(_convertSingleRomanSyllable(w));

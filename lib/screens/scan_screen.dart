@@ -394,6 +394,26 @@ class _ScanScreenState extends State<ScanScreen> {
                 ),
                 const SizedBox(width: 4),
                 if (res.taiScript.isNotEmpty)
+                  TextButton.icon(
+                    onPressed: () => TaiImageCardExporter.copyImageDirectly(
+                      context,
+                      taiText: res.taiScript,
+                      fontFamily: widget.settings.taiFontFamily,
+                      readingText: res.transliteration,
+                      meaningText: res.vietnameseTranslation,
+                    ),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: const Icon(Icons.image_outlined, size: 17, color: AppTheme.primaryIndigo),
+                    label: const Text(
+                      'Copy ảnh',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
+                    ),
+                  ),
+                if (res.taiScript.isNotEmpty)
                   IconButton(
                     tooltip: 'Xuất ảnh PNG chữ Thái gửi Zalo',
                     visualDensity: VisualDensity.compact,

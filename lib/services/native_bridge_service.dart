@@ -251,6 +251,19 @@ class NativeBridgeService {
   }
 
   /// Lưu ảnh PNG chữ Thái vào Thư viện ảnh (Pictures/ChuThaiSonLa)
+  /// Sao chép trực tiếp ảnh PNG chữ Thái vào bộ nhớ tạm Android (dán thẳng vào Zalo/Messenger)
+  static Future<String> copyImageToClipboard(Uint8List imageBytes, String fileName) async {
+    try {
+      final res = await _channel.invokeMethod<String>('copyImageToClipboard', {
+        'imageBytes': imageBytes,
+        'fileName': fileName,
+      });
+      return res ?? 'Đã sao chép ảnh chữ Thái vào bộ nhớ tạm!';
+    } catch (e) {
+      throw Exception('Không thể sao chép ảnh: $e');
+    }
+  }
+
   static Future<String> saveImageToGallery(Uint8List imageBytes, String fileName) async {
     try {
       final res = await _channel.invokeMethod<String>('saveImageToGallery', {

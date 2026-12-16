@@ -7,6 +7,7 @@ import '../services/storage_service.dart';
 import '../services/tai_speech_service.dart';
 import '../services/tai_transliterator.dart';
 import '../theme/app_theme.dart';
+import '../widgets/tai_image_card_exporter.dart';
 
 class DictionaryScreen extends StatefulWidget {
   final AppSettings settings;
@@ -531,6 +532,19 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                                     );
                                   },
                                 ),
+                                IconButton(
+                                  tooltip: 'Copy ảnh chữ Thái dán Zalo/Messenger',
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                                  icon: const Icon(Icons.image_outlined, color: AppTheme.primaryIndigo, size: 19),
+                                  onPressed: () => TaiImageCardExporter.copyImageDirectly(
+                                    context,
+                                    taiText: tai,
+                                    fontFamily: 'TaiSonLaQD1428',
+                                    readingText: roman,
+                                    meaningText: viet,
+                                  ),
+                                ),
                                 if (isCustom)
                                   IconButton(
                                     tooltip: 'Xóa từ tự thêm',
@@ -687,13 +701,13 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                   Expanded(
                     child: OutlinedButton.icon(
                       onPressed: () => TaiSpeechService.speakTaiReading(roman, slow: true),
-                      icon: const Icon(Icons.volume_up_rounded, size: 18),
-                      label: const Text('Nghe đọc'),
+                      icon: const Icon(Icons.volume_up_rounded, size: 17),
+                      label: const Text('Đọc', style: TextStyle(fontSize: 12.5)),
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
                   Expanded(
-                    child: FilledButton.icon(
+                    child: OutlinedButton.icon(
                       onPressed: () {
                         Clipboard.setData(ClipboardData(text: tai));
                         Navigator.of(ctx).pop();
@@ -704,8 +718,25 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                           ),
                         );
                       },
-                      icon: const Icon(Icons.copy_rounded, size: 18),
-                      label: const Text('Sao chép'),
+                      icon: const Icon(Icons.copy_rounded, size: 17),
+                      label: const Text('Copy chữ', style: TextStyle(fontSize: 12.5)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () {
+                        Navigator.of(ctx).pop();
+                        TaiImageCardExporter.copyImageDirectly(
+                          context,
+                          taiText: tai,
+                          fontFamily: 'TaiSonLaQD1428',
+                          readingText: roman,
+                          meaningText: viet,
+                        );
+                      },
+                      icon: const Icon(Icons.image_outlined, size: 17),
+                      label: const Text('Copy ảnh', style: TextStyle(fontSize: 12.5)),
                     ),
                   ),
                 ],

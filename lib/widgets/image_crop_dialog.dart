@@ -5,10 +5,11 @@ import 'package:flutter/material.dart';
 import '../services/native_bridge_service.dart';
 import '../theme/app_theme.dart';
 
-/// Hộp thoại tự động tìm vùng chữ / trang giấy kiểu CamScanner:
-/// - Tự động khoanh vùng chữ (hoặc 4 góc trang giấy), bỏ nền bàn & lề thừa
-/// - Kéo 4 góc tự do + 4 điểm giữa cạnh + kính lúp phóng to 2.5x có tâm ngắm
-/// - Duỗi thẳng phối cảnh + tự động xóa ô ly vở & tăng nét chữ hoàn toàn tự động
+/// Hộp thoại tự động tìm vùng chữ / trang giấy kiểu CamScanner (v1.0.45):
+/// - Tự động chuẩn hóa EXIF, tách nền bàn, gom đa đoạn chữ (không cắt mất dòng cách xa)
+/// - Kéo 4 góc tự do + 4 điểm giữa cạnh + kéo trực tiếp bên trong để di chuyển cả khung
+/// - Chống lộn/chéo góc tự động + kính lúp phóng to 2.5x cho cả kéo góc lẫn kéo cạnh
+/// - Nới rộng / thu gọn nhanh ±3%, bật/tắt làm sáng phẳng nền giấy không mất nét mảnh
 class ImageCropRotateDialog extends StatefulWidget {
   final Uint8List imageBytes;
 
@@ -31,16 +32,18 @@ class _ImageCropRotateDialogState extends State<ImageCropRotateDialog> {
   int _quarterTurns = 0;
   // 4 góc chuẩn hóa [0..1]: TL, TR, BR, BL
   List<Offset> _corners = const [
-    Offset(0.06, 0.08),
-    Offset(0.94, 0.08),
-    Offset(0.94, 0.92),
-    Offset(0.06, 0.92),
+    Offset(0.05, 0.06),
+    Offset(0.95, 0.06),
+    Offset(0.95, 0.94),
+    Offset(0.05, 0.94),
   ];
   bool _detecting = false;
   bool _processing = false;
+  bool _enhancePaper = true;
   String _activeMode = 'text'; // 'text' | 'page' | 'full'
-  int? _draggingCorner; // 0..3 khi đang kéo góc -> hiện kính lúp 2.5x kiểu CamScanner
-  String _statusHint = 'Đang tự động khoanh vùng chữ...';
+  int? _draggingCorner; // 0..3 khi kéo góc
+  int? _draggingEdge; // 0..3 khi kéo điểm giữa cạnh
+  String _statusHint = 'Đang tự động tách nền & khoanh vùng chữ...';
 
   @override
   void initState() {
@@ -63,7 +66,7 @@ class _ImageCropRotateDialogState extends State<ImageCropRotateDialog> {
       _activeMode = mode;
       _statusHint = mode == 'page'
           ? 'Đang tự động tìm 4 góc trang giấy...'
-          : 'Đang tự động tìm & bám sát vùng có chữ...';
+          : 'Đang tự động tách nền & bám sát toàn bộ vùng chữ...';
     });
     try {
       final pts = await NativeBridgeService.detectTextQuad(
@@ -72,15 +75,18 @@ class _ImageCropRotateDialogState extends State<ImageCropRotateDialog> {
         mode: mode,
       );
       if (mounted && pts.length == 8) {
+        final next = [
+          Offset(pts[0].clamp(0.0, 1.0), pts[1].clamp(0.0, 1.0)),
+          Offset(pts[2].clamp(0.0, 1.0), pts[3].clamp(0.0, 1.0)),
+          Offset(pts[4].clamp(0.0, 1.0), pts[5].clamp(0.0, 1.0)),
+          Offset(pts[6].clamp(0.0, 1.0), pts[7].clamp(0.0, 1.0)),
+        ];
         setState(() {
-          _corners = [
-            Offset(pts[0].clamp(0.0, 1.0), pts[1].clamp(0.0, 1.0)),
-            Offset(pts[2].clamp(0.0, 1.0), pts[3].clamp(0.0, 1.0)),
-            Offset(pts[4].clamp(0.0, 1.0), pts[5].clamp(0.0, 1.0)),
-            Offset(pts[6].clamp(0.0, 1.0), pts[7].clamp(0.0, 1.0)),
-          ];
+          if (_isValidConvexQuad(next)) {
+            _corners = next;
+          }
           _statusHint = mode == 'page'
-              ? 'Đã tự bắt 4 góc trang giấy — giữ góc vàng để hiện kính lúp chỉnh nét'
+              ? 'Đã tự bắt 4 góc trang giấy — kéo góc/cạnh hoặc kéo giữa khung để căn thêm'
               : 'Đã tự bám sát vùng chữ — kéo góc/cạnh nếu cần chỉnh thêm rồi bấm Quét ngay';
         });
       }
@@ -92,6 +98,63 @@ class _ImageCropRotateDialogState extends State<ImageCropRotateDialog> {
       }
     } finally {
       if (mounted) setState(() => _detecting = false);
+    }
+  }
+
+  /// Kiểm tra tứ giác lồi hợp lệ, không bị chéo góc hoặc quá nhỏ
+  bool _isValidConvexQuad(List<Offset> pts) {
+    if (pts.length != 4) return false;
+    int sign = 0;
+    double area2 = 0;
+    for (int i = 0; i < 4; i++) {
+      final a = pts[i];
+      final b = pts[(i + 1) % 4];
+      final c = pts[(i + 2) % 4];
+      final cross = (b.dx - a.dx) * (c.dy - b.dy) - (b.dy - a.dy) * (c.dx - b.dx);
+      if (cross.abs() < 1e-4) return false;
+      final s = cross > 0 ? 1 : -1;
+      if (sign == 0) {
+        sign = s;
+      } else if (sign != s) {
+        return false;
+      }
+      area2 += (a.dx * b.dy - b.dx * a.dy);
+    }
+    return area2.abs() * 0.5 >= 0.004;
+  }
+
+  /// Kiểm tra điểm chạm (chuẩn hóa) có nằm bên trong tứ giác hiện tại không
+  bool _isPointInsideQuad(Offset p) {
+    int sign = 0;
+    for (int i = 0; i < 4; i++) {
+      final a = _corners[i];
+      final b = _corners[(i + 1) % 4];
+      final cross = (b.dx - a.dx) * (p.dy - a.dy) - (b.dy - a.dy) * (p.dx - a.dx);
+      if (cross.abs() < 1e-6) continue;
+      final s = cross > 0 ? 1 : -1;
+      if (sign == 0) {
+        sign = s;
+      } else if (sign != s) {
+        return false;
+      }
+    }
+    return sign != 0;
+  }
+
+  void _nudgePadding(double delta) {
+    final cx = (_corners[0].dx + _corners[1].dx + _corners[2].dx + _corners[3].dx) * 0.25;
+    final cy = (_corners[0].dy + _corners[1].dy + _corners[2].dy + _corners[3].dy) * 0.25;
+    final scale = 1.0 + delta;
+    final next = _corners
+        .map(
+          (p) => Offset(
+            (cx + (p.dx - cx) * scale).clamp(0.0, 1.0),
+            (cy + (p.dy - cy) * scale).clamp(0.0, 1.0),
+          ),
+        )
+        .toList();
+    if (_isValidConvexQuad(next)) {
+      setState(() => _corners = next);
     }
   }
 
@@ -109,12 +172,11 @@ class _ImageCropRotateDialogState extends State<ImageCropRotateDialog> {
         _corners[3].dx,
         _corners[3].dy,
       ];
-      // Luôn tự động duỗi phối cảnh + tự xóa ô ly vở + tăng nét chữ tối ưu
       final warped = await NativeBridgeService.warpAndEnhanceDocument(
         widget.imageBytes,
         flatCorners,
         quarterTurns: _quarterTurns,
-        enhance: true,
+        enhance: _enhancePaper,
       );
       if (mounted) Navigator.of(context).pop(warped);
     } catch (_) {
@@ -132,7 +194,9 @@ class _ImageCropRotateDialogState extends State<ImageCropRotateDialog> {
       (next[index].dx + dx).clamp(0.0, 1.0),
       (next[index].dy + dy).clamp(0.0, 1.0),
     );
-    setState(() => _corners = next);
+    if (_isValidConvexQuad(next)) {
+      setState(() => _corners = next);
+    }
   }
 
   void _dragEdge(int edgeIdx, Offset delta, Size boxSize) {
@@ -149,7 +213,39 @@ class _ImageCropRotateDialogState extends State<ImageCropRotateDialog> {
       (next[b].dx + dx).clamp(0.0, 1.0),
       (next[b].dy + dy).clamp(0.0, 1.0),
     );
-    setState(() => _corners = next);
+    if (_isValidConvexQuad(next)) {
+      setState(() => _corners = next);
+    }
+  }
+
+  void _dragWholeQuad(Offset delta, Size boxSize) {
+    double dx = delta.dx / boxSize.width;
+    double dy = delta.dy / boxSize.height;
+    double minX = 1.0, maxX = 0.0, minY = 1.0, maxY = 0.0;
+    for (final p in _corners) {
+      if (p.dx < minX) minX = p.dx;
+      if (p.dx > maxX) maxX = p.dx;
+      if (p.dy < minY) minY = p.dy;
+      if (p.dy > maxY) maxY = p.dy;
+    }
+    dx = dx.clamp(-minX, 1.0 - maxX);
+    dy = dy.clamp(-minY, 1.0 - maxY);
+    if (dx.abs() < 1e-5 && dy.abs() < 1e-5) return;
+    setState(() {
+      _corners = _corners.map((p) => Offset(p.dx + dx, p.dy + dy)).toList();
+    });
+  }
+
+  Offset? _currentLoupeFocus() {
+    if (_draggingCorner != null) {
+      return _corners[_draggingCorner!];
+    }
+    if (_draggingEdge != null) {
+      final a = _corners[_draggingEdge!];
+      final b = _corners[(_draggingEdge! + 1) % 4];
+      return Offset((a.dx + b.dx) * 0.5, (a.dy + b.dy) * 0.5);
+    }
+    return null;
   }
 
   @override
@@ -222,9 +318,9 @@ class _ImageCropRotateDialogState extends State<ImageCropRotateDialog> {
                               .map((p) => Offset(p.dx * dispW, p.dy * dispH))
                               .toList();
 
-                          // Kính lúp phóng to 2.5x đặt ở góc đối diện ngón tay đang kéo
-                          final dragIdx = _draggingCorner;
-                          final showLoupeRight = dragIdx != null && _corners[dragIdx].dx < 0.5;
+                          // Kính lúp phóng to 2.5x cho cả kéo góc lẫn kéo cạnh
+                          final loupeFocus = _currentLoupeFocus();
+                          final showLoupeRight = loupeFocus != null && loupeFocus.dx < 0.5;
 
                           return SizedBox(
                             width: dispW,
@@ -238,21 +334,32 @@ class _ImageCropRotateDialogState extends State<ImageCropRotateDialog> {
                                     child: Image.memory(widget.imageBytes, fit: BoxFit.fill),
                                   ),
                                 ),
+                                // Cho phép kéo trực tiếp bên trong vùng khung để dịch chuyển toàn bộ khung cắt
                                 Positioned.fill(
-                                  child: IgnorePointer(
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.translucent,
+                                    onPanUpdate: (d) {
+                                      final normPos = Offset(
+                                        (d.localPosition.dx / dispW).clamp(0.0, 1.0),
+                                        (d.localPosition.dy / dispH).clamp(0.0, 1.0),
+                                      );
+                                      if (_isPointInsideQuad(normPos)) {
+                                        _dragWholeQuad(d.delta, boxSize);
+                                      }
+                                    },
                                     child: CustomPaint(
                                       painter: _QuadOverlayPainter(ptsPx),
                                     ),
                                   ),
                                 ),
-                                // 4 điểm giữa cạnh (kéo cả cạnh giống CamScanner)
+                                // 4 điểm giữa cạnh (kéo cả cạnh + hiện kính lúp)
                                 for (int e = 0; e < 4; e++)
                                   _edgeHandle(ptsPx[e], ptsPx[(e + 1) % 4], e, boxSize),
                                 // 4 góc co phối cảnh tự do
                                 for (int i = 0; i < 4; i++)
                                   _cornerHandle(ptsPx[i], i, boxSize),
-                                // Kính lúp phóng to 2.5x khi kéo góc
-                                if (dragIdx != null)
+                                // Kính lúp phóng to 2.5x khi kéo góc hoặc cạnh
+                                if (loupeFocus != null)
                                   Positioned(
                                     top: 8,
                                     left: showLoupeRight ? null : 8,
@@ -273,7 +380,7 @@ class _ImageCropRotateDialogState extends State<ImageCropRotateDialog> {
                                             painter: _MagnifierLoupePainter(
                                               image: img,
                                               quarterTurns: _quarterTurns,
-                                              normFocus: _corners[dragIdx],
+                                              normFocus: loupeFocus,
                                             ),
                                           ),
                                         ),
@@ -313,6 +420,63 @@ class _ImageCropRotateDialogState extends State<ImageCropRotateDialog> {
                       }),
                     ],
                   ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      _miniActionBtn(
+                        icon: Icons.unfold_less_rounded,
+                        label: 'Thu gọn',
+                        onTap: (_processing || _detecting) ? null : () => _nudgePadding(-0.04),
+                      ),
+                      const SizedBox(width: 6),
+                      _miniActionBtn(
+                        icon: Icons.unfold_more_rounded,
+                        label: 'Nới lề',
+                        onTap: (_processing || _detecting) ? null : () => _nudgePadding(0.04),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: InkWell(
+                          onTap: _processing ? null : () => setState(() => _enhancePaper = !_enhancePaper),
+                          borderRadius: BorderRadius.circular(8),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: _enhancePaper
+                                  ? const Color(0xFF1E3A2F)
+                                  : Colors.white.withAlpha(14),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: _enhancePaper ? const Color(0xFF4ADE80) : Colors.white24,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  _enhancePaper ? Icons.auto_awesome : Icons.image_outlined,
+                                  size: 14,
+                                  color: _enhancePaper ? const Color(0xFF4ADE80) : Colors.white70,
+                                ),
+                                const SizedBox(width: 5),
+                                Flexible(
+                                  child: Text(
+                                    _enhancePaper ? 'Làm sáng giấy: Bật' : 'Giữ ảnh gốc',
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: _enhancePaper ? const Color(0xFF4ADE80) : Colors.white70,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 8),
                   Row(
                     children: [
@@ -344,6 +508,33 @@ class _ImageCropRotateDialogState extends State<ImageCropRotateDialog> {
                 ],
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _miniActionBtn({
+    required IconData icon,
+    required String label,
+    required VoidCallback? onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+        decoration: BoxDecoration(
+          color: Colors.white.withAlpha(14),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: Colors.white24),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: Colors.white70),
+            const SizedBox(width: 4),
+            Text(label, style: const TextStyle(fontSize: 11, color: Colors.white70)),
           ],
         ),
       ),
@@ -387,7 +578,10 @@ class _ImageCropRotateDialogState extends State<ImageCropRotateDialog> {
       left: center.dx - 22,
       top: center.dy - 22,
       child: GestureDetector(
-        onPanStart: (_) => setState(() => _draggingCorner = index),
+        onPanStart: (_) => setState(() {
+          _draggingCorner = index;
+          _draggingEdge = null;
+        }),
         onPanUpdate: (d) => _dragCorner(index, d.delta, boxSize),
         onPanEnd: (_) => setState(() => _draggingCorner = null),
         onPanCancel: () => setState(() => _draggingCorner = null),
@@ -416,23 +610,30 @@ class _ImageCropRotateDialogState extends State<ImageCropRotateDialog> {
   Widget _edgeHandle(Offset a, Offset b, int edgeIdx, Size boxSize) {
     final mid = Offset((a.dx + b.dx) * 0.5, (a.dy + b.dy) * 0.5);
     final angle = math.atan2(b.dy - a.dy, b.dx - a.dx);
+    final isDragging = _draggingEdge == edgeIdx;
     return Positioned(
-      left: mid.dx - 16,
-      top: mid.dy - 16,
+      left: mid.dx - 18,
+      top: mid.dy - 18,
       child: GestureDetector(
+        onPanStart: (_) => setState(() {
+          _draggingEdge = edgeIdx;
+          _draggingCorner = null;
+        }),
         onPanUpdate: (d) => _dragEdge(edgeIdx, d.delta, boxSize),
+        onPanEnd: (_) => setState(() => _draggingEdge = null),
+        onPanCancel: () => setState(() => _draggingEdge = null),
         child: Container(
-          width: 32,
-          height: 32,
+          width: 36,
+          height: 36,
           alignment: Alignment.center,
           color: Colors.transparent,
           child: Transform.rotate(
             angle: angle,
             child: Container(
-              width: 22,
-              height: 7,
+              width: isDragging ? 26 : 22,
+              height: isDragging ? 9 : 7,
               decoration: BoxDecoration(
-                color: Colors.white.withAlpha(235),
+                color: isDragging ? const Color(0xFF00E676) : Colors.white.withAlpha(235),
                 borderRadius: BorderRadius.circular(4),
                 border: Border.all(color: AppTheme.accentGold, width: 1.4),
                 boxShadow: const [

@@ -398,6 +398,27 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
                                 style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textMuted),
                               ),
                             ),
+                            TextButton.icon(
+                              onPressed: () => TaiImageCardExporter.copyImageDirectly(
+                                context,
+                                taiText: _ancientNoTone
+                                    ? TaiTransliterator.stripToneMarks(result.taiScript)
+                                    : result.taiScript,
+                                fontFamily: widget.settings.taiFontFamily,
+                                readingText: result.transliteration,
+                                meaningText: result.vietnamese,
+                              ),
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              icon: const Icon(Icons.image_outlined, size: 17, color: AppTheme.primaryIndigo),
+                              label: const Text(
+                                'Copy ảnh',
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
+                              ),
+                            ),
                             IconButton(
                               tooltip: 'Đọc chữ Thái (chậm)',
                               visualDensity: VisualDensity.compact,
