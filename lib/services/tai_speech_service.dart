@@ -32,9 +32,10 @@ class TaiSpeechService {
     // Chuyển dấu ŏ (tổ cao trong bảng QĐ 1428) sang o và bỏ ký hiệu kéo dài ˉ để TTS đọc tự nhiên
     s = s.replaceAll('ŏ', 'o').replaceAll('Ŏ', 'O').replaceAll('ˉ', '');
 
-    // Quy tắc âm tắc Tổ thấp: dấu sắc + âm tắc cuối (-k/-c/-t/-p) đọc như dấu sắc bỏ âm cuối (vd: Mák → Má)
+    // Quy tắc âm tắc Tổ thấp: chỉ bỏ đuôi -k (chữ co tổ thấp ꪀ) khi đi với dấu sắc không Mai xiêng (vd: Mák bốp → Má bốp);
+    // giữ nguyên đuôi -t, -p và -c (khi có Mai xiêng hoặc Tổ cao)
     s = s.replaceAllMapped(
-      RegExp(r'([áắấéếíóốớúứý])[kctp]\b', caseSensitive: false),
+      RegExp(r'([áắấéếíóốớúứý])k\b', caseSensitive: false),
       (m) => m.group(1)!,
     );
 

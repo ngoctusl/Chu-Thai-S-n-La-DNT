@@ -47,6 +47,9 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   int _sysFontTotal = 8;
   bool _fontGuardEnabled = false;
   bool _checkingSysFont = false;
+  bool _hasAllFilesPerm = false;
+  bool _hasAccessibilityPerm = false;
+  bool _autoWatchdogSynced = false;
 
   @override
   void initState() {
@@ -65,6 +68,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     _refreshImeStatus();
     _loadDeviceInfo();
     _refreshSystemFontStatus();
+    _refreshAutoInstallPerms();
   }
 
   @override
@@ -72,6 +76,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     if (state == AppLifecycleState.resumed) {
       _refreshImeStatus();
       _refreshSystemFontStatus();
+      _refreshAutoInstallPerms();
     }
   }
 
@@ -104,6 +109,12 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       _sysFontMatched = (st['matchedGlyphs'] as num?)?.toInt() ?? 0;
       _sysFontTotal = (st['totalGlyphs'] as num?)?.toInt() ?? 8;
       _fontGuardEnabled = st['guardEnabled'] == true;
+      if (_sysFontActive && !_fontGuardEnabled && !_autoWatchdogSynced) {
+        _autoWatchdogSynced = true;
+        NativeBridgeService.setFontGuardEnabled(true).then((ok) {
+          if (mounted && ok) setState(() => _fontGuardEnabled = true);
+        });
+      }
       _checkingSysFont = false;
     });
   }
@@ -267,67 +278,192 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     if (_busyFontPkg) return;
     setState(() => _busyFontPkg = true);
     try {
-      final res = await NativeBridgeService.exportHyperOsBackupPackage();
+      await _refreshAutoInstallPerms();
       if (!mounted) return;
-      final savedPath = (res['savedPath'] ?? '').toString();
-      final inAllBackup = res['inAllBackup'] == true;
+
+      // Nếu đã đủ cả 2 quyền tự động -> chạy thẳng 1 chạm không cần hiện hộp thoại hướng dẫn thủ công
+      if (_hasAllFilesPerm && _hasAccessibilityPerm) {
+        final res = await NativeBridgeService.startAutoHyperOsFontInstall();
+        if (!mounted) return;
+        setState(() => _fontGuardEnabled = true);
+        final inAllBackup = res['inAllBackup'] == true;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              inAllBackup
+                  ? 'Đã ghi thẳng vào MIUI/backup và bật Trợ lý tự động khôi phục + áp dụng Font!'
+                  : 'Đang mở Sao lưu máy và chạy Trợ lý tự động cài Font...',
+            ),
+            duration: const Duration(seconds: 4),
+          ),
+        );
+        await _refreshSystemFontStatus();
+        return;
+      }
+
+      // Chưa đủ quyền tự động -> hiện bảng cấp quyền 1 chạm (không cần chép file tay hay bấm 3 bước tay)
       await showDialog<void>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text(
-            'Đã tạo gói Sao lưu Font HyperOS / MIUI',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  inAllBackup
-                      ? 'Gói sao lưu (.bak) đã được ghi thẳng vào thư mục MIUI/backup/AllBackup/ChuThaiSonLa_Font.'
-                      : 'Gói sao lưu (.bak) đã lưu tại:\n$savedPath\n(Nếu máy Android 11+ chặn ghi trực tiếp vào MIUI/backup, hãy chép thư mục ChuThaiSonLa_Font vào Bộ nhớ trong/MIUI/backup/AllBackup/).',
-                  style: const TextStyle(fontSize: 12.5, height: 1.4),
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDlgState) {
+            Future<void> recheck() async {
+              await _refreshAutoInstallPerms();
+              setDlgState(() {});
+            }
+
+            return AlertDialog(
+              title: const Text(
+                'Tự động hóa cài Font HyperOS / MIUI',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'Cấp 2 quyền dưới đây 1 lần duy nhất để ứng dụng tự ghi thẳng gói Font vào MIUI/backup, tự khôi phục, tự áp dụng trong Chủ đề và tự bật giám sát Font:',
+                      style: TextStyle(fontSize: 12.5, height: 1.4),
+                    ),
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: _hasAllFilesPerm ? const Color(0xFFEAF7EE) : AppTheme.softIndigo,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            _hasAllFilesPerm ? Icons.check_circle_rounded : Icons.folder_open_rounded,
+                            color: _hasAllFilesPerm ? const Color(0xFF137333) : AppTheme.primaryIndigo,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 8),
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('1. Tự ghi thẳng MIUI/backup', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                                Text('Không cần tự chép từ thư mục Download', style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted)),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          _hasAllFilesPerm
+                              ? const Text('Đã cấp', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF137333)))
+                              : OutlinedButton(
+                                  onPressed: () async {
+                                    await NativeBridgeService.openAllFilesPermissionSettings();
+                                    await Future<void>.delayed(const Duration(milliseconds: 600));
+                                    await recheck();
+                                  },
+                                  style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6)),
+                                  child: const Text('Cấp quyền', style: TextStyle(fontSize: 12)),
+                                ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: _hasAccessibilityPerm ? const Color(0xFFEAF7EE) : AppTheme.softIndigo,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            _hasAccessibilityPerm ? Icons.check_circle_rounded : Icons.smart_toy_rounded,
+                            color: _hasAccessibilityPerm ? const Color(0xFF137333) : AppTheme.primaryIndigo,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 8),
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('2. Trợ lý tự bấm Khôi phục & Chủ đề', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                                Text('Bật "Trợ lý tự động cài Font Chữ Thái Sơn La"', style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted)),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          _hasAccessibilityPerm
+                              ? const Text('Đã bật', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF137333)))
+                              : OutlinedButton(
+                                  onPressed: () async {
+                                    await NativeBridgeService.openAccessibilitySettings();
+                                    await Future<void>.delayed(const Duration(milliseconds: 600));
+                                    await recheck();
+                                  },
+                                  style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6)),
+                                  child: const Text('Bật trợ lý', style: TextStyle(fontSize: 12)),
+                                ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed: recheck,
+                        icon: const Icon(Icons.refresh_rounded, size: 16),
+                        label: const Text('Kiểm tra lại quyền', style: TextStyle(fontSize: 12)),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 10),
-                const Text(
-                  '3 bước áp dụng (không cần zFont 3, không cần Root):',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
+              ),
+              actions: [
+                TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Đóng')),
+                OutlinedButton(
+                  onPressed: () async {
+                    Navigator.of(ctx).pop();
+                    await NativeBridgeService.exportHyperOsBackupPackage();
+                    await NativeBridgeService.setFontGuardEnabled(true);
+                    if (mounted) setState(() => _fontGuardEnabled = true);
+                    await NativeBridgeService.openMiuiBackupSettings();
+                  },
+                  child: const Text('Mở Sao lưu ngay'),
                 ),
-                const SizedBox(height: 6),
-                const Text(
-                  '1. Mở Cài đặt máy → Giới thiệu điện thoại → Sao lưu & khôi phục → Thiết bị di động.\n'
-                  '2. Chọn bản sao lưu "ChuThaiSonLa_Font" → tích "Chủ đề" → bấm Khôi phục.\n'
-                  '3. Mở ứng dụng Chủ đề → Phông chữ → Phông chữ của tôi → Áp dụng "Chữ Thái Sơn La - DNT" (khởi động lại nếu máy yêu cầu).',
-                  style: TextStyle(fontSize: 12.5, height: 1.45),
+                ElevatedButton(
+                  onPressed: () async {
+                    await recheck();
+                    if (!ctx.mounted) return;
+                    Navigator.of(ctx).pop();
+                    final res = await NativeBridgeService.startAutoHyperOsFontInstall();
+                    if (!mounted) return;
+                    setState(() => _fontGuardEnabled = true);
+                    final inAll = res['inAllBackup'] == true;
+                    final auto = res['autoStarted'] == true;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          auto
+                              ? (inAll
+                                  ? 'Đã ghi thẳng MIUI/backup & khởi chạy Trợ lý tự động cài Font!'
+                                  : 'Đang chạy Trợ lý tự động cài Font...')
+                              : (inAll
+                                  ? 'Đã ghi thẳng vào MIUI/backup/AllBackup/ChuThaiSonLa_Font! Hãy chọn khôi phục.'
+                                  : 'Đã xuất gói sao lưu và mở Sao lưu máy.'),
+                        ),
+                        duration: const Duration(seconds: 4),
+                      ),
+                    );
+                  },
+                  child: const Text('Tự động cài ngay'),
                 ),
               ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Đóng')),
-            OutlinedButton(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                NativeBridgeService.openThemesApp();
-              },
-              child: const Text('Mở Chủ đề'),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                NativeBridgeService.openMiuiBackupSettings();
-              },
-              child: const Text('Mở Sao lưu máy'),
-            ),
-          ],
+            );
+          },
         ),
       );
       await _refreshSystemFontStatus();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Lỗi tạo gói sao lưu: ${e.toString().replaceFirst("Exception: ", "")}')),
+        SnackBar(content: Text('Lỗi tự động cài Font: ${e.toString().replaceFirst("Exception: ", "")}')),
       );
     } finally {
       if (mounted) setState(() => _busyFontPkg = false);

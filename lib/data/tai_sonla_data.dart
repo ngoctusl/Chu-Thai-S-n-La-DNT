@@ -190,8 +190,8 @@ class TaiSonLaData {
     TaiToneRule(toneNumber: 4, title: 'Thanh 4 (Tổ cao không dấu)', consonantSeries: 'Tổ cao', markChar: 'Không dấu', vietToneEquiv: 'Đọc âm cao không dấu', exampleTai: '\uAAA3\uAAB1', exampleRead: 'ma', exampleMeaning: 'về'),
     TaiToneRule(toneNumber: 5, title: 'Thanh 5 (Tổ cao + Mai xiêng nưng)', consonantSeries: 'Tổ cao', markChar: '\uAABF (mai xiêng nưng)', vietToneEquiv: 'Âm kéo dài giữa không dấu và huyền (ˉ)', exampleTai: '\uAAA3\uAABF\uAAB1', exampleRead: 'maˉ', exampleMeaning: 'nặm ma (ngâm)'),
     TaiToneRule(toneNumber: 6, title: 'Thanh 6 (Tổ cao + Mai xiêng song)', consonantSeries: 'Tổ cao', markChar: '\uAAC1 (mai xiêng song)', vietToneEquiv: 'Đọc như dấu nặng (.)', exampleTai: '\uAAA3\uAAC1\uAAB1', exampleRead: 'mạ', exampleMeaning: 'ngựa'),
-    TaiToneRule(toneNumber: 7, title: 'Thanh 7 (Âm tắc cuối + Tổ thấp)', consonantSeries: 'Tổ thấp', markChar: 'Cuối ꪀ / ꪚ / ꪒ (không dấu)', vietToneEquiv: 'Đọc như dấu sắc bỏ âm cuối (vd: Mák → Má)', exampleTai: '\uAAA2\uAAB1\uAA80', exampleRead: 'má', exampleMeaning: 'quả (mák)'),
-    TaiToneRule(toneNumber: 8, title: 'Thanh 8 (Âm tắc cuối + Tổ cao)', consonantSeries: 'Tổ cao', markChar: 'Cuối ꪀ / ꪚ / ꪒ (không dấu)', vietToneEquiv: 'Bán nặng, giữ nguyên âm cuối theo QĐ 1428', exampleTai: '\uAAA3\uAAB1\uAA80', exampleRead: 'mạc', exampleMeaning: 'mẩy, chắc'),
+    TaiToneRule(toneNumber: 7, title: 'Thanh 7 (Âm tắc cuối + Tổ thấp)', consonantSeries: 'Tổ thấp', markChar: 'Cuối ꪀ (-k) / ꪚ (-p) / ꪒ (-t)', vietToneEquiv: 'Đuôi -k (ꪀ) không dấu đọc như sắc bỏ âm cuối (mák → má); đuôi -t, -p đọc dấu sắc giữ âm cuối (bốp, mát); có Mai xiêng đọc đủ bình thường', exampleTai: '\uAAA2\uAAB1\uAA80', exampleRead: 'má', exampleMeaning: 'quả (mák)'),
+    TaiToneRule(toneNumber: 8, title: 'Thanh 8 (Âm tắc cuối + Tổ cao)', consonantSeries: 'Tổ cao', markChar: 'Cuối ꪀ (-c) / ꪚ (-p) / ꪒ (-t)', vietToneEquiv: 'Đọc như dấu nặng giữ đủ âm cuối (-c, -t, -p); có Mai xiêng đọc đủ bình thường', exampleTai: '\uAAA3\uAAB1\uAA80', exampleRead: 'mạc', exampleMeaning: 'mẩy, chắc'),
   ];
 
   /// 8 PHỤ ÂM THƯỜNG ĐỨNG ĐẰNG SAU (PHỤ ÂM CUỐI) — Trang 11–12 QĐ 1428/2013

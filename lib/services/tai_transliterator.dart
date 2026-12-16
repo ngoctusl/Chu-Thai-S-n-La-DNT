@@ -793,12 +793,19 @@ class TaiTransliterator {
     } else if (isDeadFinal) {
       if (!isHigh) {
         toneNum = 7;
-        toneDesc = 'Thanh 7 (Âm tắc cuối + Tổ thấp → đọc như dấu sắc bỏ âm cuối)';
         toneType = 'sac';
-        dropDeadFinalInDisplay = true;
+        // Chỉ bỏ âm cuối khi là chữ co tổ thấp (-k / ꪀ) không có Mai xiêng (vd: mák → má);
+        // còn đuôi -t (ꪒ) và -p (ꪚ) giữ đủ âm cuối đọc dấu sắc (vd: bốp, mát)
+        if (finalSound == 'c') {
+          toneDesc = 'Thanh 7 (Tổ thấp + âm tắc -k ꪀ → đọc như dấu sắc bỏ âm cuối)';
+          dropDeadFinalInDisplay = true;
+        } else {
+          toneDesc = 'Thanh 7 (Tổ thấp + âm tắc -t/-p → dấu sắc giữ đủ âm cuối)';
+          dropDeadFinalInDisplay = false;
+        }
       } else {
         toneNum = 8;
-        toneDesc = 'Thanh 8 (Âm tắc cuối + Tổ cao → bán nặng theo QĐ 1428)';
+        toneDesc = 'Thanh 8 (Tổ cao + âm tắc cuối -c/-t/-p → dấu nặng giữ đủ âm cuối)';
         toneType = 'nang';
       }
     } else {

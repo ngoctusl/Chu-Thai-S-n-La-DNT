@@ -136,7 +136,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
               const SizedBox(height: 10),
               TextField(
                 controller: taiCtrl,
-                style: TextStyle(fontFamily: widget.settings.taiFontFamily, fontSize: 22),
+                style: TextStyle(fontFamily: 'TaiSonLaQD1428', fontSize: 22),
                 decoration: const InputDecoration(
                   labelText: 'Chữ Thái Sơn La (tự sinh hoặc sửa)',
                 ),
@@ -480,7 +480,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                                             child: Text(
                                               tai,
                                               style: TextStyle(
-                                                fontFamily: widget.settings.taiFontFamily,
+                                                fontFamily: 'TaiSonLaQD1428',
                                                 fontSize: 23,
                                                 height: 1.45,
                                                 color: AppTheme.primaryIndigo,
@@ -653,7 +653,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                           tai,
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            fontFamily: widget.settings.taiFontFamily,
+                            fontFamily: 'TaiSonLaQD1428',
                             fontSize: 56,
                             height: 1.55,
                             color: AppTheme.primaryIndigo,

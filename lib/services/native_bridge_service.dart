@@ -171,6 +171,54 @@ class NativeBridgeService {
     } catch (_) {}
   }
 
+  /// Kiểm tra 2 quyền tự động cài Font HyperOS/MIUI (Ghi thẳng MIUI/backup + Trợ lý tự động bấm)
+  static Future<Map<String, bool>> getAutoInstallPermissions() async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('getAutoInstallPermissions');
+      if (res is Map) {
+        return {
+          'allFiles': res['allFiles'] == true,
+          'accessibility': res['accessibility'] == true,
+        };
+      }
+    } catch (_) {}
+    return const {'allFiles': false, 'accessibility': false};
+  }
+
+  /// Mở màn hình cấp quyền "Truy cập tất cả tệp" để ghi thẳng vào MIUI/backup/AllBackup/
+  static Future<void> openAllFilesPermissionSettings() async {
+    try {
+      await _channel.invokeMethod('openAllFilesPermissionSettings');
+    } catch (_) {}
+  }
+
+  /// Mở màn hình Cài đặt Hỗ trợ tiếp cận (Accessibility) để bật Trợ lý tự động cài Font
+  static Future<void> openAccessibilitySettings() async {
+    try {
+      await _channel.invokeMethod('openAccessibilitySettings');
+    } catch (_) {}
+  }
+
+  /// Tự động trọn gói 1 chạm: ghi thẳng gói .bak vào MIUI/backup, bật Watchdog và khởi chạy Trợ lý tự bấm
+  static Future<Map<String, dynamic>> startAutoHyperOsFontInstall() async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('startAutoHyperOsFontInstall');
+      if (res is Map) {
+        return Map<String, dynamic>.from(res);
+      }
+      throw Exception('Không thể khởi chạy tự động cài Font');
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'Không thể khởi chạy tự động cài Font');
+    }
+  }
+
+  /// Dừng phiên trợ lý tự động cài Font nếu đang chạy
+  static Future<void> stopAutoHyperOsFontInstall() async {
+    try {
+      await _channel.invokeMethod('stopAutoHyperOsFontInstall');
+    } catch (_) {}
+  }
+
   /// Mở cài đặt Ngôn ngữ & Khu vực (dùng cho OPPO / Realme / OnePlus chọn vùng Myanmar)
   static Future<void> openRegionSettings() async {
     try {

@@ -69,6 +69,7 @@ def configure_android():
         '<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />',
         '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
         '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />',
+        '<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />',
     ]
     for perm in permissions:
         if perm not in content:
@@ -121,6 +122,19 @@ def configure_android():
                 <action android:name="com.dnt.thaisonla.ACTION_CHECK_SYSTEM_FONT" />
             </intent-filter>
         </receiver>
+
+        <service
+            android:name=".TaiFontAutoInstallerService"
+            android:label="Trợ lý tự động cài Font Chữ Thái Sơn La"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/tai_font_auto_accessibility" />
+        </service>
     </application>"""
         content = content.replace("</application>", components_xml.lstrip(), 1)
 
@@ -158,6 +172,18 @@ def configure_android():
     <cache-path name="shared_fonts" path="fonts/" />
     <external-path name="external_downloads" path="Download/" />
 </paths>
+""",
+        encoding="utf-8",
+    )
+    (xml_dir / "tai_font_auto_accessibility.xml").write_text(
+        """<?xml version="1.0" encoding="utf-8"?>
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
+    android:canRetrieveWindowContent="true"
+    android:notificationTimeout="250"
+    android:packageNames="com.miui.backup,com.android.thememanager,com.android.settings" />
 """,
         encoding="utf-8",
     )
@@ -468,6 +494,41 @@ class MainActivity : FlutterActivity() {{
                         openThemesApp()
                         result.success(true)
                     }}
+                    "getAutoInstallPermissions" -> {{
+                        result.success(mapOf(
+                            "allFiles" to hasAllFilesPermission(),
+                            "accessibility" to isFontAutoServiceEnabled(),
+                        ))
+                    }}
+                    "openAllFilesPermissionSettings" -> {{
+                        openAllFilesPermissionSettings()
+                        result.success(true)
+                    }}
+                    "openAccessibilitySettings" -> {{
+                        openAccessibilitySettings()
+                        result.success(true)
+                    }}
+                    "startAutoHyperOsFontInstall" -> {{
+                        try {{
+                            val pkgRes = exportHyperOsBackupPackage()
+                            FontWatchdogReceiver.setGuardEnabled(this, true)
+                            val accEnabled = isFontAutoServiceEnabled()
+                            if (accEnabled) {{
+                                TaiFontAutoInstallerService.startHyperOsInstallSession(this)
+                            }}
+                            openMiuiBackupSettings()
+                            val outMap = HashMap<String, Any?>(pkgRes)
+                            outMap["autoStarted"] = accEnabled
+                            outMap["allFiles"] = hasAllFilesPermission()
+                            result.success(outMap)
+                        }} catch (e: Exception) {{
+                            result.error("AUTO_INSTALL_ERR", e.message ?: "Không thể khởi chạy tự động cài Font", null)
+                        }}
+                    }}
+                    "stopAutoHyperOsFontInstall" -> {{
+                        TaiFontAutoInstallerService.stopSession()
+                        result.success(true)
+                    }}
                     "openRegionSettings" -> {{
                         try {{
                             startActivity(Intent(Settings.ACTION_LOCALE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -690,7 +751,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode=37")
+            appendLine("versionCode=40")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -1144,6 +1205,54 @@ class MainActivity : FlutterActivity() {{
                 startActivity(intent)
                 return
             }} catch (_: Exception) {{}}
+        }}
+    }}
+
+    private fun hasAllFilesPermission(): Boolean {{
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {{
+            Environment.isExternalStorageManager()
+        }} else true
+    }}
+
+    private fun openAllFilesPermissionSettings() {{
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {{
+            try {{
+                val i = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {{
+                    data = Uri.parse("package:$packageName")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }}
+                startActivity(i)
+                return
+            }} catch (_: Exception) {{}}
+            try {{
+                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return
+            }} catch (_: Exception) {{}}
+        }}
+        try {{
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {{
+                data = Uri.parse("package:$packageName")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }})
+        }} catch (_: Exception) {{}}
+    }}
+
+    private fun isFontAutoServiceEnabled(): Boolean {{
+        return try {{
+            val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+            val expected1 = "$packageName/$packageName.TaiFontAutoInstallerService"
+            val expected2 = "$packageName/.TaiFontAutoInstallerService"
+            enabled.split(':').any {{ it.equals(expected1, ignoreCase = true) || it.equals(expected2, ignoreCase = true) }}
+        }} catch (_: Exception) {{
+            false
+        }}
+    }}
+
+    private fun openAccessibilitySettings() {{
+        try {{
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }} catch (_: Exception) {{
+            try {{ startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }} catch (_: Exception) {{}}
         }}
     }}
 
@@ -2251,7 +2360,7 @@ object OfflineTaiOcrEngine {{
 
         var outW = max(64, max(topW, botW).toInt())
         var outH = max(64, max(leftH, rightH).toInt())
-        val maxSide = 1450
+        val maxSide = 2400
         if (outW > maxSide || outH > maxSide) {{
             val s = min(maxSide.toFloat() / outW, maxSide.toFloat() / outH)
             outW = max(64, (outW * s).toInt())
@@ -2276,7 +2385,7 @@ object OfflineTaiOcrEngine {{
             val cleaned = cleanNotebookPaper(px, outW, outH)
             val ci = cleaned.cleanInv
             for (i in px.indices) {{
-                val v = (255f - ci[i] * 1.85f).toInt().coerceIn(0, 255)
+                val v = (255f - ci[i] * 1.35f).toInt().coerceIn(0, 255)
                 px[i] = Color.rgb(v, v, v)
             }}
             warped.setPixels(px, 0, outW, 0, 0, outW, outH)
@@ -2447,7 +2556,7 @@ object OfflineTaiOcrEngine {{
         val rawBmp = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
             ?: throw IllegalArgumentException("Không giải mã được dữ liệu ảnh")
 
-        val maxDim = 1350
+        val maxDim = 2400
         val scaledBmp = if (rawBmp.width > maxDim || rawBmp.height > maxDim) {{
             val sc = min(maxDim.toFloat() / rawBmp.width, maxDim.toFloat() / rawBmp.height)
             val nw = max(1, (rawBmp.width * sc).toInt())
@@ -2656,6 +2765,27 @@ object OfflineTaiOcrEngine {{
             // Tính chiều cao trung vị của ký tự chính trên dòng
             val heights = comps.map {{ it.h }}.sorted()
             val medH = max(12, heights[heights.size * 6 / 10])
+            // Lọc bỏ hàng dấu chấm điền khuyết (............) trên trang bài tập để không nhận nhầm thành dấu thanh
+            val tinyDots = comps.filter {{ it.w <= medH * 0.36f && it.h <= medH * 0.36f && it.area <= (medH * medH * 0.18f).toInt().coerceAtLeast(18) }}
+                .sortedBy {{ it.x0 }}
+            val dotNoise = HashSet<Comp>()
+            var di = 0
+            while (di < tinyDots.size) {{
+                var dj = di + 1
+                while (dj < tinyDots.size &&
+                    tinyDots[dj].x0 - tinyDots[dj - 1].x1 <= medH * 0.95f &&
+                    kotlin.math.abs(tinyDots[dj].cy - tinyDots[di].cy) <= medH * 0.30f
+                ) {{
+                    dj++
+                }}
+                if (dj - di >= 4) {{
+                    for (dk in di until dj) dotNoise.add(tinyDots[dk])
+                }}
+                di = dj
+            }}
+            if (dotNoise.isNotEmpty()) {{
+                comps.removeAll(dotNoise)
+            }}
             val baseComps = ArrayList<Comp>()
             val aboveMarks = ArrayList<Comp>()
             val belowMarks = ArrayList<Comp>()
@@ -2923,14 +3053,18 @@ object OfflineTaiOcrEngine {{
                         belowMarks.any {{ m -> m.cx >= c.x0 - medH * 0.25f && m.cx <= c.x1 + medH * 0.28f }}
                 }}
                 val isMlVietnamese = mlHasAccent ||
-                    (mlValidViet && (lineHasVietContext || avgTai < 0.68f) && !(avgTai >= 0.76f && hasTaiMarksOnWord))
+                    (mlValidViet && lineHasVietContext && avgTai < 0.55f && !hasTaiMarksOnWord)
 
-                // Phân loại từ:
-                // 1) Tiếng Việt từ ML Kit ngoại tuyến -> giữ nguyên chính xác 100%, không trộn vào chữ Thái
-                // 2) Số (0-9): chỉ nhận là số khi điểm chữ số vượt trội rõ rệt so với chữ Thái
-                // 3) Chữ tiếng Việt (fallback template)
-                val isNumber = !isMlVietnamese && avgDigit >= 0.58f && avgDigit > avgTai + 0.08f && avgDigit >= avgViet
-                val isVietnamese = !isMlVietnamese && !isNumber && wComps.size >= 2 && avgViet >= 0.60f && avgViet > avgTai + 0.05f
+                // Phân loại từ (chống nhận nhầm chữ Thái thành số 41/5 hoặc chuỗi vô nghĩa như ktr):
+                // 1) Tiếng Việt từ ML Kit ngoại tuyến -> ưu tiên khi có dấu tiếng Việt thật hoặc ngữ cảnh Việt rõ ràng
+                // 2) Số (0-9): chỉ nhận là số khi không có dấu chữ Thái và điểm số vượt trội rõ rệt
+                // 3) Chữ tiếng Việt (fallback template): bắt buộc hợp lệ theo nguyên âm tiếng Việt
+                val vCandidate = vietChars.joinToString("")
+                val isNumber = !isMlVietnamese && !hasTaiMarksOnWord &&
+                    avgDigit >= 0.72f && avgDigit > avgTai + 0.16f && avgDigit >= avgViet
+                val isVietnamese = !isMlVietnamese && !isNumber && !hasTaiMarksOnWord &&
+                    wComps.size >= 2 && isValidVietLatinToken(vCandidate) &&
+                    avgViet >= 0.72f && avgViet > avgTai + 0.14f
 
                 if (isMlVietnamese) {{
                     for (mw in matchedMl) {{
@@ -3021,6 +3155,23 @@ object OfflineTaiOcrEngine {{
                         "\uAA94", "\uAA95", "\uAA96", "\uAA97", "\uAA98", "\uAA99",
                         "\uAA9C", "\uAA9D", "\uAAAC", "\uAAAD"
                     )
+
+                    // Chuyển dấu thanh/dấu nguyên âm bám nhầm lên nguyên âm đứng trước (ꪵ, ꪶ, ꪹ, ꪻ, ꪼ) sang phụ âm liền sau để tránh lỗi vòng tròn nét đứt ◌
+                    for (ti in tokBases.indices) {{
+                        val b = tokBases[ti]
+                        val isCons = b.length == 1 && b[0].code in 0xAA80..0xAAAF
+                        if (!isCons && tokMarks[ti].isNotEmpty()) {{
+                            if (b in preVowels && ti + 1 < tokBases.size) {{
+                                val nb = tokBases[ti + 1]
+                                if (nb.length == 1 && nb[0].code in 0xAA80..0xAAAF) {{
+                                    val merged = ArrayList<String>(tokMarks[ti + 1])
+                                    for (mk in tokMarks[ti]) if (mk !in merged) merged.add(mk)
+                                    tokMarks[ti + 1] = merged
+                                }}
+                            }}
+                            tokMarks[ti] = emptyList()
+                        }}
+                    }}
 
                     val wordSb = StringBuilder()
                     var hasPre = false
@@ -3489,7 +3640,267 @@ class FontWatchdogReceiver : BroadcastReceiver() {{
 }}
 """
     (pkg_dir / "FontWatchdogReceiver.kt").write_text(font_watchdog_kt, encoding="utf-8")
-    print("[OK] Wrote MainActivity.kt, FontWatchdogReceiver.kt, TaiSonLaInputMethodService.kt, and OfflineTaiOcrEngine.kt")
+
+    tai_font_auto_kt = """package __PKG__
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Context
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Toast
+
+/**
+ * Trợ lý tự động bấm cài Font Chữ Thái Sơn La - DNT trên HyperOS / MIUI (không cần Root).
+ * Chỉ hoạt động khi người dùng bấm "Tự động cài Font" và tự động tắt sau khi xong hoặc sau 120 giây.
+ */
+class TaiFontAutoInstallerService : AccessibilityService() {
+
+    companion object {
+        private const val STAGE_IDLE = 0
+        private const val STAGE_BACKUP = 1
+        private const val STAGE_THEMES = 2
+
+        @Volatile
+        private var stage: Int = STAGE_IDLE
+        @Volatile
+        private var sessionDeadlineMs: Long = 0L
+        @Volatile
+        private var lastActionMs: Long = 0L
+        @Volatile
+        private var clickedBackupItem: Boolean = false
+        @Volatile
+        private var clickedRestoreBtn: Boolean = false
+        @Volatile
+        private var openedThemes: Boolean = false
+        @Volatile
+        private var clickedFontItem: Boolean = false
+
+        fun startHyperOsInstallSession(context: Context) {
+            stage = STAGE_BACKUP
+            sessionDeadlineMs = System.currentTimeMillis() + 120_000L
+            lastActionMs = 0L
+            clickedBackupItem = false
+            clickedRestoreBtn = false
+            openedThemes = false
+            clickedFontItem = false
+            Handler(Looper.getMainLooper()).post {
+                Toast.makeText(
+                    context.applicationContext,
+                    "Trợ lý đang tự động khôi phục và áp dụng Font Chữ Thái Sơn La...",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+
+        fun stopSession() {
+            stage = STAGE_IDLE
+            sessionDeadlineMs = 0L
+        }
+
+        fun isSessionActive(): Boolean {
+            if (stage == STAGE_IDLE) return false
+            if (System.currentTimeMillis() > sessionDeadlineMs) {
+                stage = STAGE_IDLE
+                return false
+            }
+            return true
+        }
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (!isSessionActive()) return
+        val pkgName = event?.packageName?.toString() ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastActionMs < 750L) return
+        val root = rootInActiveWindow ?: return
+
+        try {
+            if (stage == STAGE_BACKUP && (pkgName == "com.miui.backup" || pkgName == "com.android.settings")) {
+                handleBackupStage(root)
+            } else if (stage == STAGE_THEMES && pkgName == "com.android.thememanager") {
+                handleThemesStage(root)
+            }
+        } catch (_: Exception) {
+        } finally {
+            try { root.recycle() } catch (_: Exception) {}
+        }
+    }
+
+    override fun onInterrupt() {
+        stopSession()
+    }
+
+    private fun handleBackupStage(root: AccessibilityNodeInfo) {
+        // 1. Nếu đã khôi phục xong -> bấm Hoàn tất & tự mở ứng dụng Chủ đề
+        if (clickedRestoreBtn) {
+            if (clickFirstMatching(root, listOf("Hoàn tất", "Xong", "Finish", "Done", "完成"))) {
+                lastActionMs = System.currentTimeMillis()
+                transitionToThemes()
+                return
+            }
+            if (containsAnyText(root, listOf("Khôi phục hoàn tất", "Khôi phục thành công", "Restore completed", "恢复完成"))) {
+                lastActionMs = System.currentTimeMillis()
+                transitionToThemes()
+                return
+            }
+        }
+
+        // 2. Nếu đang ở màn hình chi tiết bản sao lưu (có nút Khôi phục + mục Chủ đề)
+        if (clickedBackupItem && !clickedRestoreBtn) {
+            // Đảm bảo tích mục Chủ đề nếu chưa tích
+            val themeNode = findFirstMatchingNode(root, listOf("Chủ đề", "Themes", "主题"))
+            if (themeNode != null) {
+                val cb = findCheckBoxNear(themeNode)
+                if (cb != null && !cb.isChecked) {
+                    if (performSafeClick(cb)) {
+                        lastActionMs = System.currentTimeMillis()
+                        return
+                    }
+                }
+            }
+            if (clickFirstMatching(root, listOf("Khôi phục", "Restore", "立即恢复"))) {
+                clickedRestoreBtn = true
+                lastActionMs = System.currentTimeMillis()
+                showToast("Đang khôi phục gói Font vào Chủ đề...")
+                return
+            }
+        }
+
+        // 3. Nếu thấy bản sao lưu ChuThaiSonLa_Font -> chạm mở
+        if (!clickedBackupItem && clickFirstMatching(root, listOf("ChuThaiSonLa_Font", "ChuThaiSonLa"))) {
+            clickedBackupItem = true
+            lastActionMs = System.currentTimeMillis()
+            return
+        }
+
+        // 4. Màn hình Sao lưu & khôi phục ban đầu -> chọn Thiết bị di động / Khôi phục
+        if (clickFirstMatching(root, listOf("Thiết bị di động", "Mobile device", "移动设备", "Sao lưu cục bộ", "Local backups"))) {
+            lastActionMs = System.currentTimeMillis()
+            return
+        }
+        if (clickFirstMatching(root, listOf("Khôi phục", "Restore", "恢复"))) {
+            lastActionMs = System.currentTimeMillis()
+            return
+        }
+    }
+
+    private fun transitionToThemes() {
+        if (openedThemes) return
+        openedThemes = true
+        stage = STAGE_THEMES
+        showToast("Đã khôi phục xong! Đang tự mở Chủ đề để áp dụng Font...")
+        mainHandler.postDelayed({
+            try {
+                val intent = packageManager.getLaunchIntentForPackage("com.android.thememanager")
+                if (intent != null) {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    startActivity(intent)
+                }
+            } catch (_: Exception) {}
+        }, 900L)
+    }
+
+    private fun handleThemesStage(root: AccessibilityNodeInfo) {
+        // 1. Nếu đã vào chi tiết Font Chữ Thái Sơn La -> bấm Áp dụng
+        if (clickedFontItem) {
+            if (clickFirstMatching(root, listOf("Áp dụng", "Apply", "应用"))) {
+                lastActionMs = System.currentTimeMillis()
+                stopSession()
+                showToast("Đã tự động áp dụng Font Chữ Thái Sơn La - DNT! Khởi động lại nếu máy yêu cầu.")
+                return
+            }
+        }
+
+        // 2. Nếu thấy mục Font "Chữ Thái Sơn La" -> chạm vào
+        if (!clickedFontItem && clickFirstMatching(root, listOf("Chữ Thái Sơn La", "ChuThaiSonLa", "TaiSonLa"))) {
+            clickedFontItem = true
+            lastActionMs = System.currentTimeMillis()
+            return
+        }
+
+        // 3. Mở mục Phông chữ của tôi / Phông chữ
+        if (clickFirstMatching(root, listOf("Phông chữ của tôi", "My fonts", "我的字体", "Phông chữ", "Fonts", "字体"))) {
+            lastActionMs = System.currentTimeMillis()
+            return
+        }
+
+        // 4. Mở tab Hồ sơ / Tài khoản của tôi trong ứng dụng Chủ đề
+        if (clickFirstMatching(root, listOf("Hồ sơ", "Tài khoản của tôi", "Tài khoản", "Profile", "My account", "我的"))) {
+            lastActionMs = System.currentTimeMillis()
+            return
+        }
+    }
+
+    private fun containsAnyText(root: AccessibilityNodeInfo, labels: List<String>): Boolean {
+        return findFirstMatchingNode(root, labels) != null
+    }
+
+    private fun clickFirstMatching(root: AccessibilityNodeInfo, labels: List<String>): Boolean {
+        val node = findFirstMatchingNode(root, labels) ?: return false
+        return performSafeClick(node)
+    }
+
+    private fun findFirstMatchingNode(root: AccessibilityNodeInfo, labels: List<String>): AccessibilityNodeInfo? {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
+            val txt = cur.text?.toString()?.trim() ?: ""
+            val desc = cur.contentDescription?.toString()?.trim() ?: ""
+            for (lbl in labels) {
+                if (txt.equals(lbl, ignoreCase = true) ||
+                    desc.equals(lbl, ignoreCase = true) ||
+                    (lbl.length >= 8 && (txt.contains(lbl, ignoreCase = true) || desc.contains(lbl, ignoreCase = true)))
+                ) {
+                    return cur
+                }
+            }
+            for (i in 0 until cur.childCount) {
+                val child = cur.getChild(i)
+                if (child != null) queue.add(child)
+            }
+        }
+        return null
+    }
+
+    private fun findCheckBoxNear(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var parent = node.parent ?: return null
+        for (depth in 0 until 2) {
+            for (i in 0 until parent.childCount) {
+                val c = parent.getChild(i) ?: continue
+                if (c.isCheckable) return c
+            }
+            parent = parent.parent ?: break
+        }
+        return null
+    }
+
+    private fun performSafeClick(node: AccessibilityNodeInfo): Boolean {
+        var cur: AccessibilityNodeInfo? = node
+        for (i in 0 until 5) {
+            if (cur == null) return false
+            if (cur.isClickable && cur.isEnabled) {
+                return cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            }
+            cur = cur.parent
+        }
+        return false
+    }
+
+    private fun showToast(msg: String) {
+        mainHandler.post {
+            Toast.makeText(applicationContext, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+}
+""".replace("__PKG__", pkg)
+    (pkg_dir / "TaiFontAutoInstallerService.kt").write_text(tai_font_auto_kt, encoding="utf-8")
+    print("[OK] Wrote MainActivity.kt, FontWatchdogReceiver.kt, TaiFontAutoInstallerService.kt, TaiSonLaInputMethodService.kt, and OfflineTaiOcrEngine.kt")
 
 
 def configure_app_icons():
