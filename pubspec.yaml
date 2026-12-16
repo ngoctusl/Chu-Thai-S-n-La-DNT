@@ -1,0 +1,37 @@
+name: chu_thai_son_la_dnt
+description: Chữ Thái Sơn La - DNT — Bộ font trích xuất trực tiếp từng ký tự từ tài liệu QĐ 1428/2013 Sơn La, hỗ trợ cài font toàn hệ thống (.mtz, zFont 3, Magisk), xuất ảnh PNG, quét OCR & đọc phát âm 100% ngoại tuyến không cần API Key, dịch 2 chiều Thái ↔ Việt và bàn phím hệ thống Android.
+publish_to: 'none'
+version: 1.0.48+49
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.2
+  shared_preferences: ^2.3.3
+  image_picker: ^1.1.2
+  intl: ^0.19.0
+  flutter_tts: ^4.2.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icon/app_icon.png
+    - assets/fonts/TaiSonLaQD1428-Regular.ttf
+    - assets/fonts/TaiSonLaQD1428-Bold.ttf
+    - assets/ocr/tai_sonla_templates.json
+    - assets/ocr/tai_sonla_hw_nn.bin
+    - assets/data/thai_sonla_dictionary.json
+  fonts:
+    - family: TaiSonLaQD1428
+      fonts:
+        - asset: assets/fonts/TaiSonLaQD1428-Regular.ttf
+        - asset: assets/fonts/TaiSonLaQD1428-Bold.ttf
+          weight: 700
