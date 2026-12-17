@@ -205,7 +205,7 @@ class _CurriculumTabViewState extends State<CurriculumTabView> {
                     Text(
                       lesson['tai_title'].toString(),
                       style: TextStyle(
-                        fontFamily: widget.settings.effectiveFontFamily,
+                        fontFamily: widget.settings.taiFontFamily,
                         fontSize: 20,
                         color: AppTheme.primaryIndigo,
                       ),
@@ -268,7 +268,7 @@ class _CurriculumTabViewState extends State<CurriculumTabView> {
                           final lt = (line['t'] ?? '').toString();
                           final lr = (line['r'] ?? '').toString();
                           return InkWell(
-                            onTap: () => TaiSpeechService.speakRoman(lr),
+                            onTap: () => TaiSpeechService.speakTaiReading(lr),
                             child: Padding(
                               padding: const EdgeInsets.only(bottom: 6),
                               child: Column(
@@ -277,7 +277,7 @@ class _CurriculumTabViewState extends State<CurriculumTabView> {
                                   Text(
                                     '$spk: $lt',
                                     style: TextStyle(
-                                      fontFamily: widget.settings.effectiveFontFamily,
+                                      fontFamily: widget.settings.taiFontFamily,
                                       fontSize: 17,
                                       color: AppTheme.primaryIndigo,
                                     ),
@@ -320,7 +320,7 @@ class _CurriculumTabViewState extends State<CurriculumTabView> {
                                     Text(
                                       tai,
                                       style: TextStyle(
-                                        fontFamily: widget.settings.effectiveFontFamily,
+                                        fontFamily: widget.settings.taiFontFamily,
                                         fontSize: 22,
                                         color: AppTheme.primaryIndigo,
                                       ),
@@ -357,7 +357,7 @@ class _CurriculumTabViewState extends State<CurriculumTabView> {
                                     ),
                                     IconButton(
                                       icon: const Icon(Icons.volume_up_outlined, size: 19),
-                                      onPressed: () => TaiSpeechService.speakRoman(rom),
+                                      onPressed: () => TaiSpeechService.speakTaiReading(rom),
                                     ),
                                     IconButton(
                                       icon: const Icon(Icons.copy_rounded, size: 18),
@@ -419,7 +419,7 @@ class _CurriculumTabViewState extends State<CurriculumTabView> {
                           (item['t'] ?? '').toString(),
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            fontFamily: widget.settings.effectiveFontFamily,
+                            fontFamily: widget.settings.taiFontFamily,
                             fontSize: 38,
                             color: AppTheme.primaryIndigo,
                           ),
@@ -461,7 +461,7 @@ class _CurriculumTabViewState extends State<CurriculumTabView> {
                   child: const Text('Trước'),
                 ),
                 TextButton(
-                  onPressed: () => TaiSpeechService.speakRoman((item['r'] ?? '').toString()),
+                  onPressed: () => TaiSpeechService.speakTaiReading((item['r'] ?? '').toString()),
                   child: const Text('Đọc'),
                 ),
                 FilledButton(
@@ -548,7 +548,7 @@ class _CurriculumTabViewState extends State<CurriculumTabView> {
                   Text(
                     (item['t'] ?? '').toString(),
                     style: TextStyle(
-                      fontFamily: widget.settings.effectiveFontFamily,
+                      fontFamily: widget.settings.taiFontFamily,
                       fontSize: 34,
                       color: AppTheme.primaryIndigo,
                     ),
@@ -686,7 +686,7 @@ class _CurriculumTabViewState extends State<CurriculumTabView> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontFamily: widget.settings.effectiveFontFamily,
+                            fontFamily: widget.settings.taiFontFamily,
                             fontSize: 15,
                             color: AppTheme.primaryIndigo,
                           ),
@@ -881,7 +881,7 @@ class _TaiCalendarTabViewState extends State<TaiCalendarTabView> {
                 Text(
                   info.dayCanChiTaiScript,
                   style: TextStyle(
-                    fontFamily: widget.settings.effectiveFontFamily,
+                    fontFamily: widget.settings.taiFontFamily,
                     fontSize: 36,
                     color: Colors.white,
                   ),
@@ -895,7 +895,7 @@ class _TaiCalendarTabViewState extends State<TaiCalendarTabView> {
                 Text(
                   '${info.taiMonthScript}  •  ${info.taiMonthName}',
                   style: TextStyle(
-                    fontFamily: widget.settings.effectiveFontFamily,
+                    fontFamily: widget.settings.taiFontFamily,
                     fontSize: 16,
                     color: const Color(0xFFD8E4F0),
                   ),
@@ -1051,7 +1051,7 @@ class _FontConverterTabViewState extends State<FontConverterTabView> {
                   maxLines: 6,
                   onChanged: (_) => _convert(),
                   style: TextStyle(
-                    fontFamily: _toUnicode ? null : widget.settings.effectiveFontFamily,
+                    fontFamily: _toUnicode ? null : widget.settings.taiFontFamily,
                     fontSize: _toUnicode ? 15 : 22,
                   ),
                   decoration: InputDecoration(
@@ -1071,7 +1071,7 @@ class _FontConverterTabViewState extends State<FontConverterTabView> {
                           label: Text(
                             s,
                             style: TextStyle(
-                              fontFamily: _toUnicode ? null : widget.settings.effectiveFontFamily,
+                              fontFamily: _toUnicode ? null : widget.settings.taiFontFamily,
                               fontSize: _toUnicode ? 12 : 16,
                             ),
                           ),
@@ -1103,7 +1103,7 @@ class _FontConverterTabViewState extends State<FontConverterTabView> {
                 SelectableText(
                   _output.isEmpty ? 'Chưa có nội dung' : _output,
                   style: TextStyle(
-                    fontFamily: _toUnicode ? widget.settings.effectiveFontFamily : null,
+                    fontFamily: _toUnicode ? widget.settings.taiFontFamily : null,
                     fontSize: _toUnicode ? 28 : 16,
                     color: _output.isEmpty ? AppTheme.textMuted : AppTheme.primaryIndigo,
                   ),
