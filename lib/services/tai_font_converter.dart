@@ -76,8 +76,11 @@ class TaiFontConverter {
     return cp >= 0xAA80 && cp <= 0xAAAF;
   }
 
-  /// Chuyển font cũ "Thai VietNam chuan" -> Unicode Tai Viet (QĐ 1428).
-  static String legacyToUnicode(String input) {
+  /// Chuyển font cũ ("Thai VietNam chuan", "Thai VietNam co", "TayViet chuan") -> Unicode Tai Viet (QĐ 1428).
+  static String legacyToUnicode(String input, {String variant = 'chuan'}) {
+    if (variant == 'co' || variant == 'tayviet') {
+      input = input.replaceAll(']', '\uAAB7').replaceAll('`', '\uAADF');
+    }
     if (input.trim().isEmpty) return '';
     final sepRe = RegExp(r'([ \t\r\n/,.;:()?!\"' "'" r'“”–—-]+)');
     final matches = sepRe.allMatches(input).toList();

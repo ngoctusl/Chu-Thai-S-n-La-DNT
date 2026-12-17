@@ -603,7 +603,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                                   ),
                                   const SizedBox(width: 6),
                                   Text(
-                                    cat,
+                                    '$dBadge • $cat',
                                     style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
                                   ),
                                 ],

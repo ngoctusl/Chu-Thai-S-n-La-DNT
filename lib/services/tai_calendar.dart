@@ -28,6 +28,7 @@ class TaiCalendarDate {
 
   /// Vị trí trong chu kỳ 60 ngày (1..60)
   final int cycleDay60;
+  final String dayChiSymbol;
 
   const TaiCalendarDate({
     required this.solar,
@@ -48,6 +49,7 @@ class TaiCalendarDate {
     required this.yearCanTai,
     required this.yearChiTai,
     required this.cycleDay60,
+    required this.dayChiSymbol,
   });
 }
 
@@ -78,6 +80,11 @@ class TaiCalendarService {
     ['Tân', 'Huổng', 'ꪭꪺꪉ'],
     ['Nhâm', 'Táu', 'ꪹꪔ꫁ꪱ'],
     ['Quý', 'Cả', 'ꪀꪱ'],
+  ];
+
+  // 12 ký hiệu Địa Chi cổ (biểu tượng trực quan theo bảng trang 13 Q1)
+  static const List<String> diaChiSymbols = [
+    '↑', '↥', '⊞', '⟐', '⟜', '⟝', '⇕', '⟁', '⩓', '⩔', '⟠', '◈',
   ];
 
   // 12 Địa Chi chuẩn Q1 trang 13 (Việt, Thái phiên âm, chữ Thái)
@@ -178,7 +185,26 @@ class TaiCalendarService {
       yearCanTai: thienCan[yearCanIdx][1],
       yearChiTai: diaChi[yearChiIdx][1],
       cycleDay60: cycleDay60,
+      dayChiSymbol: diaChiSymbols[dayChiIdx],
     );
+  }
+
+
+  /// Tìm ngày Dương lịch tương ứng với (năm Âm lịch, Tháng Thái 1..12, Ngày Âm 1..30).
+  /// Quy ước Sơn La: Tháng Giêng Thái (1) = Tháng 7 Âm lịch.
+  static DateTime? findSolarFromTaiDate(int lunarYear, int taiMonthNumber, int lunarDay, {bool isLeapMonth = false}) {
+    final targetLunarMonth = ((taiMonthNumber - 1 + 6) % 12) + 1;
+    // Quét tối đa 420 ngày quanh năm đó (chạy < 1ms offline)
+    final start = DateTime(lunarYear, 1, 1);
+    for (int i = 0; i < 420; i++) {
+      final candidate = start.add(Duration(days: i));
+      final l = _convertSolar2Lunar(candidate.day, candidate.month, candidate.year, 7.0);
+      final wantLeap = isLeapMonth ? 1 : 0;
+      if (l[2] == lunarYear && l[1] == targetLunarMonth && l[0] == lunarDay && l[3] == wantLeap) {
+        return candidate;
+      }
+    }
+    return null;
   }
 
   // --- Thuật toán Âm lịch Việt Nam chuẩn (Hồ Ngọc Đức, UTC+7) ---

@@ -2,10 +2,12 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/app_models.dart';
 import '../services/tai_calendar.dart';
 import '../services/tai_font_converter.dart';
 import '../services/tai_speech_service.dart';
+import '../services/tai_transliterator.dart';
 import '../theme/app_theme.dart';
 
 /// Hub tiện ích v2.0.00 gồm 3 phân hệ:
@@ -79,6 +81,10 @@ class _CurriculumTabViewState extends State<CurriculumTabView> {
   List<Map<String, dynamic>> _lessons = [];
   bool _loading = true;
   int _bookFilter = 0; // 0 = Tất cả, 1 = Q1, 2 = Q2
+  Set<String> _doneIds = <String>{};
+  Map<String, int> _bestScores = <String, int>{};
+  static const String _kDoneKey = 'tai_v2_done_lessons';
+  static const String _kScoreKey = 'tai_v2_best_scores';
 
   @override
   void initState() {
@@ -86,7 +92,46 @@ class _CurriculumTabViewState extends State<CurriculumTabView> {
     _loadCurriculum();
   }
 
+  Future<void> _loadProgress() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final done = prefs.getStringList(_kDoneKey) ?? const [];
+      final rawScores = prefs.getString(_kScoreKey);
+      final scores = <String, int>{};
+      if (rawScores != null && rawScores.isNotEmpty) {
+        final m = jsonDecode(rawScores) as Map<String, dynamic>;
+        m.forEach((k, v) {
+          if (v is num) scores[k] = v.toInt();
+        });
+      }
+      if (mounted) {
+        setState(() {
+          _doneIds = done.toSet();
+          _bestScores = scores;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _markLessonDone(String id, {int? quizScore}) async {
+    final nextDone = Set<String>.from(_doneIds)..add(id);
+    final nextScores = Map<String, int>.from(_bestScores);
+    if (quizScore != null && quizScore > (nextScores[id] ?? -1)) {
+      nextScores[id] = quizScore;
+    }
+    setState(() {
+      _doneIds = nextDone;
+      _bestScores = nextScores;
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_kDoneKey, nextDone.toList());
+      await prefs.setString(_kScoreKey, jsonEncode(nextScores));
+    } catch (_) {}
+  }
+
   Future<void> _loadCurriculum() async {
+    _loadProgress();
     try {
       final raw = await rootBundle.loadString('assets/data/thai_curriculum.json');
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
@@ -111,6 +156,9 @@ class _CurriculumTabViewState extends State<CurriculumTabView> {
 
   void _openLessonDetail(Map<String, dynamic> lesson) {
     final vocab = (lesson['vocab'] as List<dynamic>? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .toList();
+    final dialogue = (lesson['dialogue'] as List<dynamic>? ?? [])
         .whereType<Map<String, dynamic>>()
         .toList();
     showModalBottomSheet(
@@ -152,6 +200,17 @@ class _CurriculumTabViewState extends State<CurriculumTabView> {
                     (lesson['title'] ?? '').toString(),
                     style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: AppTheme.textDark),
                   ),
+                  if ((lesson['tai_title'] ?? '').toString().isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      lesson['tai_title'].toString(),
+                      style: TextStyle(
+                        fontFamily: widget.settings.effectiveFontFamily,
+                        fontSize: 20,
+                        color: AppTheme.primaryIndigo,
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 6),
                   Text(
                     (lesson['focus'] ?? '').toString(),
@@ -188,6 +247,54 @@ class _CurriculumTabViewState extends State<CurriculumTabView> {
                     ),
                   ],
                   const SizedBox(height: 12),
+                  if (dialogue.isNotEmpty) ...[
+                    const Text(
+                      'Hội thoại mẫu (Quyển 2)',
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
+                    ),
+                    const SizedBox(height: 6),
+                    Container(
+                      width: double.maxFinite,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.blueGrey.shade100),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: dialogue.take(4).map((line) {
+                          final spk = (line['spk_r'] ?? '').toString();
+                          final lt = (line['t'] ?? '').toString();
+                          final lr = (line['r'] ?? '').toString();
+                          return InkWell(
+                            onTap: () => TaiSpeechService.speakRoman(lr),
+                            child: Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '$spk: $lt',
+                                    style: TextStyle(
+                                      fontFamily: widget.settings.effectiveFontFamily,
+                                      fontSize: 17,
+                                      color: AppTheme.primaryIndigo,
+                                    ),
+                                  ),
+                                  Text(
+                                    lr,
+                                    style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                   Text(
                     'Từ vựng trọng tâm (${vocab.length} mục)',
                     style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
@@ -235,6 +342,19 @@ class _CurriculumTabViewState extends State<CurriculumTabView> {
                                 trailing: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
+                                    IconButton(
+                                      tooltip: 'Đánh vần QĐ 1428',
+                                      icon: const Icon(Icons.spellcheck_rounded, size: 18),
+                                      onPressed: () {
+                                        final spell = TaiTransliterator.spellOutText(tai);
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          SnackBar(
+                                            content: Text(spell.isEmpty ? '$rom ($vi)' : spell),
+                                            duration: const Duration(seconds: 4),
+                                          ),
+                                        );
+                                      },
+                                    ),
                                     IconButton(
                                       icon: const Icon(Icons.volume_up_outlined, size: 19),
                                       onPressed: () => TaiSpeechService.speakRoman(rom),
@@ -395,6 +515,10 @@ class _CurriculumTabViewState extends State<CurriculumTabView> {
           builder: (ctx, setLocal) {
             final done = qIdx >= questions.length;
             if (done) {
+              final lid = (lesson['id'] ?? '').toString();
+              if (lid.isNotEmpty) {
+                WidgetsBinding.instance.addPostFrameCallback((_) => _markLessonDone(lid, quizScore: score));
+              }
               return AlertDialog(
                 title: const Text('Kết quả trắc nghiệm'),
                 content: Text(
@@ -515,6 +639,19 @@ class _CurriculumTabViewState extends State<CurriculumTabView> {
             ],
           ),
         ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+          child: Row(
+            children: [
+              const Icon(Icons.check_circle_outline_rounded, size: 15, color: AppTheme.primaryIndigo),
+              const SizedBox(width: 6),
+              Text(
+                'Tiến độ: ${_doneIds.length}/${_lessons.length} bài đã hoàn thành',
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.primaryIndigo),
+              ),
+            ],
+          ),
+        ),
         Expanded(
           child: ListView.builder(
             padding: const EdgeInsets.all(12),
@@ -523,6 +660,10 @@ class _CurriculumTabViewState extends State<CurriculumTabView> {
               final l = items[i];
               final vocab = (l['vocab'] as List<dynamic>? ?? []);
               final book = l['book'];
+              final lid = (l['id'] ?? '').toString();
+              final isDone = _doneIds.contains(lid);
+              final best = _bestScores[lid];
+              final taiTitle = (l['tai_title'] ?? '').toString();
               return Card(
                 margin: const EdgeInsets.only(bottom: 8),
                 child: ListTile(
@@ -536,11 +677,30 @@ class _CurriculumTabViewState extends State<CurriculumTabView> {
                     (l['title'] ?? '').toString(),
                     style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
                   ),
-                  subtitle: Text(
-                    'Q$book • ${l['topic']} • ${vocab.length} thẻ từ',
-                    style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (taiTitle.isNotEmpty)
+                        Text(
+                          taiTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: widget.settings.effectiveFontFamily,
+                            fontSize: 15,
+                            color: AppTheme.primaryIndigo,
+                          ),
+                        ),
+                      Text(
+                        'Q$book • ${l['topic']} • ${vocab.length} thẻ từ${best != null ? ' • Điểm cao nhất: $best' : ''}',
+                        style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                      ),
+                    ],
                   ),
-                  trailing: const Icon(Icons.chevron_right_rounded),
+                  trailing: Icon(
+                    isDone ? Icons.check_circle_rounded : Icons.chevron_right_rounded,
+                    color: isDone ? Colors.green.shade600 : null,
+                  ),
                 ),
               );
             },
@@ -568,6 +728,98 @@ class _TaiCalendarTabViewState extends State<TaiCalendarTabView> {
 
   void _shiftDays(int delta) {
     setState(() => _selected = _selected.add(Duration(days: delta)));
+  }
+
+  void _openReverseTaiDialog() {
+    int yr = _selected.year;
+    int tMonth = TaiCalendarService.convert(_selected).taiMonthNumber;
+    int lDay = TaiCalendarService.convert(_selected).lunarDay;
+    bool isLeap = false;
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final found = TaiCalendarService.findSolarFromTaiDate(yr, tMonth, lDay, isLeapMonth: isLeap);
+          final foundStr = found != null
+              ? '${found.day.toString().padLeft(2, '0')}/${found.month.toString().padLeft(2, '0')}/${found.year}'
+              : 'Không có ngày $lDay trong tháng này';
+          return AlertDialog(
+            title: const Text('Đổi Lịch Thái → Dương lịch', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<int>(
+                  value: tMonth,
+                  decoration: const InputDecoration(labelText: 'Tháng Thái (1–12)', border: OutlineInputBorder()),
+                  items: List.generate(12, (i) => DropdownMenuItem(
+                    value: i + 1,
+                    child: Text('Tháng ${i + 1}: ${TaiCalendarService.taiMonths[i][0]}', overflow: TextOverflow.ellipsis),
+                  )),
+                  onChanged: (v) { if (v != null) setLocal(() => tMonth = v); },
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        value: lDay,
+                        decoration: const InputDecoration(labelText: 'Ngày (1–30)', border: OutlineInputBorder()),
+                        items: List.generate(30, (i) => DropdownMenuItem(value: i + 1, child: Text('Ngày ${i + 1}'))),
+                        onChanged: (v) { if (v != null) setLocal(() => lDay = v); },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        value: yr,
+                        decoration: const InputDecoration(labelText: 'Năm Âm', border: OutlineInputBorder()),
+                        items: List.generate(11, (i) => _selected.year - 5 + i)
+                            .map((y) => DropdownMenuItem(value: y, child: Text('$y')))
+                            .toList(),
+                        onChanged: (v) { if (v != null) setLocal(() => yr = v); },
+                      ),
+                    ),
+                  ],
+                ),
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Tháng nhuận (nếu có)', style: TextStyle(fontSize: 13)),
+                  value: isLeap,
+                  onChanged: (v) => setLocal(() => isLeap = v ?? false),
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  width: double.maxFinite,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF6FF),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    'Dương lịch: $foundStr',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontWeight: FontWeight.w800, color: AppTheme.primaryIndigo),
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Đóng')),
+              FilledButton(
+                onPressed: found == null
+                    ? null
+                    : () {
+                        setState(() => _selected = found);
+                        Navigator.of(ctx).pop();
+                      },
+                child: const Text('Xem ngày này'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _pickDate() async {
@@ -636,7 +888,7 @@ class _TaiCalendarTabViewState extends State<TaiCalendarTabView> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Ngày ${info.dayCanTai} ${info.dayChiTai} (${info.dayCanVi} ${info.dayChiVi})',
+                  '${info.dayChiSymbol} Ngày ${info.dayCanTai} ${info.dayChiTai} (${info.dayCanVi} ${info.dayChiVi})',
                   style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 6),
@@ -661,6 +913,10 @@ class _TaiCalendarTabViewState extends State<TaiCalendarTabView> {
                     ActionChip(
                       label: const Text('Hôm nay'),
                       onPressed: () => setState(() => _selected = DateTime.now()),
+                    ),
+                    ActionChip(
+                      label: const Text('Thái → Dương'),
+                      onPressed: _openReverseTaiDialog,
                     ),
                   ],
                 ),
@@ -721,6 +977,7 @@ class FontConverterTabView extends StatefulWidget {
 class _FontConverterTabViewState extends State<FontConverterTabView> {
   final TextEditingController _inCtrl = TextEditingController();
   bool _toUnicode = true; // true = Legacy -> Unicode, false = Unicode -> Legacy
+  String _variant = 'chuan';
   String _output = '';
 
   @override
@@ -733,7 +990,7 @@ class _FontConverterTabViewState extends State<FontConverterTabView> {
     final txt = _inCtrl.text;
     setState(() {
       _output = _toUnicode
-          ? TaiFontConverter.legacyToUnicode(txt)
+          ? TaiFontConverter.legacyToUnicode(txt, variant: _variant)
           : TaiFontConverter.unicodeToLegacy(txt);
     });
   }
@@ -765,6 +1022,28 @@ class _FontConverterTabViewState extends State<FontConverterTabView> {
                     });
                   },
                 ),
+                if (_toUnicode) ...[
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    value: _variant,
+                    isDense: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Biến thể font nguồn',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'chuan', child: Text('Thai VietNam chuan (Lò Mai Cương)')),
+                      DropdownMenuItem(value: 'co', child: Text('Thai VietNam co (Biến thể cổ)')),
+                      DropdownMenuItem(value: 'tayviet', child: Text('TayViet chuan')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) {
+                        setState(() => _variant = v);
+                        _convert();
+                      }
+                    },
+                  ),
+                ],
                 const SizedBox(height: 10),
                 TextField(
                   controller: _inCtrl,

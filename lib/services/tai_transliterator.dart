@@ -209,6 +209,33 @@ class TaiTransliterator {
     return false;
   }
 
+  /// Cụm ngữ pháp, phó danh từ (loại từ) & mẫu câu nghi vấn/phủ định chuẩn Sơn La
+  /// (Ngôn Ngữ Học Đại Cương tr. 40, 52–56 & Giáo trình Q2).
+  static const Map<String, List<String>> _sonLaGrammarPhrases = {
+    'rồi hay chưa': ['ꪵꪩꪫ꫁ ꪫꪱ꪿ ꪹꪭ', 'lẹo va hê'],
+    'rồi chưa': ['ꪵꪩꪫ꫁ ꪫꪱ꪿ ꪹꪭ', 'lẹo va hê'],
+    'hay chưa': ['ꪫꪱ꪿ ꪹꪭ', 'va hê'],
+    'được không': ['ꪼꪒ꫁ ꪹꪚꪱ꪿', 'đảy báu'],
+    'có không': ['ꪣꪲ ꪹꪚꪱ꪿', 'mì báu'],
+    'không có': ['ꪹꪚꪱ꪿ ꪣꪲ', 'báu mì'],
+    'chưa ăn': ['ꪹꪚꪱ꪿ ꪹꪭ ꪀꪲꪙ', 'báu hê kin'],
+    'không biết': ['ꪹꪚꪱ꪿ ꪭꪴ꫁', 'báu hụ'],
+    'không đi': ['ꪹꪚꪱ꪿ ꪼꪜ', 'báu pây'],
+    'con người': ['ꪠꪴ꫁ ꪶꪁꪙ', 'phủ côn'],
+    'con đường': ['ꪹꪎꪸꪣ ꪕꪱꪉ', 'xểm tang'],
+    'con mắt': ['ꪵꪀꪙ ꪔꪱ', 'kén ta'],
+    'con dao': ['ꪢꪱꪀ ꪣꪲꪒ', 'mák mít'],
+    'cái rìu': ['ꪢꪱꪀ ꪂꪫꪱꪙ', 'mák khoan'],
+    'con thuyền': ['ꪚꪰꪉ ꪹꪭ꪿', 'bẳng hưa'],
+    'con suối': ['ꪵꪣ꪿ ꪙꪾ꫁', 'mè nặm'],
+    'tên gì': ['ꪋꪳ꪿ ꪎꪰꪉ', 'chừ xằng'],
+    'ở đâu': ['ꪤꪴ꪿ ꪻꪒ', 'dú đàư'],
+    'cái gì': ['ꪎꪰꪉ', 'xằng'],
+    'người thái': ['ꪶꪁꪙ ꪼꪕ', 'côn tay'],
+    'chữ thái': ['ꪶꪔ ꪼꪕ', 'tô Tay'],
+    'không': ['ꪹꪚꪱ꪿', 'báu'],
+  };
+
   static OfflineTranslationResult translateVietnameseToTaiOffline(
     String vietInput, {
     bool phoneticNameMode = false,
@@ -268,7 +295,37 @@ class TaiTransliterator {
       TaiDictEntry? bestMatch;
       int bestLen = 0;
 
-      // Ưu tiên khớp cụm từ tiếng Việt dài nhất (4 → 1 từ)
+      // Ưu tiên cụm ngữ pháp, loại từ & mẫu câu chuẩn Sơn La dài nhất (4 → 1 từ)
+      List<String>? grammarHit;
+      for (int len = 4; len >= 1; len--) {
+        if (i + len > cleanedWords.length) continue;
+        final phraseLow = cleanedWords.sublist(i, i + len).join(' ').toLowerCase();
+        final g = _sonLaGrammarPhrases[phraseLow];
+        if (g != null) {
+          grammarHit = g;
+          bestLen = len;
+          break;
+        }
+      }
+      if (grammarHit != null) {
+        final gTai = grammarHit[0];
+        final gRom = grammarHit[1];
+        taiOut.add(gTai);
+        romanOut.add(gRom);
+        final spell = spellOutText(gTai);
+        breakdown.add(SyllableAnalysis(
+          tai: gTai,
+          roman: gRom,
+          series: 'Ngữ pháp Sơn La (QĐ 1428)',
+          toneDesc: cleanedWords.sublist(i, i + bestLen).join(' '),
+          spelling: spell,
+          vietGloss: cleanedWords.sublist(i, i + bestLen).join(' '),
+        ));
+        i += bestLen;
+        continue;
+      }
+
+      // Ưu tiên khớp cụm từ tiếng Việt dài nhất (6 → 1 từ)
       for (int len = 6; len >= 1; len--) {
         if (i + len > cleanedWords.length) continue;
         final phrase = cleanedWords.sublist(i, i + len).join(' ');
