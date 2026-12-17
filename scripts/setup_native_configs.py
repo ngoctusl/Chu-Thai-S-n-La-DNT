@@ -845,7 +845,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode=58")
+            appendLine("versionCode=59")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -3304,6 +3304,44 @@ object OfflineTaiOcrEngine {{
         return s == "\uAABF" || s == "\uAAC1"
     }}
 
+    private fun isTaiCombiningChar(s: String): Boolean {{
+        if (s.isEmpty()) return false
+        val cp = s.codePointAt(0)
+        return cp == 0xAAB0 || cp == 0xAAB2 || cp == 0xAAB3 ||
+            cp == 0xAAB4 || cp == 0xAAB7 || cp == 0xAAB8 ||
+            cp == 0xAABE || cp == 0xAABF || cp == 0xAAC1
+    }}
+
+    private fun isCombiningAnchor(s: String): Boolean {{
+        if (s.isEmpty()) return false
+        val cp = s.codePointAt(0)
+        return cp in 0xAA80..0xAAAF || cp == 0xAAB1 || cp == 0xAAB5 ||
+            cp == 0xAAB6 || cp == 0xAAB9 || cp == 0xAABA || cp == 0xAABB ||
+            cp == 0xAABC || cp == 0xAABD || cp == 0xAAC0 || cp == 0xAAC2 ||
+            isTaiCombiningChar(s)
+    }}
+
+    private fun stripOrphanCombiningMarks(raw: String): String {{
+        if (raw.isEmpty()) return raw
+        val sb = StringBuilder(raw.length)
+        var prevCanAttach = false
+        var i = 0
+        while (i < raw.length) {{
+            val cp = raw.codePointAt(i)
+            val step = Character.charCount(cp)
+            val chStr = raw.substring(i, i + step)
+            val isComb = isTaiCombiningChar(chStr)
+            if (isComb && !prevCanAttach) {{
+                i += step
+                continue
+            }}
+            sb.append(chStr)
+            prevCanAttach = isCombiningAnchor(chStr)
+            i += step
+        }}
+        return sb.toString()
+    }}
+
     private fun runOnnxLine(
         bw: ByteArray,
         imgW: Int,
@@ -3386,6 +3424,11 @@ object OfflineTaiOcrEngine {{
                     if (isTaiToneChar(chStr) && prefix.isNotEmpty() && isTaiToneChar(prefix.takeLast(1))) {{
                         continue
                     }}
+                    if (isTaiCombiningChar(chStr)) {{
+                        if (prefix.isEmpty() || !isCombiningAnchor(prefix.takeLast(1))) {{
+                            continue
+                        }}
+                    }}
                     val pChar = logP[c]
                     val endsWithSame = prefix.isNotEmpty() && prefix.endsWith(chStr)
                     if (endsWithSame) {{
@@ -3413,7 +3456,8 @@ object OfflineTaiOcrEngine {{
             val lastTok = it.key.substringAfterLast(' ')
             logSumExp(it.value.first, it.value.second) + scoreTaiWord(lastTok)
         }}
-        val text = best?.key?.trim()?.replace(Regex("\\\\s+"), " ") ?: ""
+        val rawText = best?.key?.trim()?.replace(Regex("\\\\s+"), " ") ?: ""
+        val text = stripOrphanCombiningMarks(rawText).trim().replace(Regex("\\\\s+"), " ")
         return Pair(text, if (text.isNotEmpty()) 0.92f else 0f)
     }}
 
@@ -3585,7 +3629,7 @@ object OfflineTaiOcrEngine {{
                         mw.text.trim().any {{ ch -> ch in 'A'..'Z' || ch in 'a'..'z' || ch.code in 0x00C0..0x1EF9 }}
                 }}.sortedBy {{ it.box.left }}
                 val vietLineText = lineViet.joinToString(" ") {{ it.text.trim() }}.trim()
-                val isPureVietLine = vietLineText.isNotEmpty() && run {{
+                val isPureVietLine = vietLineText.isNotEmpty() && hasVietnameseDiacritic(vietLineText) && run {{
                     var vietCovW = 0
                     for (mw in lineViet) {{
                         vietCovW += max(0, mw.box.width())
@@ -3601,7 +3645,7 @@ object OfflineTaiOcrEngine {{
                         }}
                     }}
                     val spanW = max(1, inkX1 - inkX0 + 1)
-                    vietCovW >= spanW * 0.55f
+                    vietCovW >= spanW * 0.62f
                 }}
                 if (isPureVietLine) {{
                     onnxViet.add(vietLineText)
