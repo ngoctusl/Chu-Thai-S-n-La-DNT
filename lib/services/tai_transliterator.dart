@@ -1003,6 +1003,7 @@ class TaiTransliterator {
       'gh': ['\uAA86', '\uAA87'],
       'gi': ['\uAAA4', '\uAAA5'],
       'ch': ['\uAA8A', '\uAA8B'],
+      'ts': ['\uAA8A', '\uAA8B'],
       'nh': ['\uAA90', '\uAA91'],
       'th': ['\uAA96', '\uAA97'],
       'ph': ['\uAAA0', '\uAAA1'],
@@ -1173,6 +1174,8 @@ class TaiTransliterator {
       case 'ây':
         return '\uAABC$initialTai$toneTai';
       case 'aư':
+      case 'ăư':
+      case 'âư':
         return '\uAABB$initialTai$toneTai';
       case 'au':
       case 'âu':

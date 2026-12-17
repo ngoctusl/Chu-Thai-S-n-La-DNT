@@ -39,6 +39,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
   String _query = '';
   String _selectedCategory = 'Tất cả';
   String _selectedLetter = 'Tất cả';
+  String _selectedDialect = 'ALL'; // ALL, SL, MS
   Set<String> _favoriteKeys = <String>{};
   bool _isListeningVoice = false;
 
@@ -205,8 +206,10 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
       required String vietLower,
       required String vietNorm,
       required String category,
+      required String dialect,
       required bool isCustom,
     }) {
+      if (_selectedDialect != 'ALL' && !isCustom && dialect != _selectedDialect) return;
       final isFav = _favoriteKeys.contains(_favKey(roman, viet));
       if (_selectedCategory == _kFavCategory) {
         if (!isFav) return;
@@ -222,6 +225,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
           'roman': roman,
           'viet': viet,
           'category': category,
+          'dialect': dialect,
           'isCustom': isCustom,
           'isFav': isFav,
         });
@@ -243,6 +247,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
           'roman': roman,
           'viet': viet,
           'category': category,
+          'dialect': dialect,
           'isCustom': isCustom,
           'isFav': isFav,
         });
@@ -257,6 +262,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
           'roman': roman,
           'viet': viet,
           'category': category,
+          'dialect': dialect,
           'isCustom': isCustom,
           'isFav': isFav,
         });
@@ -274,6 +280,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
         vietLower: c.viet.toLowerCase(),
         vietNorm: TaiSonLaDictionary.normalizeLatin(c.viet),
         category: c.category,
+        dialect: 'SL',
         isCustom: true,
       );
     }
@@ -289,6 +296,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
         vietLower: e.vietLower,
         vietNorm: e.vietNorm,
         category: e.category,
+        dialect: e.dialect,
         isCustom: false,
       );
     }
@@ -448,6 +456,8 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                     final roman = item['roman'] as String;
                     final viet = item['viet'] as String;
                     final cat = item['category'] as String;
+                    final dCode = (item['dialect'] ?? 'MS') as String;
+                    final dBadge = dCode == 'SL' ? 'QĐ 1428' : 'Mường So';
 
                     return Card(
                       margin: const EdgeInsets.only(bottom: 8),

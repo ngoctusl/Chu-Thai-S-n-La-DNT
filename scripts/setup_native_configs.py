@@ -845,7 +845,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode=59")
+            appendLine("versionCode=65")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -2190,25 +2190,14 @@ object OfflineTaiOcrEngine {{
             }}
         }}
 
-        val rad = max(24, min(w, h) / 8)
-        val bg = FloatArray(n)
+        // Ước lượng nền cục bộ bằng morphological closing (dilate + erode) cỡ vừa để khử sạch nền highlight xám từng dòng
+        val kBg = (min(w, h) / 22).coerceIn(19, 39) or 1
+        val dilatedBg = morphV(morphH(gray, w, h, kBg, true), w, h, kBg, true)
+        val bg = morphV(morphH(dilatedBg, w, h, kBg, false), w, h, kBg, false)
         val bgHist = IntArray(256)
-        for (y in 0 until h) {{
-            val y1 = max(0, y - rad)
-            val y2 = min(h - 1, y + rad)
-            val yOff = y * w
-            for (x in 0 until w) {{
-                val x1 = max(0, x - rad)
-                val x2 = min(w - 1, x + rad)
-                val cnt = (x2 - x1 + 1) * (y2 - y1 + 1)
-                val sum = integ[(y2 + 1) * (w + 1) + (x2 + 1)] -
-                    integ[y1 * (w + 1) + (x2 + 1)] -
-                    integ[(y2 + 1) * (w + 1) + x1] +
-                    integ[y1 * (w + 1) + x1]
-                val localBg = max(1f, (sum / cnt).toFloat())
-                bg[yOff + x] = localBg
-                bgHist[localBg.toInt().coerceIn(0, 255)]++
-            }}
+        for (i in 0 until n) {{
+            if (bg[i] < 1f) bg[i] = 1f
+            bgHist[bg[i].toInt().coerceIn(0, 255)]++
         }}
 
         // Ước lượng độ sáng nền giấy (phân vị 85% của bg) và khóa sàn nền để chữ in đậm KHÔNG bị rỗng ruột
@@ -2351,6 +2340,56 @@ object OfflineTaiOcrEngine {{
                 bw[i] = 1
             }} else {{
                 cleanInv[i] = 0f
+            }}
+        }}
+        // Xóa chấm nhiễu li ti (<=3px) và đường viền khung cắt mảnh kéo dài dọc/ngang (>45% trang)
+        val visited = ByteArray(n)
+        val queue = IntArray(n)
+        val compPts = IntArray(n)
+        for (startIdx in 0 until n) {{
+            if (bw[startIdx].toInt() != 1 || visited[startIdx].toInt() != 0) continue
+            var qh = 0
+            var qt = 0
+            var cCnt = 0
+            queue[qt++] = startIdx
+            visited[startIdx] = 1
+            var minX = startIdx % w
+            var maxX = minX
+            var minY = startIdx / w
+            var maxY = minY
+            while (qh < qt) {{
+                val cur = queue[qh++]
+                compPts[cCnt++] = cur
+                val cx = cur % w
+                val cy = cur / w
+                if (cx < minX) minX = cx
+                if (cx > maxX) maxX = cx
+                if (cy < minY) minY = cy
+                if (cy > maxY) maxY = cy
+                val y0n = max(0, cy - 1)
+                val y1n = min(h - 1, cy + 1)
+                val x0n = max(0, cx - 1)
+                val x1n = min(w - 1, cx + 1)
+                for (ny in y0n..y1n) {{
+                    val nOff = ny * w
+                    for (nx in x0n..x1n) {{
+                        val ni = nOff + nx
+                        if (bw[ni].toInt() == 1 && visited[ni].toInt() == 0) {{
+                            visited[ni] = 1
+                            queue[qt++] = ni
+                        }}
+                    }}
+                }}
+            }}
+            val cw = maxX - minX + 1
+            val ch = maxY - minY + 1
+            val isBorderLine = (ch > h * 0.45f && cw <= 16) || (cw > w * 0.45f && ch <= 16)
+            if (cCnt <= 3 || isBorderLine) {{
+                for (k in 0 until cCnt) {{
+                    val pi = compPts[k]
+                    bw[pi] = 0
+                    cleanInv[pi] = 0f
+                }}
             }}
         }}
         return CleanedPaper(cleanInv, bg, bw, floorT, paperBg)
@@ -3101,33 +3140,69 @@ object OfflineTaiOcrEngine {{
      * Chỉ xoay khi cải thiện phương sai >= 12% để tuyệt đối không làm lệch ảnh thẳng.
      */
     private fun autoDeskewBitmap(src: Bitmap): Bitmap {{
-        if (src.width < 200 || src.height < 120) return src
-        val previewMax = 280
+        if (src.width < 160 || src.height < 100) return src
+        val previewMax = 420
         val sc = min(previewMax.toFloat() / src.width, previewMax.toFloat() / src.height).coerceAtMost(1f)
-        val pw = max(40, (src.width * sc).toInt())
-        val ph = max(30, (src.height * sc).toInt())
+        val pw = max(48, (src.width * sc).toInt())
+        val ph = max(36, (src.height * sc).toInt())
         val small = Bitmap.createScaledBitmap(src, pw, ph, true)
         val px = IntArray(pw * ph)
         small.getPixels(px, 0, pw, 0, 0, pw, ph)
         if (small != src) small.recycle()
 
-        var sumLum = 0.0
         val lum = FloatArray(pw * ph)
-        for (i in px.indices) {{
-            val p = px[i]
-            val v = 0.299f * ((p shr 16) and 0xFF) + 0.587f * ((p shr 8) and 0xFF) + 0.114f * (p and 0xFF)
-            lum[i] = v
-            sumLum += v
+        val integ = DoubleArray((pw + 1) * (ph + 1))
+        for (y in 0 until ph) {{
+            var rowSum = 0.0
+            val off = y * pw
+            val iyOff = (y + 1) * (pw + 1)
+            val iyPrev = y * (pw + 1)
+            for (x in 0 until pw) {{
+                val p = px[off + x]
+                val v = 0.299f * ((p shr 16) and 0xFF) + 0.587f * ((p shr 8) and 0xFF) + 0.114f * (p and 0xFF)
+                lum[off + x] = v
+                rowSum += v.toDouble()
+                integ[iyOff + x + 1] = integ[iyPrev + x + 1] + rowSum
+            }}
         }}
-        val meanLum = (sumLum / (pw * ph)).toFloat()
-        val thr = meanLum - 22f
+        val rad = max(8, min(pw, ph) / 18)
+        val diff = FloatArray(pw * ph)
+        val diffHist = IntArray(256)
+        for (y in 0 until ph) {{
+            val y1 = max(0, y - rad)
+            val y2 = min(ph - 1, y + rad)
+            val off = y * pw
+            for (x in 0 until pw) {{
+                val x1 = max(0, x - rad)
+                val x2 = min(pw - 1, x + rad)
+                val cnt = (x2 - x1 + 1) * (y2 - y1 + 1)
+                val sum = integ[(y2 + 1) * (pw + 1) + (x2 + 1)] -
+                    integ[y1 * (pw + 1) + (x2 + 1)] -
+                    integ[(y2 + 1) * (pw + 1) + x1] +
+                    integ[y1 * (pw + 1) + x1]
+                val d = max(0f, (sum / cnt).toFloat() - lum[off + x])
+                diff[off + x] = d
+                diffHist[d.toInt().coerceIn(0, 255)]++
+            }}
+        }}
+        var acc = 0
+        val tgt92 = ((pw * ph) * 0.92).toInt()
+        var p92 = 30f
+        for (v in 0..255) {{
+            acc += diffHist[v]
+            if (acc >= tgt92) {{
+                p92 = v.toFloat()
+                break
+            }}
+        }}
+        val thr = max(14f, p92 * 0.45f)
         val inkX = IntArray(pw * ph)
         val inkY = IntArray(pw * ph)
         var inkCount = 0
         for (y in 2 until ph - 2) {{
             val off = y * pw
             for (x in 2 until pw - 2) {{
-                if (lum[off + x] < thr) {{
+                if (diff[off + x] > thr) {{
                     inkX[inkCount] = x
                     inkY[inkCount] = y
                     inkCount++
@@ -3138,17 +3213,18 @@ object OfflineTaiOcrEngine {{
 
         val cx = pw * 0.5
         val cy = ph * 0.5
-        val hist = IntArray(ph + 40)
+        val padHist = max(40, pw / 3)
+        val hist = IntArray(ph + padHist * 2)
 
         fun scoreAngle(deg: Float): Double {{
-            val rad = Math.toRadians(deg.toDouble())
-            val sinA = kotlin.math.sin(rad)
-            val cosA = kotlin.math.cos(rad)
+            val radA = Math.toRadians(deg.toDouble())
+            val sinA = kotlin.math.sin(radA)
+            val cosA = kotlin.math.cos(radA)
             hist.fill(0)
             for (i in 0 until inkCount) {{
                 val dx = inkX[i] - cx
                 val dy = inkY[i] - cy
-                val ny = (dx * sinA + dy * cosA + cy).toInt() + 20
+                val ny = (dx * sinA + dy * cosA + cy).toInt() + padHist
                 if (ny in hist.indices) hist[ny]++
             }}
             var sumSq = 0.0
@@ -3161,25 +3237,26 @@ object OfflineTaiOcrEngine {{
         val baseScore = scoreAngle(0f)
         var bestAngle = 0f
         var bestScore = baseScore
-        val coarseAngles = floatArrayOf(-6f, -4.5f, -3f, -1.5f, 1.5f, 3f, 4.5f, 6f)
-        for (deg in coarseAngles) {{
-            val s = scoreAngle(deg)
+        var a = -18f
+        while (a <= 18.01f) {{
+            val s = scoreAngle(a)
             if (s > bestScore) {{
                 bestScore = s
-                bestAngle = deg
+                bestAngle = a
             }}
+            a += 1.5f
         }}
-        if (bestAngle != 0f) {{
-            for (delta in floatArrayOf(-0.5f, 0.5f)) {{
-                val deg = bestAngle + delta
-                val s = scoreAngle(deg)
-                if (s > bestScore) {{
-                    bestScore = s
-                    bestAngle = deg
-                }}
+        var fa = bestAngle - 1.5f
+        val faEnd = bestAngle + 1.51f
+        while (fa <= faEnd) {{
+            val s = scoreAngle(fa)
+            if (s > bestScore) {{
+                bestScore = s
+                bestAngle = fa
             }}
+            fa += 0.25f
         }}
-        if (kotlin.math.abs(bestAngle) < 1.5f || bestScore < baseScore * 1.12) {{
+        if (kotlin.math.abs(bestAngle) < 0.4f || bestScore < baseScore * 1.04) {{
             return src
         }}
 
@@ -3197,6 +3274,8 @@ object OfflineTaiOcrEngine {{
     private var ortSession: OrtSession? = null
     private var onnxVocab: List<String>? = null
     private var onnxSource: String = "none"
+    private var dictQdExact: HashSet<String>? = null
+    private var dictQdNoTone: HashSet<String>? = null
     private var dictSylsExact: HashSet<String>? = null
     private var dictSylsNoTone: HashSet<String>? = null
 
@@ -3209,23 +3288,39 @@ object OfflineTaiOcrEngine {{
 
     private fun ensureDictSets(assets: AssetManager) {{
         if (dictSylsExact != null) return
+        val qdExact = HashSet<String>()
+        val qdNoTone = HashSet<String>()
         val exact = HashSet<String>()
         val noTone = HashSet<String>()
         try {{
             val raw = assets.open("flutter_assets/assets/data/thai_sonla_dictionary.json").bufferedReader().use {{ it.readText() }}
             val trimmed = raw.trim()
             val arr = if (trimmed.startsWith("{{")) JSONObject(trimmed).getJSONArray("entries") else JSONArray(trimmed)
+            val vowelRegex = Regex("[aăâeêioôơuưyàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]", RegexOption.IGNORE_CASE)
             for (i in 0 until arr.length()) {{
-                val t = arr.getJSONObject(i).optString("t", "").trim()
+                val obj = arr.getJSONObject(i)
+                val t = obj.optString("t", "").trim()
                 if (t.isEmpty()) continue
-                for (tok in t.split(Regex("\\\\s+"))) {{
-                    if (tok.isNotEmpty()) {{
-                        exact.add(tok)
-                        noTone.add(tok.replace("\uAABF", "").replace("\uAAC1", ""))
+                val isQd = obj.optString("s", "") == "QĐ 1428" || obj.optString("d", "") == "SL"
+                val r = obj.optString("r", "").trim()
+                val rToks = if (r.isNotEmpty()) r.split(Regex("\\\\s+")) else emptyList()
+                val tToks = t.split(Regex("\\\\s+"))
+                for (idx in tToks.indices) {{
+                    val tok = tToks[idx]
+                    if (tok.isEmpty()) continue
+                    if (!isQd && idx < rToks.size && !vowelRegex.containsMatchIn(rToks[idx])) continue
+                    val stripped = tok.replace("\uAABF", "").replace("\uAAC1", "")
+                    if (isQd) {{
+                        qdExact.add(tok)
+                        qdNoTone.add(stripped)
                     }}
+                    exact.add(tok)
+                    noTone.add(stripped)
                 }}
             }}
         }} catch (_: Exception) {{}}
+        dictQdExact = qdExact
+        dictQdNoTone = qdNoTone
         dictSylsExact = exact
         dictSylsNoTone = noTone
     }}
@@ -3283,20 +3378,24 @@ object OfflineTaiOcrEngine {{
 
     private fun scoreTaiWord(tok: String): Float {{
         if (tok.isEmpty()) return 0f
+        val qdExact = dictQdExact
+        val qdNoTone = dictQdNoTone
         val exact = dictSylsExact ?: return 0f
         val noTone = dictSylsNoTone ?: return 0f
         val firstCp = tok.codePointAt(0)
-        return if (firstCp == 0xAAB1 || firstCp == 0xAABA || firstCp == 0xAABD ||
+        if (firstCp == 0xAAB1 || firstCp == 0xAABA || firstCp == 0xAABD ||
             firstCp == 0xAAB0 || firstCp == 0xAAB2 || firstCp == 0xAAB3 ||
             firstCp == 0xAAB4 || firstCp == 0xAAB7 || firstCp == 0xAAB8 ||
             firstCp == 0xAABE || firstCp == 0xAABF || firstCp == 0xAAC1) {{
-            -2.5f
-        }} else if (exact.contains(tok)) {{
-            1.8f
-        }} else if (noTone.contains(tok.replace("\uAABF", "").replace("\uAAC1", ""))) {{
-            1.0f
-        }} else {{
-            0f
+            return -2.5f
+        }}
+        val stripped = tok.replace("\uAABF", "").replace("\uAAC1", "")
+        return when {{
+            qdExact?.contains(tok) == true -> 2.2f
+            qdNoTone?.contains(stripped) == true -> 1.3f
+            exact.contains(tok) -> 1.5f
+            noTone.contains(stripped) -> 0.8f
+            else -> 0f
         }}
     }}
 
@@ -3372,18 +3471,33 @@ object OfflineTaiOcrEngine {{
         val cw = cx1 - cx0 + 1
         val ch = cy1 - cy0 + 1
         val targetH = 64
-        val rawW = max(16, (cw * (targetH.toFloat() / ch)).toInt()).coerceAtMost(768)
+        val rawW = max(16, (cw * (targetH.toFloat() / ch)).toInt()).coerceAtMost(1280)
         val targetW = ((rawW + 3) / 4) * 4
         val buf = FloatBuffer.allocate(targetH * targetW)
+        val scaleY = ch.toFloat() / targetH.toFloat()
+        val scaleX = cw.toFloat() / rawW.toFloat()
         for (y in 0 until targetH) {{
-            val sy = (cy0 + (y * ch / targetH)).coerceIn(cy0, cy1)
-            val sOff = sy * imgW
+            val fy = cy0 + (y + 0.5f) * scaleY - 0.5f
+            val y0i = fy.toInt().coerceIn(cy0, cy1)
+            val y1i = (y0i + 1).coerceIn(cy0, cy1)
+            val wy = (fy - y0i).coerceIn(0f, 1f)
+            val off0 = y0i * imgW
+            val off1 = y1i * imgW
             for (x in 0 until targetW) {{
                 if (x >= rawW) {{
                     buf.put(0.95f)
                 }} else {{
-                    val sx = (cx0 + (x * cw / rawW)).coerceIn(cx0, cx1)
-                    buf.put(if (bw[sOff + sx].toInt() == 1) -0.85f else 0.95f)
+                    val fx = cx0 + (x + 0.5f) * scaleX - 0.5f
+                    val x0i = fx.toInt().coerceIn(cx0, cx1)
+                    val x1i = (x0i + 1).coerceIn(cx0, cx1)
+                    val wx = (fx - x0i).coerceIn(0f, 1f)
+                    val v00 = if (bw[off0 + x0i].toInt() == 1) -0.85f else 0.95f
+                    val v01 = if (bw[off0 + x1i].toInt() == 1) -0.85f else 0.95f
+                    val v10 = if (bw[off1 + x0i].toInt() == 1) -0.85f else 0.95f
+                    val v11 = if (bw[off1 + x1i].toInt() == 1) -0.85f else 0.95f
+                    val top = v00 + (v01 - v00) * wx
+                    val bot = v10 + (v11 - v10) * wx
+                    buf.put(top + (bot - top) * wy)
                 }}
             }}
         }}
@@ -3546,32 +3660,89 @@ object OfflineTaiOcrEngine {{
             rawRanges.add(Pair(lineStart, h - 1))
         }}
 
-        // Tách các khối quá cao (> 2.1x chiều cao dòng trung vị) tại thung lũng mật độ ngang
+        // Làm mượt mật độ ngang + ước lượng chiều cao ký tự thực (p75 của thành phần liên thông)
+        val smoothInk = FloatArray(h)
+        for (y in 0 until h) {{
+            val up = if (y > 0) rowInk[y - 1] else rowInk[y]
+            val dn = if (y + 1 < h) rowInk[y + 1] else rowInk[y]
+            smoothInk[y] = 0.25f * up + 0.50f * rowInk[y] + 0.25f * dn
+        }}
+        val charHeights = ArrayList<Int>()
+        run {{
+            val vis = ByteArray(w * h)
+            val q = IntArray(w * h)
+            val maxCharH = max(24, (h * 0.25f).toInt())
+            for (idx in 0 until w * h) {{
+                if (bw[idx].toInt() != 1 || vis[idx].toInt() != 0) continue
+                var qh = 0
+                var qt = 0
+                q[qt++] = idx
+                vis[idx] = 1
+                var minY = idx / w
+                var maxY = minY
+                while (qh < qt) {{
+                    val cur = q[qh++]
+                    val cx = cur % w
+                    val cy = cur / w
+                    if (cy < minY) minY = cy
+                    if (cy > maxY) maxY = cy
+                    val y0n = max(0, cy - 1)
+                    val y1n = min(h - 1, cy + 1)
+                    val x0n = max(0, cx - 1)
+                    val x1n = min(w - 1, cx + 1)
+                    for (ny in y0n..y1n) {{
+                        val nOff = ny * w
+                        for (nx in x0n..x1n) {{
+                            val ni = nOff + nx
+                            if (bw[ni].toInt() == 1 && vis[ni].toInt() == 0) {{
+                                vis[ni] = 1
+                                q[qt++] = ni
+                            }}
+                        }}
+                    }}
+                }}
+                val ch = maxY - minY + 1
+                if (qt >= 12 && ch in 8..maxCharH) charHeights.add(ch)
+            }}
+        }}
+        charHeights.sort()
+        val estCharH = if (charHeights.size >= 5) charHeights[(charHeights.size * 3) / 4].toFloat() else 34f
+        val expectedLH = max(28f, estCharH * 1.55f)
+
+        // Tách khối dòng dính nhau CHỈ khi có thung lũng mật độ thực sự sâu (<= 30% đỉnh hai bên)
         val lineRanges = ArrayList<Pair<Int, Int>>()
-        val sortedLH = rawRanges.map {{ it.second - it.first + 1 }}.sorted()
-        val medLH = if (sortedLH.isEmpty()) 48 else max(22, sortedLH[sortedLH.size / 2])
         for ((y0, y1) in rawRanges) {{
             val lh = y1 - y0 + 1
-            if (lh > (medLH * 2.15f).toInt()) {{
+            if (lh > (expectedLH * 1.80f).toInt()) {{
                 var curStart = y0
-                while (y1 - curStart + 1 > (medLH * 1.85f).toInt()) {{
-                    val searchA = curStart + (medLH * 0.70f).toInt()
-                    val searchB = min(y1 - 12, curStart + (medLH * 1.55f).toInt())
+                while (y1 - curStart + 1 > (expectedLH * 1.65f).toInt()) {{
+                    val searchA = curStart + (expectedLH * 0.65f).toInt()
+                    val searchB = min(y1 - (expectedLH * 0.50f).toInt(), curStart + (expectedLH * 1.45f).toInt())
                     if (searchB <= searchA) break
                     var bestY = -1
-                    var minV = Int.MAX_VALUE
+                    var minV = Float.MAX_VALUE
                     for (yy in searchA..searchB) {{
-                        if (rowInk[yy] < minV) {{
-                            minV = rowInk[yy]
+                        if (smoothInk[yy] < minV) {{
+                            minV = smoothInk[yy]
                             bestY = yy
                         }}
                     }}
-                    if (bestY > curStart + 10) {{
+                    var peakAbove = 1f
+                    for (yy in curStart until bestY) {{
+                        if (smoothInk[yy] > peakAbove) peakAbove = smoothInk[yy]
+                    }}
+                    var peakBelow = 1f
+                    val belowEnd = min(y1, bestY + expectedLH.toInt())
+                    for (yy in (bestY + 1)..belowEnd) {{
+                        if (smoothInk[yy] > peakBelow) peakBelow = smoothInk[yy]
+                    }}
+                    val minPeak = min(peakAbove, peakBelow)
+                    if (bestY > curStart + 12 && minV <= minPeak * 0.30f) {{
                         lineRanges.add(Pair(curStart, bestY))
                         curStart = bestY + 1
                     }} else break
                 }}
-                if (y1 - curStart >= 10) lineRanges.add(Pair(curStart, y1))
+                if (y1 - curStart >= 8) lineRanges.add(Pair(curStart, y1))
             }} else {{
                 lineRanges.add(Pair(y0, y1))
             }}

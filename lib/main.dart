@@ -7,6 +7,7 @@ import 'screens/reference_screen.dart';
 import 'screens/scan_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/type_translate_screen.dart';
+import 'screens/tools_v2_screen.dart';
 import 'screens/voice_dialog_screen.dart';
 import 'services/storage_service.dart';
 import 'services/tai_speech_service.dart';
@@ -130,7 +131,7 @@ class _HomeShellState extends State<HomeShell> {
         onDeleteCustomEntry: _deleteCustomDictEntry,
         onSendToTranslator: _openTranslatorWith,
       ),
-      ReferenceScreen(settings: _settings),
+      ReferenceScreen(settings: _settings, onSendToTranslator: _openTranslatorWith),
       SettingsScreen(
         settings: _settings,
         onSaveSettings: _updateSettings,
@@ -169,6 +170,20 @@ class _HomeShellState extends State<HomeShell> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: '67 Bài học, Lịch Thái & Đổi Font cũ',
+            icon: const Icon(Icons.auto_stories_rounded, color: Color(0xFFFFE08A)),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ToolsV2Screen(
+                    settings: _settings,
+                    onSendToTranslator: _openTranslatorWith,
+                  ),
+                ),
+              );
+            },
+          ),
           IconButton(
             tooltip: 'Thoại 2 chiều (Việt ⇄ Thái)',
             icon: const Icon(Icons.record_voice_over_rounded, color: Color(0xFFFFE08A)),

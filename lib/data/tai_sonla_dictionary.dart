@@ -9,6 +9,7 @@ class TaiDictEntry {
   final String roman;
   final String viet;
   final String category;
+  final String dialect;
   final String romanLower;
   final String romanNorm;
   final String romanLoose;
@@ -21,12 +22,15 @@ class TaiDictEntry {
     required this.roman,
     required this.viet,
     required this.category,
+    this.dialect = 'MS',
   })  : romanLower = roman.toLowerCase(),
         romanNorm = TaiSonLaDictionary.normalizeLatin(roman),
         romanLoose = TaiSonLaDictionary.loosePhonetic(roman.toLowerCase()),
         wordCount = _countWords(roman),
         vietLower = viet.toLowerCase(),
         vietNorm = TaiSonLaDictionary.normalizeLatin(viet);
+
+  bool get isSonLaStandard => dialect == 'SL';
 
   static int _countWords(String s) {
     final t = s.trim();
@@ -52,6 +56,16 @@ class TaiSonLaDictionary {
     'Động từ & Hoạt động',
     'Tính từ & Trạng thái',
     'Thời gian & Số đếm',
+    'Gia đình & Dòng tộc',
+    'Bản làng & Quê hương',
+    'Thiên nhiên & Thời gian',
+    'Văn hóa dân tộc',
+    'Đất nước & Con người',
+    'Đảng & Bác Hồ',
+    'Lao động & Sản xuất',
+    'Khoa học & Giáo dục',
+    'Chăm sóc sức khỏe',
+    'Bảo vệ Tổ quốc',
     'Từ vựng tổng hợp',
   ];
 
@@ -105,9 +119,11 @@ class TaiSonLaDictionary {
         final roman = (item['r'] ?? '').toString();
         final viet = (item['v'] ?? '').toString();
         final cat = (item['c'] ?? 'Từ vựng tổng hợp').toString();
+        final src = (item['s'] ?? '').toString();
+        final dialect = (item['d'] ?? (src == 'QĐ 1428' ? 'SL' : 'MS')).toString();
         if (roman.isEmpty || viet.isEmpty) continue;
 
-        final entry = TaiDictEntry(tai: tai, roman: roman, viet: viet, category: cat);
+        final entry = TaiDictEntry(tai: tai, roman: roman, viet: viet, category: cat, dialect: dialect);
         list.add(entry);
 
         // Chỉ mục theo phiên âm (giữ ưu tiên mục từ xuất hiện trước — 214 mục QĐ 1428 nằm đầu)

@@ -180,28 +180,6 @@ class _ScanScreenState extends State<ScanScreen> {
     });
   }
 
-  Future<void> _importOnnxModel() async {
-    try {
-      final res = await NativeBridgeService.importOnnxOcrModel();
-      if (!mounted) return;
-      await _refreshOcrStatus();
-      if (!mounted) return;
-      final ok = res['ok'] == true;
-      final msg = (res['message'] ?? (ok ? 'Đã nạp model AI ONNX CTC!' : 'Đã hủy chọn model')).toString();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(msg),
-          backgroundColor: ok ? const Color(0xFF0E7C66) : Colors.orange.shade800,
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Lỗi nạp model: $e'), backgroundColor: Colors.red.shade700),
-      );
-    }
-  }
-
   Future<void> _saveTrainingSampleDialog(OcrResult res) async {
     final bytes = _selectedImageBytes;
     if (bytes == null) return;
@@ -448,7 +426,7 @@ class _ScanScreenState extends State<ScanScreen> {
 
         const SizedBox(height: 12),
 
-        // Thanh trạng thái lõi OCR (ONNX CTC vs Cổ điển) + Nạp model + Xuất mẫu viết tay
+        // Thanh trạng thái lõi OCR (ONNX CTC) + Xuất mẫu viết tay
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           margin: const EdgeInsets.only(bottom: 10),
@@ -486,34 +464,17 @@ class _ScanScreenState extends State<ScanScreen> {
                   ),
                 ],
               ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: _importOnnxModel,
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    icon: const Icon(Icons.upload_file_rounded, size: 15),
-                    label: const Text('Nạp model (.zip)', style: TextStyle(fontSize: 11.5)),
+              if (_sampleCount > 0)
+                FilledButton.tonalIcon(
+                  onPressed: _exportTrainingSamples,
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                  if (_sampleCount > 0) ...[
-                    const SizedBox(width: 6),
-                    FilledButton.tonalIcon(
-                      onPressed: _exportTrainingSamples,
-                      style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      icon: const Icon(Icons.archive_outlined, size: 15),
-                      label: Text('Xuất mẫu ($_sampleCount)', style: const TextStyle(fontSize: 11.5)),
-                    ),
-                  ],
-                ],
-              ),
+                  icon: const Icon(Icons.archive_outlined, size: 15),
+                  label: Text('Xuất mẫu ($_sampleCount)', style: const TextStyle(fontSize: 11.5)),
+                ),
             ],
           ),
         ),
