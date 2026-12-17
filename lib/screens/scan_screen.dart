@@ -44,11 +44,130 @@ class _ScanScreenState extends State<ScanScreen> {
   bool _onnxLoaded = false;
   String _onnxSource = 'none';
   int _sampleCount = 0;
+  bool _isInlineEditing = false;
+  final TextEditingController _inlineEditCtrl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
     _refreshOcrStatus();
+  }
+
+  @override
+  void dispose() {
+    _inlineEditCtrl.dispose();
+    super.dispose();
+  }
+
+  static bool _isTaiCodePoint(int cp) => cp >= 0xAA80 && cp <= 0xAADF;
+
+  TextSpan _buildBilingualSpan(String text, {double? taiFontSize}) {
+    final baseTaiSize = taiFontSize ?? widget.settings.taiFontSize;
+    final vietSize = (baseTaiSize * 0.72).clamp(14.0, 20.0);
+    final spans = <TextSpan>[];
+    if (text.isEmpty) {
+      return TextSpan(
+        text: '(Không trích xuất được chữ Thái)',
+        style: TextStyle(fontSize: vietSize, color: AppTheme.textMuted),
+      );
+    }
+    final buf = StringBuffer();
+    bool? curIsTai;
+    void flush() {
+      if (buf.isEmpty || curIsTai == null) return;
+      final isTai = curIsTai!;
+      spans.add(TextSpan(
+        text: buf.toString(),
+        style: isTai
+            ? TextStyle(
+                fontFamily: widget.settings.taiFontFamily,
+                fontSize: baseTaiSize,
+                height: 1.55,
+                color: AppTheme.textDark,
+              )
+            : TextStyle(
+                fontFamily: null,
+                fontSize: vietSize,
+                fontWeight: FontWeight.w500,
+                height: 1.45,
+                color: AppTheme.textDark,
+              ),
+      ));
+      buf.clear();
+    }
+
+    for (final cp in text.runes) {
+      final isTai = _isTaiCodePoint(cp);
+      // Keep spaces/newlines attached to current run to preserve natural spacing
+      if (cp == 0x20 || cp == 0x0A || cp == 0x09) {
+        if (curIsTai == null) curIsTai = false;
+        buf.writeCharCode(cp);
+      } else {
+        if (curIsTai != null && curIsTai != isTai) {
+          flush();
+        }
+        curIsTai = isTai;
+        buf.writeCharCode(cp);
+      }
+    }
+    flush();
+    return TextSpan(children: spans);
+  }
+
+  void _applyInlineEdit(OcrResult res) {
+    final edited = _inlineEditCtrl.text.trim();
+    if (edited.isEmpty) {
+      setState(() => _isInlineEditing = false);
+      return;
+    }
+    final lines = edited.split('\n');
+    final taiLines = <String>[];
+    final vietLines = <String>[];
+    for (final ln in lines) {
+      final t = ln.trim();
+      if (t.isEmpty) continue;
+      final hasTai = t.runes.any(_isTaiCodePoint);
+      if (hasTai) {
+        taiLines.add(t);
+      } else {
+        vietLines.add(t);
+      }
+    }
+    final newTai = taiLines.join('\n');
+    final newViet = vietLines.join('\n');
+    final offline = TaiTransliterator.translateOffline(newTai.isNotEmpty ? newTai : edited);
+    final newBreakdown = offline.breakdown
+        .map((s) => WordGloss(
+              tai: s.tai,
+              transliteration: s.roman,
+              vietnamese: s.vietGloss.isNotEmpty ? s.vietGloss : '(chưa có trong từ điển — bấm Tra Google)',
+              note: '\${s.series}\${s.toneDesc.isNotEmpty ? ' • \${s.toneDesc}' : ''}',
+            ))
+        .toList();
+    final updated = OcrResult(
+      id: res.id,
+      createdAt: res.createdAt,
+      taiScript: newTai,
+      transliteration: offline.transliteration,
+      ruleTransliteration: offline.transliteration,
+      vietnameseTranslation: offline.vietnamese,
+      vietnameseDetected: newViet,
+      bilingualScript: edited,
+      breakdown: newBreakdown,
+      notes: '\${res.notes.contains("(đã chỉnh sửa)") ? res.notes : "\${res.notes} (đã chỉnh sửa)"}',
+      sourceLabel: res.sourceLabel,
+    );
+    setState(() {
+      _currentResult = updated;
+      _isInlineEditing = false;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Đã cập nhật nội dung, phiên âm & nghĩa tiếng Việt tại chỗ!'),
+        backgroundColor: Color(0xFF0E7C66),
+        duration: Duration(seconds: 2),
+      ),
+    );
   }
 
   Future<void> _refreshOcrStatus() async {
@@ -227,6 +346,7 @@ class _ScanScreenState extends State<ScanScreen> {
           : res;
       setState(() {
         _currentResult = finalRes;
+        _isInlineEditing = false;
       });
       widget.onNewResult(finalRes);
     } catch (e) {
@@ -526,15 +646,14 @@ class _ScanScreenState extends State<ScanScreen> {
             return Card(
               margin: const EdgeInsets.only(bottom: 8),
               child: ListTile(
-                onTap: () => setState(() => _currentResult = item),
-                title: Text(
-                  item.taiScript.isNotEmpty ? item.taiScript : item.transliteration,
+                onTap: () => setState(() { _currentResult = item; _isInlineEditing = false; }),
+                title: Text.rich(
+                  _buildBilingualSpan(
+                    item.taiScript.isNotEmpty ? item.taiScript : item.transliteration,
+                    taiFontSize: 20,
+                  ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: item.taiScript.isNotEmpty ? widget.settings.taiFontFamily : null,
-                    fontSize: item.taiScript.isNotEmpty ? 20 : 14,
-                  ),
                 ),
                 subtitle: Text(
                   '${item.transliteration}\n→ ${item.vietnameseTranslation}',
@@ -685,6 +804,25 @@ class _ScanScreenState extends State<ScanScreen> {
                           ),
                         ),
                         IconButton(
+                          tooltip: _isInlineEditing ? 'Hủy sửa' : 'Sửa trực tiếp tại đây',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () {
+                            setState(() {
+                              if (_isInlineEditing) {
+                                _isInlineEditing = false;
+                              } else {
+                                _inlineEditCtrl.text = box1Text;
+                                _isInlineEditing = true;
+                              }
+                            });
+                          },
+                          icon: Icon(
+                            _isInlineEditing ? Icons.close_rounded : Icons.edit_rounded,
+                            size: 18,
+                            color: _isInlineEditing ? Colors.redAccent : AppTheme.primaryIndigo,
+                          ),
+                        ),
+                        IconButton(
                           tooltip: 'Sao chép',
                           visualDensity: VisualDensity.compact,
                           onPressed: () => _copy(box1Text, 'nội dung nhận diện'),
@@ -696,19 +834,54 @@ class _ScanScreenState extends State<ScanScreen> {
                       width: double.infinity,
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFFAF8F3),
+                        color: _isInlineEditing ? Colors.white : const Color(0xFFFAF8F3),
                         borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: Colors.grey.shade200),
-                      ),
-                      child: SelectableText(
-                        box1Text.isEmpty ? '(Không trích xuất được chữ Thái)' : box1Text,
-                        style: TextStyle(
-                          fontFamily: widget.settings.taiFontFamily,
-                          fontSize: widget.settings.taiFontSize,
-                          height: 1.5,
-                          color: AppTheme.textDark,
+                        border: Border.all(
+                          color: _isInlineEditing ? AppTheme.primaryIndigo : Colors.grey.shade200,
+                          width: _isInlineEditing ? 1.4 : 1.0,
                         ),
                       ),
+                      child: _isInlineEditing
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                TextField(
+                                  controller: _inlineEditCtrl,
+                                  maxLines: null,
+                                  minLines: 4,
+                                  style: TextStyle(
+                                    fontFamily: widget.settings.taiFontFamily,
+                                    fontSize: widget.settings.taiFontSize,
+                                    height: 1.5,
+                                    color: AppTheme.textDark,
+                                  ),
+                                  decoration: const InputDecoration(
+                                    isDense: true,
+                                    border: InputBorder.none,
+                                    hintText: 'Chỉnh sửa trực tiếp chữ Thái, dấu câu, tiếng Việt...',
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    TextButton(
+                                      onPressed: () => setState(() => _isInlineEditing = false),
+                                      child: const Text('Hủy'),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    FilledButton.icon(
+                                      onPressed: () => _applyInlineEdit(res),
+                                      icon: const Icon(Icons.check_rounded, size: 17),
+                                      label: const Text('Lưu & Dịch lại'),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            )
+                          : SelectableText.rich(
+                              _buildBilingualSpan(box1Text),
+                            ),
                     ),
                   ],
                 );

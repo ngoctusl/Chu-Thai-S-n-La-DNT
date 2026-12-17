@@ -845,7 +845,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode=56")
+            appendLine("versionCode=57")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -3212,7 +3212,7 @@ object OfflineTaiOcrEngine {{
         val exact = HashSet<String>()
         val noTone = HashSet<String>()
         try {{
-            val raw = assets.open("data/thai_sonla_dictionary.json").bufferedReader().use {{ it.readText() }}
+            val raw = assets.open("flutter_assets/assets/data/thai_sonla_dictionary.json").bufferedReader().use {{ it.readText() }}
             val trimmed = raw.trim()
             val arr = if (trimmed.startsWith("{{")) JSONObject(trimmed).getJSONArray("entries") else JSONArray(trimmed)
             for (i in 0 until arr.length()) {{
@@ -3248,8 +3248,8 @@ object OfflineTaiOcrEngine {{
             }}
             if (modelBytes == null) {{
                 try {{
-                    modelBytes = assets.open("ocr/tai_ocr_ctc.onnx").use {{ it.readBytes() }}
-                    vocabJson = assets.open("ocr/tai_ocr_vocab.json").bufferedReader().use {{ it.readText() }}
+                    modelBytes = assets.open("flutter_assets/assets/ocr/tai_ocr_ctc.onnx").use {{ it.readBytes() }}
+                    vocabJson = assets.open("flutter_assets/assets/ocr/tai_ocr_vocab.json").bufferedReader().use {{ it.readText() }}
                     srcLabel = "bundled"
                 }} catch (_: Exception) {{}}
             }}
@@ -3342,7 +3342,7 @@ object OfflineTaiOcrEngine {{
             val sOff = sy * imgW
             for (x in 0 until targetW) {{
                 if (x >= rawW) {{
-                    buf.put(1.0f)
+                    buf.put(0.95f)
                 }} else {{
                     val sx = (cx0 + (x * cw / rawW)).coerceIn(cx0, cx1)
                     buf.put(if (bw[sOff + sx].toInt() == 1) -0.85f else 0.95f)
@@ -3577,6 +3577,38 @@ object OfflineTaiOcrEngine {{
             var onnxConfSum = 0f
             var onnxGlyphs = 0
             for ((ly0, ly1) in lineRanges) {{
+                val lineMidY = (ly0 + ly1) * 0.5f
+                val lineLh = max(12, ly1 - ly0 + 1)
+                val lineViet = mlWords.filter {{ mw ->
+                    val b = mw.boundingBox
+                    b != null && b.centerY() >= ly0 - lineLh * 0.25f && b.centerY() <= ly1 + lineLh * 0.25f &&
+                        mw.text.trim().any {{ ch -> ch in 'A'..'Z' || ch in 'a'..'z' || ch.code in 0x00C0..0x1EF9 }}
+                }}.sortedBy {{ it.boundingBox?.left ?: 0 }}
+                val vietLineText = lineViet.joinToString(" ") {{ it.text.trim() }}.trim()
+                val isPureVietLine = vietLineText.isNotEmpty() && run {{
+                    var vietCovW = 0
+                    for (mw in lineViet) {{
+                        val b = mw.boundingBox
+                        if (b != null) vietCovW += max(0, b.width())
+                    }}
+                    var inkX0 = w; var inkX1 = 0
+                    for (y in ly0..ly1) {{
+                        val off = y * w
+                        for (x in 0 until w) {{
+                            if (bw[off + x].toInt() == 1) {{
+                                if (x < inkX0) inkX0 = x
+                                if (x > inkX1) inkX1 = x
+                            }}
+                        }}
+                    }}
+                    val spanW = max(1, inkX1 - inkX0 + 1)
+                    vietCovW >= spanW * 0.55f
+                }}
+                if (isPureVietLine) {{
+                    onnxViet.add(vietLineText)
+                    onnxBilingual.add(vietLineText)
+                    continue
+                }}
                 val (lineTxt, lineConf) = runOnnxLine(bw, w, h, ly0, ly1)
                 if (lineTxt.isNotEmpty()) {{
                     onnxLines.add(lineTxt)
@@ -3585,21 +3617,15 @@ object OfflineTaiOcrEngine {{
                     onnxGlyphs += lineTxt.replace(" ", "").length
                 }}
             }}
-            if (onnxLines.isNotEmpty()) {{
-                for (mw in mlWords) {{
-                    val mTxt = mw.text.trim()
-                    if (mTxt.isNotEmpty() && mTxt.any {{ it in 'A'..'Z' || it in 'a'..'z' || it.code > 127 }}) {{
-                        onnxViet.add(mTxt)
-                    }}
-                }}
-                val avgOnnx = ((onnxConfSum / onnxLines.size) * 100f).toInt().coerceIn(50, 99)
+            if (onnxLines.isNotEmpty() || onnxViet.isNotEmpty()) {{
+                val avgOnnx = if (onnxLines.isNotEmpty()) ((onnxConfSum / onnxLines.size) * 100f).toInt().coerceIn(50, 99) else 85
                 return mapOf(
                     "taiScript" to onnxLines.joinToString("\\n"),
-                    "vietnameseDetected" to onnxViet.joinToString(" "),
+                    "vietnameseDetected" to onnxViet.joinToString("\\n"),
                     "bilingualScript" to onnxBilingual.joinToString("\\n"),
                     "numbersDetected" to "",
                     "glyphCount" to onnxGlyphs,
-                    "lineCount" to onnxLines.size,
+                    "lineCount" to max(onnxLines.size, onnxBilingual.size),
                     "confidence" to avgOnnx,
                     "engineMode" to "onnx_ctc"
                 )
