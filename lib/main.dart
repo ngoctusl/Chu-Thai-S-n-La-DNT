@@ -104,6 +104,50 @@ class _HomeShellState extends State<HomeShell> {
     });
   }
 
+  void _openSettings() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(
+            title: const Text('Cài đặt Font & IME'),
+          ),
+          body: DefaultTabController(
+            length: 2,
+            child: Column(
+              children: [
+                Container(
+                  color: Colors.white,
+                  child: const TabBar(
+                    labelColor: AppTheme.primaryIndigo,
+                    indicatorColor: AppTheme.primaryIndigo,
+                    tabs: [
+                      Tab(text: 'Font & Bàn phím IME'),
+                      Tab(text: 'Đổi Font cũ'),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: TabBarView(
+                    children: [
+                      SettingsScreen(
+                        settings: _settings,
+                        onSaveSettings: _updateSettings,
+                      ),
+                      FontConverterTabView(
+                        settings: _settings,
+                        onSendToTranslator: _openTranslatorWith,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -117,24 +161,54 @@ class _HomeShellState extends State<HomeShell> {
         settings: _settings,
         history: _history,
         onNewResult: _addHistory,
-        onOpenSettings: () => setState(() => _tabIndex = 4),
+        onOpenSettings: _openSettings,
         onSendToTranslator: _openTranslatorWith,
       ),
       TypeTranslateScreen(
         settings: _settings,
         initialText: _pendingTranslatorText,
       ),
-      DictionaryScreen(
+      DefaultTabController(
+        length: 2,
+        child: Column(
+          children: [
+            Container(
+              color: Colors.white,
+              child: const TabBar(
+                labelColor: AppTheme.primaryIndigo,
+                indicatorColor: AppTheme.primaryIndigo,
+                tabs: [
+                  Tab(text: 'Tra từ điển'),
+                  Tab(text: 'Bảng chữ QĐ 1428'),
+                ],
+              ),
+            ),
+            Expanded(
+              child: TabBarView(
+                children: [
+                  DictionaryScreen(
+                    settings: _settings,
+                    customEntries: _customDict,
+                    onAddCustomEntry: _addCustomDictEntry,
+                    onDeleteCustomEntry: _deleteCustomDictEntry,
+                    onSendToTranslator: _openTranslatorWith,
+                  ),
+                  ReferenceScreen(
+                    settings: _settings,
+                    onSendToTranslator: _openTranslatorWith,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      CurriculumTabView(
         settings: _settings,
-        customEntries: _customDict,
-        onAddCustomEntry: _addCustomDictEntry,
-        onDeleteCustomEntry: _deleteCustomDictEntry,
         onSendToTranslator: _openTranslatorWith,
       ),
-      ReferenceScreen(settings: _settings, onSendToTranslator: _openTranslatorWith),
-      SettingsScreen(
+      TaiCalendarTabView(
         settings: _settings,
-        onSaveSettings: _updateSettings,
       ),
     ];
 
@@ -171,20 +245,6 @@ class _HomeShellState extends State<HomeShell> {
         ),
         actions: [
           IconButton(
-            tooltip: '67 Bài học, Lịch Thái & Đổi Font cũ',
-            icon: const Icon(Icons.auto_stories_rounded, color: Color(0xFFFFE08A)),
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => ToolsV2Screen(
-                    settings: _settings,
-                    onSendToTranslator: _openTranslatorWith,
-                  ),
-                ),
-              );
-            },
-          ),
-          IconButton(
             tooltip: 'Thoại 2 chiều (Việt ⇄ Thái)',
             icon: const Icon(Icons.record_voice_over_rounded, color: Color(0xFFFFE08A)),
             onPressed: () {
@@ -197,6 +257,11 @@ class _HomeShellState extends State<HomeShell> {
                 ),
               );
             },
+          ),
+          IconButton(
+            tooltip: 'Cài đặt Font, IME & Đổi Font cũ',
+            icon: const Icon(Icons.tune_rounded, color: Color(0xFFFFE08A)),
+            onPressed: _openSettings,
           ),
           Container(
             margin: const EdgeInsets.only(right: 12),
@@ -236,14 +301,14 @@ class _HomeShellState extends State<HomeShell> {
             label: 'Từ điển',
           ),
           NavigationDestination(
-            icon: Icon(Icons.grid_view_outlined),
-            selectedIcon: Icon(Icons.grid_view_rounded),
-            label: 'QĐ 1428',
+            icon: Icon(Icons.school_outlined),
+            selectedIcon: Icon(Icons.school_rounded),
+            label: 'Bài học',
           ),
           NavigationDestination(
-            icon: Icon(Icons.tune_outlined),
-            selectedIcon: Icon(Icons.tune_rounded),
-            label: 'Font & IME',
+            icon: Icon(Icons.calendar_month_outlined),
+            selectedIcon: Icon(Icons.calendar_month_rounded),
+            label: 'Lịch Thái',
           ),
         ],
       ),

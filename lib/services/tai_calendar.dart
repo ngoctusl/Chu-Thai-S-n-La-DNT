@@ -67,6 +67,27 @@ class TaiHourSlot {
   });
 }
 
+
+class TaiClockReading {
+  final DateTime now;
+  final String digitalClock;
+  final String taiScript;
+  final String taiRoman;
+  final String vietText;
+  final String ttsReading;
+  final TaiHourSlot hourSlot;
+
+  const TaiClockReading({
+    required this.now,
+    required this.digitalClock,
+    required this.taiScript,
+    required this.taiRoman,
+    required this.vietText,
+    required this.ttsReading,
+    required this.hourSlot,
+  });
+}
+
 class TaiCalendarService {
   // 10 Thiên Can (Việt, Thái phiên âm, chữ Thái)
   static const List<List<String>> thienCan = [
@@ -134,6 +155,100 @@ class TaiCalendarService {
     TaiHourSlot(range: '19:00–21:00', chiVi: 'Tuất', chiTai: 'Mệt', meaning: 'Chập tối'),
     TaiHourSlot(range: '21:00–23:00', chiVi: 'Hợi', chiTai: 'Caự', meaning: 'Đêm'),
   ];
+
+
+  // Số đếm 0..9 chuẩn Thái Sơn La (chữ Thái, phiên âm)
+  static const List<List<String>> _digitsTai = [
+    ['ꪎꪴꪙ', 'xun'],       // 0
+    ['ꪘꪳ꪿ꪉ', 'nưng'],     // 1
+    ['ꪎꪮꪉ', 'xong'],      // 2
+    ['ꪎꪱꪣ', 'xam'],       // 3
+    ['ꪎꪲ', 'xì'],         // 4
+    ['ꪬꪱ꫁', 'hả'],        // 5
+    ['ꪶꪬꪀ', 'hốc'],       // 6
+    ['ꪹꪊꪸꪒ', 'chết'],     // 7
+    ['ꪵꪜꪒ', 'pét'],       // 8
+    ['ꪹꪀꪱ꫁', 'cảu'],      // 9
+  ];
+
+  static List<String> _numberToTai(int n) {
+    if (n < 0) n = 0;
+    if (n <= 9) return _digitsTai[n];
+    if (n == 10) return const ['ꪎꪲꪚ', 'xíp'];
+    if (n < 20) {
+      final u = n % 10;
+      if (u == 1) return const ['ꪎꪲꪚ ꪹꪮꪸꪒ', 'xíp ết'];
+      return ['ꪎꪲꪚ ${_digitsTai[u][0]}', 'xíp ${_digitsTai[u][1]}'];
+    }
+    if (n < 30) {
+      final u = n % 10;
+      if (u == 0) return const ['ꪋꪱꪫ', 'xao'];
+      if (u == 1) return const ['ꪋꪱꪫ ꪹꪮꪸꪒ', 'xao ết'];
+      return ['ꪋꪱꪫ ${_digitsTai[u][0]}', 'xao ${_digitsTai[u][1]}'];
+    }
+    final tens = n ~/ 10;
+    final u = n % 10;
+    final tScript = '${_digitsTai[tens][0]} ꪎꪲꪚ';
+    final tRom = '${_digitsTai[tens][1]} xíp';
+    if (u == 0) return [tScript, tRom];
+    if (u == 1) return ['$tScript ꪹꪮꪸꪒ', '$tRom ết'];
+    return ['$tScript ${_digitsTai[u][0]}', '$tRom ${_digitsTai[u][1]}'];
+  }
+
+  /// Đọc giờ, phút, giây hiện tại sang tiếng Thái Sơn La (chữ Thái + phiên âm + TTS).
+  static TaiClockReading readCurrentTime(DateTime now) {
+    final h = now.hour;
+    final m = now.minute;
+    final s = now.second;
+    final digital =
+        '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+
+    // Giờ 12h + buổi theo cách nói Thái Sơn La
+    final h12 = (h % 12 == 0) ? 12 : (h % 12);
+    String periodScript;
+    String periodRom;
+    String periodVi;
+    if (h >= 5 && h <= 10) {
+      periodScript = 'ꪹꪋꪱ꫁';
+      periodRom = 'chạu';
+      periodVi = 'sáng';
+    } else if (h >= 11 && h <= 13) {
+      periodScript = 'ꪹꪕꪸ꫁ꪉ';
+      periodRom = 'tệng';
+      periodVi = 'trưa';
+    } else if (h >= 14 && h <= 17) {
+      periodScript = 'ꪵꪨꪉ';
+      periodRom = 'leng';
+      periodVi = 'chiều';
+    } else if (h >= 18 && h <= 21) {
+      periodScript = 'ꪃꪾ';
+      periodRom = 'khằm';
+      periodVi = 'tối';
+    } else {
+      periodScript = 'ꪃꪳꪙ';
+      periodRom = 'khưn';
+      periodVi = 'đêm';
+    }
+
+    final hTai = _numberToTai(h12);
+    final mTai = _numberToTai(m);
+    final sTai = _numberToTai(s);
+
+    final script = '${hTai[0]} ꪶꪣꪉ ${mTai[0]} ꪠꪴꪒ ${sTai[0]} ꪼꪥ $periodScript';
+    final rom = '${hTai[1]} mông ${mTai[1]} phút ${sTai[1]} giây $periodRom';
+    final viet = '$h12 giờ $m phút $s giây $periodVi';
+    final tts = '${hTai[1]} mông, ${mTai[1]} phút, ${sTai[1]} giây, $periodRom';
+
+    return TaiClockReading(
+      now: now,
+      digitalClock: digital,
+      taiScript: script,
+      taiRoman: rom,
+      vietText: viet,
+      ttsReading: tts,
+      hourSlot: currentHourSlot(now),
+    );
+  }
 
   static TaiHourSlot currentHourSlot(DateTime dt) {
     final h = dt.hour;

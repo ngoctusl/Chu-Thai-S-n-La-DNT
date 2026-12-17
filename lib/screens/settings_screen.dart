@@ -823,7 +823,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                                   SizedBox(height: 2),
                                   Text(
                                     'ꪹꪣꪉ ꪬꪹꪱ • ꪚꪮꪀ ꪚꪱꪙ',
-                                    style: TextStyle(fontFamily: 'TaiSonLaQD1428', fontSize: 18, color: AppTheme.primaryIndigo),
+                                    style: TextStyle(fontFamily: _fontFamily, fontSize: 18, color: AppTheme.primaryIndigo),
                                   ),
                                 ],
                               ),

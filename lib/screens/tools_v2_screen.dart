@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -420,7 +421,8 @@ class _CurriculumTabViewState extends State<CurriculumTabView> {
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontFamily: widget.settings.taiFontFamily,
-                            fontSize: 38,
+                            fontSize: 32,
+                            height: 1.55,
                             color: AppTheme.primaryIndigo,
                           ),
                         ),
@@ -549,7 +551,8 @@ class _CurriculumTabViewState extends State<CurriculumTabView> {
                     (item['t'] ?? '').toString(),
                     style: TextStyle(
                       fontFamily: widget.settings.taiFontFamily,
-                      fontSize: 34,
+                      fontSize: 30,
+                      height: 1.55,
                       color: AppTheme.primaryIndigo,
                     ),
                   ),
@@ -725,6 +728,24 @@ class TaiCalendarTabView extends StatefulWidget {
 
 class _TaiCalendarTabViewState extends State<TaiCalendarTabView> {
   DateTime _selected = DateTime.now();
+  DateTime _now = DateTime.now();
+  Timer? _clockTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) {
+        setState(() => _now = DateTime.now());
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _clockTimer?.cancel();
+    super.dispose();
+  }
 
   void _shiftDays(int delta) {
     setState(() => _selected = _selected.add(Duration(days: delta)));
@@ -835,13 +856,97 @@ class _TaiCalendarTabViewState extends State<TaiCalendarTabView> {
   @override
   Widget build(BuildContext context) {
     final info = TaiCalendarService.convert(_selected);
-    final curSlot = TaiCalendarService.currentHourSlot(DateTime.now());
+    final clock = TaiCalendarService.readCurrentTime(_now);
+    final curSlot = clock.hourSlot;
     final dStr = '${_selected.day.toString().padLeft(2, '0')}/${_selected.month.toString().padLeft(2, '0')}/${_selected.year}';
     final lStr = '${info.lunarDay}/${info.lunarMonth}${info.isLeapMonth ? ' nhuận' : ''}/${info.lunarYear}';
 
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
+        Card(
+          color: const Color(0xFFF8FAFC),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: AppTheme.primaryIndigo.withValues(alpha: 0.16)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.schedule_rounded, color: AppTheme.primaryIndigo, size: 22),
+                    const SizedBox(width: 8),
+                    Text(
+                      clock.digitalClock,
+                      style: const TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.0,
+                        color: AppTheme.primaryIndigo,
+                      ),
+                    ),
+                    const Spacer(),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEF3C7),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        'Giờ ${curSlot.chiTai} (${curSlot.chiVi})',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF92400E),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  clock.taiScript,
+                  style: TextStyle(
+                    fontFamily: widget.settings.taiFontFamily,
+                    fontSize: widget.settings.taiFontSize,
+                    height: 1.55,
+                    color: AppTheme.textDark,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${clock.taiRoman}  •  ${clock.vietText}',
+                  style: const TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () => TaiSpeechService.speakTaiReading(clock.ttsReading, slow: false),
+                      icon: const Icon(Icons.volume_up_rounded, size: 18),
+                      label: const Text('Đọc giờ hiện tại'),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: '${clock.taiScript} (${clock.taiRoman})'));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Đã sao chép giờ hiện tại bằng chữ Thái')),
+                        );
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 16),
+                      label: const Text('Copy'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
         Card(
           color: AppTheme.primaryIndigo,
           child: Padding(
@@ -1003,6 +1108,28 @@ class _FontConverterTabViewState extends State<FontConverterTabView> {
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
+        Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: const Color(0xFFEFF6FF),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFFBFDBFE)),
+          ),
+          child: const Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.info_outline_rounded, color: AppTheme.primaryIndigo, size: 20),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Công cụ kỹ thuật: Chỉ dùng khi bạn copy chữ Thái bị lỗi ký tự lạ từ file Word/PDF cũ gõ bằng font "Thai VietNam chuan" (vd: US& x}G → ꪹꪣꪉ ꪼꪕ). Không dùng để gõ tiếng Việt thường — để dịch tiếng Việt sang chữ Thái hãy dùng tab Gõ & Dịch.',
+                  style: TextStyle(fontSize: 12.5, height: 1.4, color: AppTheme.textDark),
+                ),
+              ),
+            ],
+          ),
+        ),
         Card(
           child: Padding(
             padding: const EdgeInsets.all(12),

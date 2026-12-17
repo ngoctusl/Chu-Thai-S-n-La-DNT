@@ -845,7 +845,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode=69")
+            appendLine("versionCode=73")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -3278,6 +3278,8 @@ object OfflineTaiOcrEngine {{
     private var dictQdNoTone: HashSet<String>? = null
     private var dictSylsExact: HashSet<String>? = null
     private var dictSylsNoTone: HashSet<String>? = null
+    private var dictQdByLen: Map<Int, List<String>>? = null
+    private var dictAllByLen: Map<Int, List<String>>? = null
 
     fun resetOnnxSession() {{
         try {{ ortSession?.close() }} catch (_: Exception) {{}}
@@ -3308,6 +3310,9 @@ object OfflineTaiOcrEngine {{
                 for (idx in tToks.indices) {{
                     val tok = tToks[idx]
                     if (tok.isEmpty()) continue
+                    // Tuyệt đối không nạp phụ âm/ký tự đơn 1 chữ cái vào từ điển chấm điểm CTC
+                    // (tránh lỗi beam search chèn dấu cách cắt vụn âm tiết như "ꪚꪱ ꪙ" thay vì "ꪚꪱꪙ")
+                    if (tok.length == 1 && tok != "\uAADB" && tok != "\uAADC") continue
                     if (!isQd && idx < rToks.size && !vowelRegex.containsMatchIn(rToks[idx])) continue
                     val stripped = tok.replace("\uAABF", "").replace("\uAAC1", "")
                     if (isQd) {{
@@ -3323,6 +3328,8 @@ object OfflineTaiOcrEngine {{
         dictQdNoTone = qdNoTone
         dictSylsExact = exact
         dictSylsNoTone = noTone
+        dictQdByLen = qdExact.filter {{ isValidQd1428Syllable(it) }}.groupBy {{ it.length }}
+        dictAllByLen = exact.filter {{ isValidQd1428Syllable(it) }}.groupBy {{ it.length }}
     }}
 
     private fun ensureOnnxLoaded(assets: AssetManager, filesDir: File?): Boolean {{
@@ -3389,13 +3396,17 @@ object OfflineTaiOcrEngine {{
             firstCp == 0xAABE || firstCp == 0xAABF || firstCp == 0xAAC1) {{
             return -2.5f
         }}
+        if (tok.length == 1) {{
+            return if (tok == "\uAADB" || tok == "\uAADC") 0.25f else -1.4f
+        }}
         val stripped = tok.replace("\uAABF", "").replace("\uAAC1", "")
+        // Luôn kèm phạt ranh giới khoảng trắng (-0.70f) để không bao giờ thưởng cho việc tách vụn 1 âm tiết thành 2 mảnh
         return when {{
-            qdExact?.contains(tok) == true -> 2.2f
-            qdNoTone?.contains(stripped) == true -> 1.3f
-            exact.contains(tok) -> 1.5f
-            noTone.contains(stripped) -> 0.8f
-            else -> 0f
+            qdExact?.contains(tok) == true -> 0.25f
+            exact.contains(tok) -> 0.10f
+            qdNoTone?.contains(stripped) == true -> -0.05f
+            noTone.contains(stripped) -> -0.20f
+            else -> -0.70f
         }}
     }}
 
@@ -3439,6 +3450,195 @@ object OfflineTaiOcrEngine {{
             i += step
         }}
         return sb.toString()
+    }}
+
+    private fun repairSplitTaiSyllables(line: String): String {{
+        val toks = line.split(Regex("\\\\s+")).filter {{ it.isNotEmpty() }}
+        if (toks.size < 2) return line
+        val qdExact = dictQdExact ?: emptySet()
+        val qdNoTone = dictQdNoTone ?: emptySet()
+        val exact = dictSylsExact ?: emptySet()
+        val out = ArrayList<String>(toks.size)
+        var i = 0
+        while (i < toks.size) {{
+            var merged = false
+            for (k in 3 downTo 2) {{
+                if (i + k <= toks.size) {{
+                    val slice = toks.subList(i, i + k)
+                    val hasFrag = slice.any {{ (it.length == 1 && it != "\uAADB" && it != "\uAADC") || !exact.contains(it) }}
+                    if (hasFrag) {{
+                        val cand = slice.joinToString("")
+                        val candNt = cand.replace("\uAABF", "").replace("\uAAC1", "")
+                        if (qdExact.contains(cand) || exact.contains(cand) || qdNoTone.contains(candNt)) {{
+                            out.add(cand)
+                            i += k
+                            merged = true
+                            break
+                        }}
+                    }}
+                }}
+            }}
+            if (!merged) {{
+                out.add(toks[i])
+                i++
+            }}
+        }}
+        return out.joinToString(" ")
+    }}
+
+    private val taiPreVowels = setOf('\uAAB5', '\uAAB6', '\uAAB9', '\uAABB', '\uAABC')
+    private val taiLegalFinals = setOf('\uAA80', '\uAA89', '\uAA92', '\uAA99', '\uAA9A', '\uAAA3', '\uAAA5', '\uAAAB')
+    private val taiToneChars = setOf('\uAABF', '\uAAC1')
+    private val taiPostVowels = setOf('\uAAB0', '\uAAB1', '\uAAB2', '\uAAB3', '\uAAB4', '\uAAB7', '\uAAB8', '\uAABA', '\uAABD', '\uAABE')
+
+    private val strokeConfusionPairs: HashSet<Int> by lazy {{
+        val pairs = arrayOf(
+            '\uAA80' to '\uAA81', '\uAA82' to '\uAA83', '\uAA89' to '\uAA8A', '\uAA8A' to '\uAA8B',
+            '\uAA8E' to '\uAA8F', '\uAA92' to '\uAA93', '\uAA94' to '\uAA95', '\uAA96' to '\uAA97',
+            '\uAA98' to '\uAA99', '\uAA9A' to '\uAA9B', '\uAA9C' to '\uAA9D', '\uAAA0' to '\uAAA1',
+            '\uAAA2' to '\uAAA3', '\uAAA4' to '\uAAA5', '\uAAA8' to '\uAAA9', '\uAAAC' to '\uAAAD',
+            '\uAAAE' to '\uAAAF', '\uAA9A' to '\uAA9C', '\uAA92' to '\uAA94', '\uAA89' to '\uAAAB',
+            '\uAAB9' to '\uAAB5', '\uAABB' to '\uAABC', '\uAAB1' to '\uAABD', '\uAAB2' to '\uAAB3',
+            '\uAABF' to '\uAAC1', '\uAAB7' to '\uAAB8', '\uAAB0' to '\uAAB7', '\uAA81' to '\uAA8F',
+            '\uAA82' to '\uAA81', '\uAA8A' to '\uAA99', '\uAAA8' to '\uAAA5', '\uAA96' to '\uAA95',
+            '\uAAA0' to '\uAA9C', '\uAA90' to '\uAA91', '\uAAA4' to '\uAAA8'
+        )
+        val set = HashSet<Int>(pairs.size * 2)
+        for ((a, b) in pairs) {{
+            set.add((a.code shl 16) or b.code)
+            set.add((b.code shl 16) or a.code)
+        }}
+        set
+    }}
+
+    /// Kiểm định cấu trúc âm tiết chuẩn QĐ 1428/2013 Sơn La:
+    /// [Nguyên âm trước?] + Phụ âm đầu + [Đệm ꪫ?] + [Nguyên âm trên/dưới/sau + tối đa 1 dấu thanh] + [1 trong 8 âm cuối hợp lệ?]
+    private fun isValidQd1428Syllable(tok: String): Boolean {{
+        if (tok.isEmpty()) return false
+        if (tok == "\uAADB" || tok == "\uAADC" || tok == "\uAADD") return true
+        val core = tok.trimEnd('.', ',', ';', ':', '!', '?')
+        if (core.isEmpty()) return false
+        var i = 0
+        val n = core.length
+        if (i < n && core[i] in taiPreVowels) i++
+        if (i >= n || core[i].code !in 0xAA80..0xAAAF) return false
+        i++
+        if (i < n && core[i] == '\uAAAB' && i + 1 < n && core[i + 1] in taiPostVowels) i++
+        var toneCnt = 0
+        var seenVowelsMask = 0
+        var hasNasalVowel = false
+        while (i < n && (core[i] in taiPostVowels || core[i] in taiToneChars)) {{
+            val ch = core[i]
+            if (ch in taiToneChars) {{
+                toneCnt++
+                if (toneCnt > 1) return false
+            }} else {{
+                val bit = 1 shl (ch.code - 0xAAB0)
+                if ((seenVowelsMask and bit) != 0) return false
+                seenVowelsMask = seenVowelsMask or bit
+                if (ch == '\uAABD' || ch == '\uAABE') hasNasalVowel = true
+            }}
+            i++
+        }}
+        if (i < n) {{
+            if (core[i] in taiLegalFinals && !hasNasalVowel) {{
+                i++
+                while (i < n && core[i] in taiToneChars) {{
+                    toneCnt++
+                    if (toneCnt > 1) return false
+                    i++
+                }}
+            }} else {{
+                return false
+            }}
+        }}
+        return i == n
+    }}
+
+    private fun strokeWeightedDist(a: String, b: String, limit: Float): Float {{
+        val la = a.length
+        val lb = b.length
+        if (abs(la - lb) > 1) return 9.9f
+        var prev = FloatArray(lb + 1) {{ it * 0.65f }}
+        var cur = FloatArray(lb + 1)
+        for (i in 1..la) {{
+            val ca = a[i - 1]
+            cur[0] = i * 0.65f
+            var rowMin = cur[0]
+            val insDelA = if (ca in taiToneChars) 0.45f else 0.70f
+            for (j in 1..lb) {{
+                val cb = b[j - 1]
+                val sub = when {{
+                    ca == cb -> 0f
+                    strokeConfusionPairs.contains((ca.code shl 16) or cb.code) -> 0.35f
+                    else -> 1.0f
+                }}
+                val insDelB = if (cb in taiToneChars) 0.45f else 0.70f
+                val v = min(prev[j - 1] + sub, min(prev[j] + insDelA, cur[j - 1] + insDelB))
+                cur[j] = v
+                if (v < rowMin) rowMin = v
+            }}
+            if (rowMin > limit) return 9.9f
+            val tmp = prev
+            prev = cur
+            cur = tmp
+        }}
+        return prev[lb]
+    }}
+
+    /// Tầng 4.5: Kiểm định cấu trúc âm tiết QĐ 1428 + sửa nhầm nét gần giống theo từ điển Sơn La
+    private fun validateAndRepairTaiLine(line: String): String {{
+        val toks = line.split(Regex("\\\\s+")).filter {{ it.isNotEmpty() }}
+        if (toks.isEmpty()) return line
+        val qdExact = dictQdExact ?: return line
+        val exact = dictSylsExact ?: return line
+        val qdByLen = dictQdByLen ?: return line
+        val allByLen = dictAllByLen ?: return line
+        val out = ArrayList<String>(toks.size)
+        for (tok in toks) {{
+            var core = tok
+            var punct = ""
+            while (core.isNotEmpty() && core.last() in ".,;:!?") {{
+                punct = core.last() + punct
+                core = core.dropLast(1)
+            }}
+            if (core.isEmpty() || qdExact.contains(core)) {{
+                out.add(tok)
+                continue
+            }}
+            val validStruct = isValidQd1428Syllable(core)
+            if (exact.contains(core) && validStruct) {{
+                out.add(tok)
+                continue
+            }}
+            var bestW: String? = null
+            var bestD = (if (validStruct) 0.75f else 1.05f) + 0.01f
+            val len = core.length
+            for (l in intArrayOf(len, len - 1, len + 1)) {{
+                val cands = qdByLen[l] ?: continue
+                for (cand in cands) {{
+                    val d = strokeWeightedDist(core, cand, bestD)
+                    if (d < bestD) {{
+                        bestD = d
+                        bestW = cand
+                    }}
+                }}
+            }}
+            if (bestW == null && !validStruct) {{
+                for (l in intArrayOf(len, len - 1, len + 1)) {{
+                    val cands = allByLen[l] ?: continue
+                    for (cand in cands) {{
+                        val d = strokeWeightedDist(core, cand, bestD)
+                        if (d < bestD) {{
+                            bestD = d
+                            bestW = cand
+                        }}
+                    }}
+                }}
+            }}
+            out.add((bestW ?: core) + punct)
+        }}
+        return out.joinToString(" ")
     }}
 
     private fun runOnnxLine(
@@ -3571,7 +3771,8 @@ object OfflineTaiOcrEngine {{
             logSumExp(it.value.first, it.value.second) + scoreTaiWord(lastTok)
         }}
         val rawText = best?.key?.trim()?.replace(Regex("\\\\s+"), " ") ?: ""
-        val text = stripOrphanCombiningMarks(rawText).trim().replace(Regex("\\\\s+"), " ")
+        val cleanedText = stripOrphanCombiningMarks(rawText).trim().replace(Regex("\\\\s+"), " ")
+        val text = validateAndRepairTaiLine(repairSplitTaiSyllables(cleanedText))
         return Pair(text, if (text.isNotEmpty()) 0.92f else 0f)
     }}
 
@@ -3800,7 +4001,10 @@ object OfflineTaiOcrEngine {{
                         mw.text.trim().any {{ ch -> ch in 'A'..'Z' || ch in 'a'..'z' || ch.code in 0x00C0..0x1EF9 }}
                 }}.sortedBy {{ it.box.left }}
                 val vietLineText = lineViet.joinToString(" ") {{ it.text.trim() }}.trim()
-                val isPureVietLine = vietLineText.isNotEmpty() && hasVietnameseDiacritic(vietLineText) && run {{
+                val vietToks = vietLineText.split(Regex("\\\\s+")).map {{ it.trim('.', ',', ':', ';', '!', '?', '(', ')') }}.filter {{ it.isNotEmpty() }}
+                val validVietCount = vietToks.count {{ isValidVietLatinToken(it) }}
+                val vietTokenRatio = if (vietToks.isNotEmpty()) validVietCount.toFloat() / vietToks.size else 0f
+                val vietCovRatio = if (vietLineText.isNotEmpty()) run {{
                     var vietCovW = 0
                     for (mw in lineViet) {{
                         vietCovW += max(0, mw.box.width())
@@ -3816,9 +4020,15 @@ object OfflineTaiOcrEngine {{
                         }}
                     }}
                     val spanW = max(1, inkX1 - inkX0 + 1)
-                    vietCovW >= spanW * 0.62f
-                }}
-                if (isPureVietLine) {{
+                    vietCovW.toFloat() / spanW.toFloat()
+                }} else 0f
+                // Chỉ bỏ qua ONNX chữ Thái khi chắc chắn 100% là dòng thuần tiếng Việt (tránh ML Kit đọc nhầm chữ Thái thành ký tự Việt làm mất dòng!)
+                val isCertainPureVietLine = vietLineText.isNotEmpty() &&
+                    hasVietnameseDiacritic(vietLineText) &&
+                    validVietCount >= 1 &&
+                    vietTokenRatio >= 0.78f &&
+                    vietCovRatio >= 0.78f
+                if (isCertainPureVietLine) {{
                     onnxViet.add(vietLineText)
                     onnxBilingual.add(vietLineText)
                     continue

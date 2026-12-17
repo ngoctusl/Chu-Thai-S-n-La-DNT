@@ -4,7 +4,6 @@ import '../data/tai_sonla_data.dart';
 import '../models/app_models.dart';
 import '../services/tai_speech_service.dart';
 import '../theme/app_theme.dart';
-import 'tools_v2_screen.dart';
 
 class ReferenceScreen extends StatelessWidget {
   final AppSettings settings;
@@ -22,7 +21,7 @@ class ReferenceScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 7,
+      length: 4,
       child: Column(
         children: [
           Container(
@@ -37,9 +36,6 @@ class ReferenceScreen extends StatelessWidget {
                 Tab(text: '19 Nguyên âm (May)'),
                 Tab(text: '8 Thanh & Đặc biệt'),
                 Tab(text: 'Hệ thống vần'),
-                Tab(text: '67 Bài học'),
-                Tab(text: 'Lịch Thái'),
-                Tab(text: 'Đổi Font cũ'),
               ],
             ),
           ),
@@ -50,9 +46,6 @@ class ReferenceScreen extends StatelessWidget {
                 _buildVowelsTab(context),
                 _buildTonesAndSpecialTab(context),
                 _buildRhymesTab(context),
-                CurriculumTabView(settings: settings, onSendToTranslator: onSendToTranslator),
-                TaiCalendarTabView(settings: settings),
-                FontConverterTabView(settings: settings, onSendToTranslator: onSendToTranslator),
               ],
             ),
           ),

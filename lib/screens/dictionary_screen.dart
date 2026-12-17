@@ -138,7 +138,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
               const SizedBox(height: 10),
               TextField(
                 controller: taiCtrl,
-                style: TextStyle(fontFamily: 'TaiSonLaQD1428', fontSize: 22),
+                style: TextStyle(fontFamily: widget.settings.taiFontFamily, fontSize: 22),
                 decoration: const InputDecoration(
                   labelText: 'Chữ Thái Sơn La (tự sinh hoặc sửa)',
                 ),
@@ -491,10 +491,10 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                                             child: Text(
                                               tai,
                                               style: TextStyle(
-                                                fontFamily: 'TaiSonLaQD1428',
-                                                fontSize: 23,
-                                                height: 1.45,
-                                                color: AppTheme.primaryIndigo,
+                                                fontFamily: widget.settings.taiFontFamily,
+                                                fontSize: widget.settings.taiFontSize,
+                                                height: 1.55,
+                                                color: AppTheme.textDark,
                                               ),
                                             ),
                                           ),
@@ -550,7 +550,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                                   onPressed: () => TaiImageCardExporter.copyImageDirectly(
                                     context,
                                     taiText: tai,
-                                    fontFamily: 'TaiSonLaQD1428',
+                                    fontFamily: widget.settings.taiFontFamily,
                                     readingText: roman,
                                     meaningText: viet,
                                   ),
@@ -677,10 +677,10 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                           tai,
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            fontFamily: 'TaiSonLaQD1428',
-                            fontSize: 56,
+                            fontFamily: widget.settings.taiFontFamily,
+                            fontSize: 34,
                             height: 1.55,
-                            color: AppTheme.primaryIndigo,
+                            color: AppTheme.textDark,
                           ),
                         ),
                       ),
@@ -740,7 +740,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                         TaiImageCardExporter.copyImageDirectly(
                           context,
                           taiText: tai,
-                          fontFamily: 'TaiSonLaQD1428',
+                          fontFamily: widget.settings.taiFontFamily,
                           readingText: roman,
                           meaningText: viet,
                         );
