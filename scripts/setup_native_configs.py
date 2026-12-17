@@ -845,7 +845,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode=57")
+            appendLine("versionCode=58")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -3580,16 +3580,15 @@ object OfflineTaiOcrEngine {{
                 val lineMidY = (ly0 + ly1) * 0.5f
                 val lineLh = max(12, ly1 - ly0 + 1)
                 val lineViet = mlWords.filter {{ mw ->
-                    val b = mw.boundingBox
-                    b != null && b.centerY() >= ly0 - lineLh * 0.25f && b.centerY() <= ly1 + lineLh * 0.25f &&
+                    val b = mw.box
+                    b.centerY() >= ly0 - lineLh * 0.25f && b.centerY() <= ly1 + lineLh * 0.25f &&
                         mw.text.trim().any {{ ch -> ch in 'A'..'Z' || ch in 'a'..'z' || ch.code in 0x00C0..0x1EF9 }}
-                }}.sortedBy {{ it.boundingBox?.left ?: 0 }}
+                }}.sortedBy {{ it.box.left }}
                 val vietLineText = lineViet.joinToString(" ") {{ it.text.trim() }}.trim()
                 val isPureVietLine = vietLineText.isNotEmpty() && run {{
                     var vietCovW = 0
                     for (mw in lineViet) {{
-                        val b = mw.boundingBox
-                        if (b != null) vietCovW += max(0, b.width())
+                        vietCovW += max(0, mw.box.width())
                     }}
                     var inkX0 = w; var inkX1 = 0
                     for (y in ly0..ly1) {{

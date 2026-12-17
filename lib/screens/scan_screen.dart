@@ -141,7 +141,7 @@ class _ScanScreenState extends State<ScanScreen> {
               tai: s.tai,
               transliteration: s.roman,
               vietnamese: s.vietGloss.isNotEmpty ? s.vietGloss : '(chưa có trong từ điển — bấm Tra Google)',
-              note: '\${s.series}\${s.toneDesc.isNotEmpty ? ' • \${s.toneDesc}' : ''}',
+              note: '${s.series}${s.toneDesc.isNotEmpty ? ' • ${s.toneDesc}' : ''}',
             ))
         .toList();
     final updated = OcrResult(
@@ -154,7 +154,7 @@ class _ScanScreenState extends State<ScanScreen> {
       vietnameseDetected: newViet,
       bilingualScript: edited,
       breakdown: newBreakdown,
-      notes: '\${res.notes.contains("(đã chỉnh sửa)") ? res.notes : "\${res.notes} (đã chỉnh sửa)"}',
+      notes: res.notes.contains('(đã chỉnh sửa)') ? res.notes : '${res.notes} (đã chỉnh sửa)',
       sourceLabel: res.sourceLabel,
     );
     setState(() {
