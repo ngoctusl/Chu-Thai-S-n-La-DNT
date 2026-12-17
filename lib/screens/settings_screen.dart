@@ -816,11 +816,11 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                                 color: Colors.white,
                                 borderRadius: BorderRadius.circular(8),
                               ),
-                              child: const Column(
+                              child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text('Font chuẩn trong app:', style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted)),
-                                  SizedBox(height: 2),
+                                  const Text('Font chuẩn trong app:', style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted)),
+                                  const SizedBox(height: 2),
                                   Text(
                                     'ꪹꪣꪉ ꪬꪹꪱ • ꪚꪮꪀ ꪚꪱꪙ',
                                     style: TextStyle(fontFamily: _fontFamily, fontSize: 18, color: AppTheme.primaryIndigo),
