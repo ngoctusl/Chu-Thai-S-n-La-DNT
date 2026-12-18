@@ -686,7 +686,12 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
                           ],
 
                           if (result.breakdown.isNotEmpty) ...[
-                            const SizedBox(height: 12),
+                            const SizedBox(height: 10),
+                            const Text(
+                              'Chạm vào từng chữ để nghe • Nhấn giữ để xem giải phẫu âm tiết',
+                              style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                            ),
+                            const SizedBox(height: 6),
                             Wrap(
                               spacing: 6,
                               runSpacing: 6,
@@ -699,6 +704,7 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
                                     chipSpeech.isNotEmpty ? chipSpeech : s.roman,
                                     slow: true,
                                   ),
+                                  onLongPress: () => _showSyllableAnatomySheet(s),
                                   borderRadius: BorderRadius.circular(8),
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
@@ -870,6 +876,85 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
           ),
         ],
       ],
+    );
+  }
+
+  void _showSyllableAnatomySheet(SyllableAnalysis s) {
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 22),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Text(
+                  'Giải phẫu âm tiết chữ Thái Sơn La',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
+                ),
+                const Spacer(),
+                IconButton(
+                  icon: const Icon(Icons.close_rounded, size: 20),
+                  onPressed: () => Navigator.of(ctx).pop(),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              decoration: BoxDecoration(
+                color: AppTheme.softIndigo,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                s.tai,
+                style: TextStyle(
+                  fontFamily: widget.settings.taiFontFamily,
+                  fontSize: 44,
+                  height: 1.4,
+                  color: AppTheme.primaryIndigo,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            _anatomyRow('Phiên âm cách đọc', s.roman),
+            _anatomyRow('Nhóm phụ âm / Tổ', s.series.isNotEmpty ? s.series : '—'),
+            _anatomyRow('Thanh điệu (May xiêng)', s.toneDesc.isNotEmpty ? s.toneDesc : 'Thanh ngang'),
+            if (s.spelling.isNotEmpty) _anatomyRow('Cách đánh vần', s.spelling),
+            if (s.vietGloss.isNotEmpty) _anatomyRow('Nghĩa tiếng Việt', s.vietGloss),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: () => TaiSpeechService.speakTaiReading(s.roman, slow: true),
+              icon: const Icon(Icons.volume_up_rounded, size: 18),
+              label: const Text('Nghe đọc chậm âm tiết này'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _anatomyRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 140,
+            child: Text(label, style: const TextStyle(fontSize: 12.5, color: AppTheme.textMuted)),
+          ),
+          Expanded(
+            child: Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.textDark)),
+          ),
+        ],
+      ),
     );
   }
 }

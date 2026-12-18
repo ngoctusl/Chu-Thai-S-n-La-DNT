@@ -7,6 +7,7 @@ class StorageService {
   static const String _kHistoryKey = 'thai_sonla_history_v1';
   static const String _kCustomDictKey = 'thai_sonla_custom_dict_v1';
   static const String _kFavoriteDictKey = 'thai_sonla_favorite_dict_v1';
+  static const String _kDictOverridesKey = 'thai_sonla_dict_overrides_v1';
 
   static Future<AppSettings> loadSettings() async {
     final prefs = await SharedPreferences.getInstance();
@@ -59,5 +60,29 @@ class StorageService {
   static Future<void> saveFavoriteKeys(Set<String> keys) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_kFavoriteDictKey, keys.toList());
+  }
+
+  static Future<Map<String, Map<String, String>>> loadDictOverrides() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_kDictOverridesKey);
+    if (raw == null || raw.isEmpty) return <String, Map<String, String>>{};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        final out = <String, Map<String, String>>{};
+        decoded.forEach((k, v) {
+          if (v is Map) {
+            out[k.toString()] = v.map((ik, iv) => MapEntry(ik.toString(), iv.toString()));
+          }
+        });
+        return out;
+      }
+    } catch (_) {}
+    return <String, Map<String, String>>{};
+  }
+
+  static Future<void> saveDictOverrides(Map<String, Map<String, String>> overrides) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kDictOverridesKey, jsonEncode(overrides));
   }
 }

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../data/tai_sonla_dictionary.dart';
@@ -43,6 +44,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
   String _selectedLetter = 'Tất cả';
   String _selectedDialect = 'ALL'; // ALL, SL, MS
   Set<String> _favoriteKeys = <String>{};
+  Map<String, Map<String, String>> _dictOverrides = <String, Map<String, String>>{};
   bool _isListeningVoice = false;
 
   @override
@@ -53,8 +55,190 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
 
   Future<void> _loadFavorites() async {
     final loaded = await StorageService.loadFavoriteKeys();
+    final overrides = await StorageService.loadDictOverrides();
     if (mounted) {
-      setState(() => _favoriteKeys = loaded);
+      setState(() {
+        _favoriteKeys = loaded;
+        _dictOverrides = overrides;
+      });
+    }
+  }
+
+  String _overrideKey(String origTai, String origRoman) =>
+      '${origTai.trim()}|${origRoman.toLowerCase().trim()}';
+
+  Future<void> _showEditEntryDialog({
+    required String origKey,
+    required String tai,
+    required String roman,
+    required String viet,
+  }) async {
+    final romanCtrl = TextEditingController(text: roman);
+    final taiCtrl = TextEditingController(text: tai);
+    final vietCtrl = TextEditingController(text: viet);
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Sửa & Chuẩn hóa mục từ', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: romanCtrl,
+                decoration: const InputDecoration(labelText: 'Phiên âm chuẩn Sơn La *'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: taiCtrl,
+                style: TextStyle(fontFamily: widget.settings.taiFontFamily, fontSize: 22),
+                decoration: InputDecoration(
+                  labelText: 'Chữ Thái Sơn La *',
+                  suffixIcon: IconButton(
+                    tooltip: 'Tự sinh chữ Thái từ phiên âm',
+                    icon: const Icon(Icons.auto_fix_high_rounded, size: 19),
+                    onPressed: () {
+                      final r = romanCtrl.text.trim();
+                      if (r.isNotEmpty) {
+                        taiCtrl.text = TaiTransliterator.romanToTai(r);
+                      }
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: vietCtrl,
+                decoration: const InputDecoration(labelText: 'Nghĩa tiếng Việt *'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          if (_dictOverrides.containsKey(origKey))
+            TextButton(
+              onPressed: () async {
+                final updated = Map<String, Map<String, String>>.from(_dictOverrides)..remove(origKey);
+                await StorageService.saveDictOverrides(updated);
+                if (mounted) setState(() => _dictOverrides = updated);
+                if (ctx.mounted) Navigator.of(ctx).pop(false);
+              },
+              child: const Text('Khôi phục gốc', style: TextStyle(color: Colors.redAccent)),
+            ),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Hủy')),
+          ElevatedButton(
+            onPressed: () async {
+              final nt = taiCtrl.text.trim();
+              final nr = romanCtrl.text.trim();
+              final nv = vietCtrl.text.trim();
+              if (nt.isEmpty || nr.isEmpty || nv.isEmpty) return;
+              final updated = Map<String, Map<String, String>>.from(_dictOverrides);
+              updated[origKey] = {'tai': nt, 'roman': nr, 'viet': nv};
+              await StorageService.saveDictOverrides(updated);
+              if (mounted) setState(() => _dictOverrides = updated);
+              if (ctx.mounted) Navigator.of(ctx).pop(true);
+            },
+            child: const Text('Lưu chuẩn hóa'),
+          ),
+        ],
+      ),
+    );
+    romanCtrl.dispose();
+    taiCtrl.dispose();
+    vietCtrl.dispose();
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Đã lưu bản chuẩn hóa cục bộ cho mục từ này!'),
+          backgroundColor: Color(0xFF0E7C66),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+
+  Future<void> _exportUserDictBackup() async {
+    final payload = {
+      'app': 'Chu-Thai-Son-La-DNT',
+      'exportedAt': DateTime.now().toIso8601String(),
+      'customEntries': widget.customEntries.map((e) => e.toJson()).toList(),
+      'overrides': _dictOverrides,
+    };
+    final pretty = const JsonEncoder.withIndent('  ').convert(payload);
+    final fname = 'TuDien_ThaiSonLa_Backup_${DateTime.now().millisecondsSinceEpoch}.json';
+    try {
+      await NativeBridgeService.shareTextDocument(pretty, fname);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Lỗi xuất sao lưu: $e')));
+      }
+    }
+  }
+
+  Future<void> _importUserDictBackup() async {
+    final ctrl = TextEditingController();
+    final raw = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Nhập tệp sao lưu từ điển (.json)', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold)),
+        content: TextField(
+          controller: ctrl,
+          maxLines: 7,
+          decoration: const InputDecoration(
+            border: OutlineInputBorder(),
+            hintText: 'Dán nội dung JSON đã xuất từ app vào đây...',
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Hủy')),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: const Text('Nhập dữ liệu'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (raw == null || raw.isEmpty || !mounted) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) throw Exception('Định dạng JSON không hợp lệ');
+      int addedCustom = 0;
+      int addedOverrides = 0;
+      if (decoded['customEntries'] is List) {
+        for (final item in (decoded['customEntries'] as List)) {
+          if (item is Map) {
+            final c = CustomDictItem.fromJson(Map<String, dynamic>.from(item));
+            if (c.roman.isNotEmpty && c.viet.isNotEmpty) {
+              widget.onAddCustomEntry(c);
+              addedCustom++;
+            }
+          }
+        }
+      }
+      if (decoded['overrides'] is Map) {
+        final updated = Map<String, Map<String, String>>.from(_dictOverrides);
+        (decoded['overrides'] as Map).forEach((k, v) {
+          if (v is Map) {
+            updated[k.toString()] = v.map((ik, iv) => MapEntry(ik.toString(), iv.toString()));
+            addedOverrides++;
+          }
+        });
+        await StorageService.saveDictOverrides(updated);
+        if (mounted) setState(() => _dictOverrides = updated);
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Đã khôi phục $addedCustom từ tự thêm và $addedOverrides mục đã chuẩn hóa!'),
+            backgroundColor: const Color(0xFF0E7C66),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Không thể đọc JSON: $e')));
+      }
     }
   }
 
@@ -327,17 +511,22 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
     }
 
     for (final e in TaiSonLaDictionary.entries) {
+      final oKey = _overrideKey(e.tai, e.roman);
+      final ov = _dictOverrides[oKey];
+      final useTai = ov?['tai'] ?? e.tai;
+      final useRoman = ov?['roman'] ?? e.roman;
+      final useViet = ov?['viet'] ?? e.viet;
       consider(
-        id: '',
-        tai: e.tai,
-        roman: e.roman,
-        romanLower: e.romanLower,
-        romanNorm: e.romanNorm,
-        viet: e.viet,
-        vietLower: e.vietLower,
-        vietNorm: e.vietNorm,
+        id: oKey,
+        tai: useTai,
+        roman: useRoman,
+        romanLower: ov != null ? useRoman.toLowerCase() : e.romanLower,
+        romanNorm: ov != null ? TaiSonLaDictionary.normalizeLatin(useRoman) : e.romanNorm,
+        viet: useViet,
+        vietLower: ov != null ? useViet.toLowerCase() : e.vietLower,
+        vietNorm: ov != null ? TaiSonLaDictionary.normalizeLatin(useViet) : e.vietNorm,
         category: e.category,
-        dialect: e.dialect,
+        dialect: ov != null ? 'SL' : e.dialect,
         isCustom: false,
       );
     }
@@ -391,6 +580,47 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                 icon: const Icon(Icons.add, size: 18),
                 label: const Text('Thêm', style: TextStyle(fontSize: 12.5)),
                 style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14)),
+              ),
+            ],
+          ),
+        ),
+        // Dải lọc nguồn từ điển (Tất cả / Chỉ Sơn La / Mường So) + Sao lưu JSON
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
+          child: Row(
+            children: [
+              ChoiceChip(
+                label: const Text('Tất cả', style: TextStyle(fontSize: 11.5)),
+                selected: _selectedDialect == 'ALL',
+                visualDensity: VisualDensity.compact,
+                onSelected: (_) => setState(() => _selectedDialect = 'ALL'),
+              ),
+              const SizedBox(width: 6),
+              ChoiceChip(
+                label: const Text('Chỉ Sơn La', style: TextStyle(fontSize: 11.5)),
+                selected: _selectedDialect == 'SL',
+                visualDensity: VisualDensity.compact,
+                onSelected: (_) => setState(() => _selectedDialect = 'SL'),
+              ),
+              const SizedBox(width: 6),
+              ChoiceChip(
+                label: const Text('Mường So', style: TextStyle(fontSize: 11.5)),
+                selected: _selectedDialect == 'MS',
+                visualDensity: VisualDensity.compact,
+                onSelected: (_) => setState(() => _selectedDialect = 'MS'),
+              ),
+              const Spacer(),
+              PopupMenuButton<String>(
+                tooltip: 'Sao lưu / Khôi phục từ đã sửa',
+                icon: const Icon(Icons.import_export_rounded, size: 20, color: AppTheme.primaryIndigo),
+                onSelected: (v) {
+                  if (v == 'export') _exportUserDictBackup();
+                  if (v == 'import') _importUserDictBackup();
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'export', child: Text('Xuất sao lưu từ tự thêm & đã sửa (.json)')),
+                  PopupMenuItem(value: 'import', child: Text('Nhập / Khôi phục từ sao lưu (.json)')),
+                ],
               ),
             ],
           ),
@@ -521,6 +751,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                                     borderRadius: BorderRadius.circular(10),
                                     onTap: () => _showTaiZoomDialog(
                                       context,
+                                      origKey: isCustom ? null : (item['id'] as String),
                                       tai: tai,
                                       roman: roman,
                                       viet: viet,
@@ -608,6 +839,25 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                                     constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                                     icon: const Icon(Icons.delete_outline_rounded, color: Colors.red, size: 19),
                                     onPressed: () => widget.onDeleteCustomEntry(item['id'] as String),
+                                  )
+                                else
+                                  IconButton(
+                                    tooltip: 'Sửa & chuẩn hóa từ này',
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                    icon: Icon(
+                                      Icons.edit_outlined,
+                                      color: _dictOverrides.containsKey(item['id'])
+                                          ? const Color(0xFF0E7C66)
+                                          : AppTheme.textMuted,
+                                      size: 18,
+                                    ),
+                                    onPressed: () => _showEditEntryDialog(
+                                      origKey: item['id'] as String,
+                                      tai: tai,
+                                      roman: roman,
+                                      viet: viet,
+                                    ),
                                   ),
                               ],
                             ),
@@ -667,18 +917,36 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
     );
   }
 
+  List<TaiDictEntry> _findContextExamples(String tai, String roman) {
+    final res = <TaiDictEntry>[];
+    final rLow = roman.toLowerCase().trim();
+    final tTrim = tai.trim();
+    if (tTrim.isEmpty) return res;
+    for (final e in TaiSonLaDictionary.entries) {
+      if (e.tai == tTrim && e.romanLower == rLow) continue;
+      if (e.tai.contains(' ') && (e.tai.split(' ').contains(tTrim) || (rLow.length >= 2 && e.romanLower.split(' ').contains(rLow)))) {
+        res.add(e);
+        if (res.length >= 4) break;
+      }
+    }
+    return res;
+  }
+
   void _showTaiZoomDialog(
     BuildContext context, {
+    String? origKey,
     required String tai,
     required String roman,
     required String viet,
   }) {
+    final analysis = TaiTransliterator.translateOffline(tai).breakdown;
+    final examples = _findContextExamples(tai, roman);
     showDialog<void>(
       context: context,
       builder: (ctx) => Dialog(
         insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -752,7 +1020,82 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 14.5, color: Color(0xFF134E2E), fontWeight: FontWeight.w500),
               ),
-              const SizedBox(height: 14),
+              if (analysis.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(9),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.grey.shade200),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Giải phẫu âm tiết & Đánh vần',
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
+                      ),
+                      const SizedBox(height: 4),
+                      ...analysis.take(4).map((s) => Padding(
+                            padding: const EdgeInsets.only(bottom: 3),
+                            child: Text(
+                              '• ${s.roman} (${s.series}${s.toneDesc.isNotEmpty ? " • ${s.toneDesc}" : ""})${s.spelling.isNotEmpty ? " — ${s.spelling}" : ""}',
+                              style: const TextStyle(fontSize: 11.5, color: AppTheme.textDark),
+                            ),
+                          )),
+                    ],
+                  ),
+                ),
+              ],
+              if (examples.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(9),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEDF7F1),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFBFE3CE)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Ví dụ & Ngữ cảnh sử dụng',
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF134E2E)),
+                      ),
+                      const SizedBox(height: 4),
+                      ...examples.map((ex) => Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.baseline,
+                              textBaseline: TextBaseline.alphabetic,
+                              children: [
+                                Text(
+                                  ex.tai,
+                                  style: TextStyle(
+                                    fontFamily: widget.settings.taiFontFamily,
+                                    fontSize: 17,
+                                    color: AppTheme.textDark,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    '${ex.roman}: ${ex.viet}',
+                                    style: const TextStyle(fontSize: 11.5, color: Color(0xFF134E2E)),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
               Row(
                 children: [
                   Expanded(
