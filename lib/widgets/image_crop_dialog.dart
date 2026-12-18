@@ -200,8 +200,10 @@ class _ImageCropRotateDialogState extends State<ImageCropRotateDialog> {
   }
 
   void _dragEdge(int edgeIdx, Offset delta, Size boxSize) {
-    final dx = delta.dx / boxSize.width;
-    final dy = delta.dy / boxSize.height;
+    // Khóa hướng kéo theo trục vuông góc với cạnh (trái/phải chỉ trượt ngang, trên/dưới chỉ trượt dọc) để KHÔNG làm méo hình
+    final bool isHorizontalEdge = edgeIdx == 0 || edgeIdx == 2;
+    final dx = isHorizontalEdge ? 0.0 : (delta.dx / boxSize.width);
+    final dy = isHorizontalEdge ? (delta.dy / boxSize.height) : 0.0;
     final a = edgeIdx;
     final b = (edgeIdx + 1) % 4;
     final next = List<Offset>.from(_corners);

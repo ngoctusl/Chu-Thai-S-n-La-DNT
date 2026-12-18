@@ -845,7 +845,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode = 80")
+            appendLine("versionCode = 81")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -2266,7 +2266,7 @@ object OfflineTaiOcrEngine {{
             val g = (p shr 8) and 0xFF
             val b = p and 0xFF
             val lum = gray[i]
-            val isPaleBlueGrid = lum > 165f && (paperBg - lum) < 34f && (b - r) > 12
+            val isPaleBlueGrid = (lum > 138f && (paperBg - lum) < 42f && (b - r) > 8) || (lum > 158f && (paperBg - lum) < 26f && abs(b - r) <= 10)
             val isBlueGloss = suppressBlueGloss && (b - r) > 10 && (b - g) > 2 && lum > 45f
             if (isPaleBlueGrid || isBlueGloss) {{
                 inv[i] = 0f
@@ -2326,8 +2326,8 @@ object OfflineTaiOcrEngine {{
                     faintV[i] = tv
                 }}
             }}
-            val lhSolid = max(72, w / 5)
-            val lvSolid = max(72, h / 5)
+            val lhSolid = max(52, w / 6)
+            val lvSolid = max(52, h / 6)
             val solidH = morphH(morphH(morphV(thinH, w, h, 3, true), w, h, lhSolid, false), w, h, lhSolid, true)
             val solidV = morphV(morphV(morphH(thinV, w, h, 3, true), w, h, lvSolid, false), w, h, lvSolid, true)
 
@@ -2404,14 +2404,14 @@ object OfflineTaiOcrEngine {{
                     if (bw[off + x].toInt() == 1) colCnt[x]++
                 }}
             }}
-            val denseColThr = (h * 0.15f).toInt()
+            val denseColThr = (h * 0.55f).toInt()
             var xSafe0 = 0
-            for (x in 0 until (w * 14 / 100)) {{
-                if (colCnt[x] > denseColThr) xSafe0 = x + 1
+            while (xSafe0 < (w * 14 / 100) && colCnt[xSafe0] > denseColThr) {{
+                xSafe0++
             }}
             var xSafe1 = w
-            for (x in (w - 1) downTo (w * 80 / 100)) {{
-                if (colCnt[x] > denseColThr) xSafe1 = x
+            while (xSafe1 > (w * 82 / 100) && colCnt[xSafe1 - 1] > denseColThr) {{
+                xSafe1--
             }}
             if (xSafe0 > 0 || xSafe1 < w) {{
                 for (y in 0 until h) {{
@@ -2685,7 +2685,7 @@ object OfflineTaiOcrEngine {{
         val cleaned = cleanNotebookPaper(px, sw, sh)
         val bw = cleaned.bw
         val bg = cleaned.bg
-        val paperFloor = max(118f, cleaned.paperBg * 0.72f)
+        val paperFloor = max(134f, cleaned.paperBg * 0.78f)
 
         val visited = ByteArray(sw * sh)
         val queue = IntArray(sw * sh)
@@ -4184,9 +4184,11 @@ object OfflineTaiOcrEngine {{
                     vietCovW.toFloat() / spanW.toFloat()
                 }} else 0f
                 // Chỉ bỏ qua ONNX chữ Thái khi chắc chắn 100% là dòng thuần tiếng Việt (tránh ML Kit đọc nhầm chữ Thái thành ký tự Việt làm mất dòng!)
+                val noisyPunctCnt = vietLineText.count {{ it == '(' || it == ')' || it == ';' || it == '|' || it == '[' || it == ']' }}
                 val isCertainPureVietLine = vietLineText.isNotEmpty() &&
                     hasVietnameseDiacritic(vietLineText) &&
-                    validVietCount >= 1 &&
+                    noisyPunctCnt < 3 &&
+                    (validVietCount >= 2 || (validVietCount == 1 && vietToks.size == 1 && vietToks[0].length >= 4)) &&
                     vietTokenRatio >= 0.78f &&
                     vietCovRatio >= 0.78f
                 // Chú thích phiên âm tiếng Việt viết tay chữ nhỏ xen giữa 2 dòng chữ Thái in (như tờ Bài 4)
