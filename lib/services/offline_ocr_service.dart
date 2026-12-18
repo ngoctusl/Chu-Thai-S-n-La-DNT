@@ -19,18 +19,23 @@ class OfflineOcrService {
   }) async {
     await TaiSonLaDictionary.ensureLoaded();
     final raw = await NativeBridgeService.runOfflineOcr(imageBytes);
+    final engineMode = (raw['engineMode'] ?? 'classic_qd1428').toString();
     final rawTai = (raw['taiScript'] ?? '').toString().trim();
-    final recognizedTai = TaiSonLaDictionary.refineHandwrittenSpacing(rawTai);
+    // Khi chạy lõi AI ONNX CTC, Kotlin đã tách từ & hiệu chỉnh chính tả QĐ 1428 chuẩn xác — không chạy lại Viterbi Dart tránh xé âm tiết
+    final recognizedTai = engineMode == 'onnx_ctc'
+        ? rawTai
+        : TaiSonLaDictionary.refineHandwrittenSpacing(rawTai);
     final vietDetected = (raw['vietnameseDetected'] ?? '').toString().trim();
     final bilingualRawOrig = (raw['bilingualScript'] ?? '').toString().trim();
     final bilingualRaw = bilingualRawOrig.isNotEmpty
-        ? TaiSonLaDictionary.refineHandwrittenSpacing(bilingualRawOrig)
+        ? (engineMode == 'onnx_ctc'
+            ? bilingualRawOrig
+            : TaiSonLaDictionary.refineHandwrittenSpacing(bilingualRawOrig))
         : '';
     final numbersDetected = (raw['numbersDetected'] ?? '').toString().trim();
     final glyphCount = (raw['glyphCount'] is num) ? (raw['glyphCount'] as num).toInt() : 0;
     final lineCount = (raw['lineCount'] is num) ? (raw['lineCount'] as num).toInt() : 0;
     final confidence = (raw['confidence'] is num) ? (raw['confidence'] as num).toInt() : 0;
-    final engineMode = (raw['engineMode'] ?? 'classic_qd1428').toString();
 
     if (recognizedTai.isEmpty && vietDetected.isEmpty) {
       throw Exception(

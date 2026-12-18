@@ -845,7 +845,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode=76")
+            appendLine("versionCode = 77")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -2211,16 +2211,64 @@ object OfflineTaiOcrEngine {{
                 break
             }}
         }}
+        // Tính lại paperBg trên vùng giữa trang (10%..90%) để không bị mép bàn đen làm lệch nền giấy
+        val intBgHist = IntArray(256)
+        var intBgCnt = 0
+        for (y in (h / 10) until (h * 9 / 10)) {{
+            val off = y * w
+            for (x in (w / 10) until (w * 9 / 10)) {{
+                intBgHist[bg[off + x].toInt().coerceIn(0, 255)]++
+                intBgCnt++
+            }}
+        }}
+        if (intBgCnt > 100) {{
+            var accI = 0
+            val tgtI = (intBgCnt * 0.85).toInt()
+            for (v in 0..255) {{
+                accI += intBgHist[v]
+                if (accI >= tgtI) {{
+                    paperBg = v.toFloat()
+                    break
+                }}
+            }}
+        }}
         val safeBgFloor = max(60f, paperBg * 0.72f)
+        val nonPaperFloor = paperBg * 0.62f
+
+        // Phát hiện trang IN MỰC ĐEN có ghi chú tiếng Việt BÚT BI XANH xen giữa các dòng (như tờ Bài 4)
+        // Chỉ lọc mực xanh khi mực in đen trung tính áp đảo rõ rệt -> tuyệt đối KHÔNG xóa vở viết tay bút xanh!
+        var blackPrintCnt = 0
+        var brightBlueCnt = 0
+        for (i in 0 until n) {{
+            if (bg[i] < nonPaperFloor) continue
+            val p = pixels[i]
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            val lum = gray[i]
+            if (lum < 95f && abs(b - r) <= 12) {{
+                blackPrintCnt++
+            }} else if ((b - r) > 20 && (b - g) > 5 && lum > 65f && (bg[i] - lum) > 25f) {{
+                brightBlueCnt++
+            }}
+        }}
+        val suppressBlueGloss = blackPrintCnt > 8000 && brightBlueCnt > 1500 && blackPrintCnt > (brightBlueCnt * 1.5f).toInt()
+
         val inv = FloatArray(n)
         for (i in 0 until n) {{
+            // Loại bỏ vùng nền tối ngoài trang giấy (mép bàn đen, gáy vở đậm) để không làm dính toàn bộ các dòng
+            if (bg[i] < nonPaperFloor) {{
+                inv[i] = 0f
+                continue
+            }}
             val p = pixels[i]
             val r = (p shr 16) and 0xFF
             val g = (p shr 8) and 0xFF
             val b = p and 0xFF
             val lum = gray[i]
             val isPaleBlueGrid = lum > 165f && (paperBg - lum) < 34f && (b - r) > 12
-            if (isPaleBlueGrid) {{
+            val isBlueGloss = suppressBlueGloss && (b - r) > 10 && (b - g) > 2 && lum > 45f
+            if (isPaleBlueGrid || isBlueGloss) {{
                 inv[i] = 0f
             }} else {{
                 // Tăng tương phản chữ mực đỏ trên slide/máy chiếu để không bị mờ khi nhị phân hóa
@@ -2345,6 +2393,38 @@ object OfflineTaiOcrEngine {{
                 bw[i] = 1
             }} else {{
                 cleanInv[i] = 0f
+            }}
+        }}
+        // Cắt sạch dải mép dọc đen ở rìa trái/phải (gáy vở, mép bàn) để không làm dính các dòng khi chiếu ngang
+        if (w >= 200 && h >= 120) {{
+            val colCnt = IntArray(w)
+            for (y in 0 until h) {{
+                val off = y * w
+                for (x in 0 until w) {{
+                    if (bw[off + x].toInt() == 1) colCnt[x]++
+                }}
+            }}
+            val denseColThr = (h * 0.15f).toInt()
+            var xSafe0 = 0
+            for (x in 0 until (w * 14 / 100)) {{
+                if (colCnt[x] > denseColThr) xSafe0 = x + 1
+            }}
+            var xSafe1 = w
+            for (x in (w - 1) downTo (w * 80 / 100)) {{
+                if (colCnt[x] > denseColThr) xSafe1 = x
+            }}
+            if (xSafe0 > 0 || xSafe1 < w) {{
+                for (y in 0 until h) {{
+                    val off = y * w
+                    for (x in 0 until xSafe0) {{
+                        bw[off + x] = 0
+                        cleanInv[off + x] = 0f
+                    }}
+                    for (x in xSafe1 until w) {{
+                        bw[off + x] = 0
+                        cleanInv[off + x] = 0f
+                    }}
+                }}
             }}
         }}
         // Xóa chấm nhiễu li ti (<=3px) và đường viền khung cắt mảnh kéo dài dọc/ngang (>45% trang)
@@ -3982,17 +4062,22 @@ object OfflineTaiOcrEngine {{
         }}
         charHeights.sort()
         val estCharH = if (charHeights.size >= 5) charHeights[(charHeights.size * 3) / 4].toFloat() else 34f
-        val expectedLH = max(28f, estCharH * 1.55f)
+        val smallRangeHs = rawRanges.map {{ it.second - it.first + 1 }}.filter {{ it in 22..95 }}.sorted()
+        val expectedLH = if (smallRangeHs.size >= 2) {{
+            max(28f, smallRangeHs[smallRangeHs.size / 2].toFloat())
+        }} else {{
+            max(28f, estCharH * 1.55f)
+        }}
 
-        // Tách khối dòng dính nhau CHỈ khi có thung lũng mật độ thực sự sâu (<= 30% đỉnh hai bên)
+        // Tách khối dòng dính nhau theo thung lũng mật độ (nới ngưỡng 0.64 để tách sạch văn bản in dày & có chú thích mờ)
         val lineRanges = ArrayList<Pair<Int, Int>>()
         for ((y0, y1) in rawRanges) {{
             val lh = y1 - y0 + 1
-            if (lh > (expectedLH * 1.80f).toInt()) {{
+            if (lh > (expectedLH * 1.75f).toInt()) {{
                 var curStart = y0
-                while (y1 - curStart + 1 > (expectedLH * 1.65f).toInt()) {{
-                    val searchA = curStart + (expectedLH * 0.65f).toInt()
-                    val searchB = min(y1 - (expectedLH * 0.50f).toInt(), curStart + (expectedLH * 1.45f).toInt())
+                while (y1 - curStart + 1 > (expectedLH * 1.55f).toInt()) {{
+                    val searchA = curStart + (expectedLH * 0.60f).toInt()
+                    val searchB = min(y1 - (expectedLH * 0.45f).toInt(), curStart + (expectedLH * 1.45f).toInt())
                     if (searchB <= searchA) break
                     var bestY = -1
                     var minV = Float.MAX_VALUE
@@ -4012,7 +4097,7 @@ object OfflineTaiOcrEngine {{
                         if (smoothInk[yy] > peakBelow) peakBelow = smoothInk[yy]
                     }}
                     val minPeak = min(peakAbove, peakBelow)
-                    if (bestY > curStart + 12 && minV <= minPeak * 0.30f) {{
+                    if (bestY > curStart + 12 && minV <= minPeak * 0.64f) {{
                         lineRanges.add(Pair(curStart, bestY))
                         curStart = bestY + 1
                     }} else break
@@ -4115,7 +4200,13 @@ object OfflineTaiOcrEngine {{
                     continue
                 }}
                 val (lineTxt, lineConf) = runOnnxLine(bw, w, h, ly0, ly1)
-                if (lineTxt.isNotEmpty()) {{
+                val baseCharCnt = lineTxt.count {{ ch ->
+                    val cp = ch.code
+                    (cp in 0xAA80..0xAAAF) || cp == 0xAADB || cp == 0xAADC || ch.isLetterOrDigit()
+                }}
+                val totalNonSpace = lineTxt.count {{ !it.isWhitespace() }}
+                val isGridJunkLine = totalNonSpace == 0 || (baseCharCnt < 2 && totalNonSpace >= 4) || (totalNonSpace >= 6 && baseCharCnt * 4 < totalNonSpace)
+                if (lineTxt.isNotEmpty() && !isGridJunkLine) {{
                     onnxLines.add(lineTxt)
                     onnxBilingual.add(lineTxt)
                     onnxConfSum += lineConf

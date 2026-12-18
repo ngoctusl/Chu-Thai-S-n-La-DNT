@@ -145,10 +145,14 @@ class TaiSonLaDictionary {
           final tParts = taiClean.split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
           if (tParts.isNotEmpty && tParts.every(_isPureTaiWord)) {
             for (final p in tParts) {
+              // Bỏ qua các mục 1 ký tự đơn lẻ trong bảng chữ cái (trừ ꫛ côn / ꫜ nưng) để không bao giờ xé rời âm tiết 3 ký tự
+              if (p.runes.length <= 1 && p != 'ꫛ' && p != 'ꫜ') continue;
               _validTaiSyls.add(p);
               final nt = _stripTaiTones(p);
-              _validTaiSylsNoTone.add(nt);
-              _validTaiSylsSeriesFree.add(_foldTaiSeries(nt));
+              if (nt.runes.length >= 2 || nt == 'ꫛ' || nt == 'ꫜ') {
+                _validTaiSylsNoTone.add(nt);
+                _validTaiSylsSeriesFree.add(_foldTaiSeries(nt));
+              }
             }
             if (tParts.length >= 2) {
               final joined = tParts.join(' ');
@@ -551,6 +555,11 @@ class TaiSonLaDictionary {
           }
           if (sc > 0) {
             sc += 0.35 * (i - j);
+          }
+          // Phạt cố định cho mỗi ranh giới từ mới để không bao giờ xé một âm tiết hợp lệ thành 2 mảnh rời
+          sc -= 6.0;
+          if (i - j == 1 && cand != 'ꫛ' && cand != 'ꫜ' && cand.runes.length <= 1) {
+            sc -= 14.0;
           }
         }
 
