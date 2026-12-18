@@ -107,12 +107,9 @@ class _ScanScreenState extends State<ScanScreen> {
         taiLines.add(t);
       }
     }
-    final newTai = taiLines.join('
-');
-    final newViet = vietLines.join('
-');
-    final newBi = biLines.join('
-');
+    final newTai = taiLines.join('\n');
+    final newViet = vietLines.join('\n');
+    final newBi = biLines.join('\n');
     final offline = TaiTransliterator.translateOffline(newTai.isNotEmpty ? newTai : newBi);
     final newBreakdown = offline.breakdown
         .map((s) => WordGloss(
