@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/services.dart' show rootBundle;
 
-/// Từ điển hợp nhất Chữ Thái cổ truyền Sơn La (QĐ 1428/2013) & Từ vựng Thái - Việt (Mường So, Lai Châu)
+/// Từ điển hợp nhất Chữ Thái cổ truyền Sơn La & Từ vựng Thái - Việt (Mường So, Lai Châu)
 /// Tải ngoại tuyến 100% từ assets/data/thai_sonla_dictionary.json (13.247 mục từ) cùng chỉ mục băm O(1).
 
 class TaiDictEntry {
@@ -44,7 +44,7 @@ class TaiSonLaDictionary {
 
   static const List<String> categories = [
     'Tất cả',
-    'Ví dụ QĐ 1428',
+    'Ví dụ chuẩn',
     'Giao tiếp & Xưng hô',
     'Gia đình & Con người',
     'Thiên nhiên & Bản mường',
@@ -82,7 +82,7 @@ class TaiSonLaDictionary {
   static final Map<String, TaiDictEntry> _byVietCore = {};
   // Chỉ mục gom theo số âm tiết giúp so khớp giọng nói mờ nhanh gấp ~15-20 lần
   static final Map<int, List<TaiDictEntry>> _byWordCount = {};
-  // Chỉ mục âm tiết & cụm từ chữ Thái QĐ 1428 phục vụ tinh chỉnh dấu cách chữ viết tay (Global Viterbi)
+  // Chỉ mục âm tiết & cụm từ chữ Thái chữ Thái Sơn La phục vụ tinh chỉnh dấu cách chữ viết tay (Global Viterbi)
   static final Set<String> _validTaiSyls = {};
   static final Set<String> _validTaiSylsNoTone = {};
   static final Set<String> _validTaiSylsSeriesFree = {};
@@ -120,13 +120,13 @@ class TaiSonLaDictionary {
         final viet = (item['v'] ?? '').toString();
         final cat = (item['c'] ?? 'Từ vựng tổng hợp').toString();
         final src = (item['s'] ?? '').toString();
-        final dialect = (item['d'] ?? (src == 'QĐ 1428' ? 'SL' : 'MS')).toString();
+        final dialect = (item['d'] ?? (src == 'chữ Thái Sơn La' ? 'SL' : 'MS')).toString();
         if (roman.isEmpty || viet.isEmpty) continue;
 
         final entry = TaiDictEntry(tai: tai, roman: roman, viet: viet, category: cat, dialect: dialect);
         list.add(entry);
 
-        // Chỉ mục theo phiên âm (giữ ưu tiên mục từ xuất hiện trước — 214 mục QĐ 1428 nằm đầu)
+        // Chỉ mục theo phiên âm (giữ ưu tiên mục từ xuất hiện trước — 214 mục chữ Thái Sơn La nằm đầu)
         final rKey = entry.romanLower.replaceAll(RegExp(r'\s+'), ' ').trim();
         _byRomanExact.putIfAbsent(rKey, () => entry);
         final rTf = stripTonesKeepVowels(rKey);
@@ -139,7 +139,7 @@ class TaiSonLaDictionary {
           _byWordCount.putIfAbsent(entry.wordCount, () => <TaiDictEntry>[]).add(entry);
         }
 
-        // Nạp chỉ mục âm tiết & cụm chữ Thái QĐ 1428 cho bộ sửa dấu cách viết tay (Viterbi)
+        // Nạp chỉ mục âm tiết & cụm chữ Thái chữ Thái Sơn La cho bộ sửa dấu cách viết tay (Viterbi)
         final taiClean = tai.trim();
         if (taiClean.isNotEmpty) {
           final tParts = taiClean.split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
@@ -257,7 +257,7 @@ class TaiSonLaDictionary {
     return norm;
   }
 
-  /// Chuẩn hóa cầu nối ngữ âm giữa phát âm Sơn La (QĐ 1428) và từ điển Mường So
+  /// Chuẩn hóa cầu nối ngữ âm giữa phát âm Sơn La và từ điển Mường So
   /// giúp khớp trọn cụm 2–5 từ thay vì tách rời từng âm tiết.
   static String normalizeBridge(String s) {
     var p = normalizePhonetic(s);
@@ -414,7 +414,7 @@ class TaiSonLaDictionary {
   }
 
   // ===========================================================================
-  // BỘ TINH CHỈNH DẤU CÁCH CHỮ VIẾT TAY (GLOBAL VITERBI + TỪ ĐIỂN QĐ 1428)
+  // BỘ TINH CHỈNH DẤU CÁCH CHỮ VIẾT TAY (GLOBAL VITERBI + TỪ ĐIỂN chữ Thái Sơn La)
   // Tự xử lý cả 2 trường hợp viết tay:
   //   1) Khoảng trống trong từ quá rộng -> tự ghép lại thành từ có nghĩa
   //   2) Khoảng trống giữa hai từ quá hẹp/dính nhau -> tự tách đúng ranh giới từ

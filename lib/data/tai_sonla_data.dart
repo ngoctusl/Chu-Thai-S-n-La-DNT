@@ -97,7 +97,7 @@ class TaiRhymeGroup {
 class TaiSonLaData {
   TaiSonLaData._();
 
-  /// I. BẢNG PHỤ ÂM (24 cặp = 48 chữ cái, chia làm Tổ thấp & Tổ cao) — Trang 1–2 QĐ 1428/2013
+  /// I. BẢNG PHỤ ÂM (24 cặp = 48 chữ cái, chia làm Tổ thấp & Tổ cao) — Trang 1–2 chữ Thái Sơn La
   static const List<TaiConsonantPair> consonants = [
     TaiConsonantPair(index: 1, lowChar: '\uAA9A', lowRead: 'bo', highChar: '\uAA9B', highRead: 'bŏ', vietEquiv: 'b', latinIpa: '/b/'),
     TaiConsonantPair(index: 2, lowChar: '\uAA80', lowRead: 'co', highChar: '\uAA81', highRead: 'cŏ', vietEquiv: 'c, k, q', latinIpa: '/k/'),
@@ -125,7 +125,7 @@ class TaiSonLaData {
     TaiConsonantPair(index: 24, lowChar: '\uAAA6', lowRead: 'Ro', highChar: '\uAAA7', highRead: 'Rŏ', vietEquiv: 'r', latinIpa: '/r/'),
   ];
 
-  /// II. BẢNG NGUYÊN ÂM VÀ ÂM KÉP (19 May) — Trang 2–3 QĐ 1428/2013
+  /// II. BẢNG NGUYÊN ÂM VÀ ÂM KÉP (19 May) — Trang 2–3 chữ Thái Sơn La
   static const List<TaiVowel> vowels = [
     TaiVowel(index: 1, code: '\uAAB1', displayPattern: '...\uAAB1...', name: 'may ca', vietEquiv: 'a', latinIpa: '/a/', positionNote: 'Ở giữa nếu từ có 3 ký tự, đứng sau phụ âm nếu từ có 2 ký tự', positionType: 'after_mid'),
     TaiVowel(index: 2, code: '\uAABA', displayPattern: '...\uAABA...', name: 'may cua', vietEquiv: 'ua, uô', latinIpa: '/uə/', positionNote: 'Ở giữa nếu từ có 3 ký tự, đứng sau phụ âm nếu từ có 2 ký tự', positionType: 'after_mid'),
@@ -148,7 +148,7 @@ class TaiSonLaData {
     TaiVowel(index: 19, code: '\uAAB0', displayPattern: '...\uAAB0\uAA89 / \uAA92 / \uAA80', name: 'may căng / cắt / cắc', vietEquiv: 'ăng, ăt, ăc', latinIpa: '/aŋ, at, ak/', positionNote: 'Dấu ꪰ trên phụ âm đầu kết hợp phụ âm cuối ꪉ, ꪒ, ꪀ', positionType: 'above'),
   ];
 
-  /// MỘT SỐ KÝ TỰ ĐẶC BIỆT — Trang 4 QĐ 1428/2013
+  /// MỘT SỐ KÝ TỰ ĐẶC BIỆT — Trang 4 chữ Thái Sơn La
   static const List<TaiSpecialChar> specialChars = [
     TaiSpecialChar(
       char: '\uAADF',
@@ -182,7 +182,7 @@ class TaiSonLaData {
     ),
   ];
 
-  /// 8 THANH ĐIỆU CHÍNH — Trang 10–11 QĐ 1428/2013 (chuẩn hóa đọc Sơn La)
+  /// 8 THANH ĐIỆU CHÍNH — Trang 10–11 chữ Thái Sơn La (chuẩn hóa đọc Sơn La)
   static const List<TaiToneRule> toneRules = [
     TaiToneRule(toneNumber: 1, title: 'Thanh 1 (Tổ thấp không dấu)', consonantSeries: 'Tổ thấp', markChar: 'Không dấu', vietToneEquiv: 'Đọc như dấu huyền (`)', exampleTai: '\uAAA2\uAAB1', exampleRead: 'mà', exampleMeaning: 'chó'),
     TaiToneRule(toneNumber: 2, title: 'Thanh 2 (Tổ thấp + Mai xiêng nưng)', consonantSeries: 'Tổ thấp', markChar: '\uAABF (mai xiêng nưng)', vietToneEquiv: 'Đọc như dấu sắc (´)', exampleTai: '\uAAA2\uAABF\uAAB1', exampleRead: 'má', exampleMeaning: 'ngâm (gạo)'),
@@ -194,7 +194,7 @@ class TaiSonLaData {
     TaiToneRule(toneNumber: 8, title: 'Thanh 8 (Âm tắc cuối + Tổ cao)', consonantSeries: 'Tổ cao', markChar: 'Cuối ꪀ (-c) / ꪚ (-p) / ꪒ (-t)', vietToneEquiv: 'Đọc như dấu nặng giữ đủ âm cuối (-c, -t, -p); có Mai xiêng đọc đủ bình thường', exampleTai: '\uAAA3\uAAB1\uAA80', exampleRead: 'mạc', exampleMeaning: 'mẩy, chắc'),
   ];
 
-  /// 8 PHỤ ÂM THƯỜNG ĐỨNG ĐẰNG SAU (PHỤ ÂM CUỐI) — Trang 11–12 QĐ 1428/2013
+  /// 8 PHỤ ÂM THƯỜNG ĐỨNG ĐẰNG SAU (PHỤ ÂM CUỐI) — Trang 11–12 chữ Thái Sơn La
   static const List<Map<String, String>> finalConsonants = [
     {'char': '\uAA99', 'name': 'nŏ (tổ cao)', 'sound': '-n', 'note': 'Phụ âm cuối n'},
     {'char': '\uAAA3', 'name': 'mŏ (tổ cao)', 'sound': '-m', 'note': 'Phụ âm cuối m'},
@@ -206,7 +206,7 @@ class TaiSonLaData {
     {'char': '\uAAAB', 'name': 'vŏ (tổ cao)', 'sound': '-o / -u', 'note': 'Bán nguyên âm cuối o/u; đứng giữa tạo vần ngược oa/uê/uy'},
   ];
 
-  /// BẢNG HỆ THỐNG VẦN TÓM TẮT — Trang 12–16 QĐ 1428/2013
+  /// BẢNG HỆ THỐNG VẦN TÓM TẮT — Trang 12–16 chữ Thái Sơn La
   static const List<TaiRhymeGroup> rhymeGroups = [
     TaiRhymeGroup(index: 1, vowelPattern: '...\uAAB1...', vowelRead: 'a', rhymes: [
       {'tai': '...\uAAB1\uAA99', 'read': 'an'},

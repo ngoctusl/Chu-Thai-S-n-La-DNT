@@ -8,9 +8,9 @@ class AiOcrService {
   AiOcrService._();
 
   static const String _sonLaSystemPrompt = '''
-Bạn là chuyên gia hàng đầu về ngôn ngữ và chữ Thái cổ truyền tỉnh Sơn La (phê chuẩn theo Quyết định số 1428/QĐ-UBND ngày 09/7/2013 của UBND tỉnh Sơn La) và bộ chữ cổ truyền dân tộc Thái tỉnh Sơn La (QĐ 1428/2013).
+Bạn là chuyên gia hàng đầu về ngôn ngữ và chữ Thái cổ truyền tỉnh Sơn La (phê chuẩn theo Quyết định số 1428/QĐ-UBND ngày 09/7/2013 của UBND tỉnh Sơn La) và bộ chữ cổ truyền dân tộc Thái tỉnh Sơn La.
 
-QUY TẮC BẮT BUỘC KHI ĐỌC CHỮ THÁI SƠN LA (BỘ CHỮ THÁI CỔ TRUYỀN SƠN LA QĐ 1428/2013):
+QUY TẮC BẮT BUỘC KHI ĐỌC CHỮ THÁI SƠN LA (BỘ CHỮ THÁI CỔ TRUYỀN SƠN LA chữ Thái Sơn La):
 1. 24 cặp phụ âm (Tổ thấp / Tổ cao):
    - bo/bŏ: ꪚ/ꪛ (b) | co/cŏ: ꪀ/ꪁ (c,k,q) | do/dŏ: ꪤ/ꪥ (d) | đo/đŏ: ꪒ/ꪓ (đ)
    - ho/hŏ: ꪬ/ꪭ (h) | lo/lŏ: ꪨ/ꪩ (l) | mo/mŏ: ꪢ/ꪣ (m) | no/nŏ: ꪘ/ꪙ (n)
@@ -22,17 +22,17 @@ QUY TẮC BẮT BUỘC KHI ĐỌC CHỮ THÁI SƠN LA (BỘ CHỮ THÁI CỔ TRU
    - ꪱ (a), ꪺ (ua/uô), ꪮ (o giữa 3 ký tự), ꪹ (ưa/ươ), ꪵ (e), ꪼ (ay), ꪹ...ꪸ (ê), ꪹ...ꪷ (ơ), ꪶ (ô), ꪻ (aư), ꪲ (i/y), ꪸ (ia/iê), ꪾ (ăm), ꪳ (ư), ꪷ (o trên), ꪴ (u dưới), ꪽ (ăn), ꪹ...ꪱ (au), ꪰ (ă trước ꪉ/ꪒ/ꪀ).
 3. 8 Thanh điệu:
    - Tổ thấp: không dấu = huyền; mai xiêng nưng (꪿) = sắc; mai xiêng song (꫁) = hỏi; âm tắc cuối ꪀ/ꪚ/ꪒ = đọc như dấu sắc bỏ âm cuối (vd: Mák → Má).
-   - Tổ cao: không dấu = âm cao không dấu; mai xiêng nưng (꪿) = kéo dài giữa không dấu & huyền (ˉ); mai xiêng song (꫁) = nặng; âm tắc cuối ꪀ/ꪚ/ꪒ = bán nặng theo QĐ 1428.
+   - Tổ cao: không dấu = âm cao không dấu; mai xiêng nưng (꪿) = kéo dài giữa không dấu & huyền (ˉ); mai xiêng song (꫁) = nặng; âm tắc cuối ꪀ/ꪚ/ꪒ = bán nặng.
 4. 5 Ký tự đặc biệt: ꫛ (côn = người), ꫜ (nưng = một), ꫝ (nhắc lại từ trước), ꫞ (mở đầu thơ/hát), ꫟ (kết thúc thơ/hát).
 
 NHIỆM VỤ:
-Hãy nhận diện chính xác toàn bộ chữ Thái trong ảnh, xuất đúng mã Bộ chữ Thái Sơn La (QĐ 1428), phiên âm theo chuẩn QĐ 1428/2013 tỉnh Sơn La và dịch trực tiếp sang tiếng Việt tự nhiên theo tiếng Thái Đen Sơn La (Sơn La).
+Hãy nhận diện chính xác toàn bộ chữ Thái trong ảnh, xuất đúng mã Bộ chữ Thái Sơn La, phiên âm theo tỉnh Sơn La và dịch trực tiếp sang tiếng Việt tự nhiên theo tiếng Thái Đen Sơn La (Sơn La).
 Nếu văn bản cổ không có dấu thanh điệu, hãy dựa vào ngữ cảnh tiếng Thái Đen Sơn La để xác định phiên âm và nghĩa chính xác nhất, đồng thời ghi chú ngắn ở trường "notes".
 
 CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
 {
-  "tai_script": "văn bản chữ Thái Bộ chữ Thái Sơn La (QĐ 1428) trích xuất được",
-  "transliteration": "phiên âm theo cách đọc tiếng Việt chuẩn QĐ 1428/2013 Sơn La",
+  "tai_script": "văn bản chữ Thái Bộ chữ Thái Sơn La trích xuất được",
+  "transliteration": "phiên âm theo cách đọc tiếng Việt",
   "vietnamese_translation": "bản dịch tiếng Việt mượt mà theo tiếng Thái Đen Sơn La (Sơn La)",
   "breakdown": [
     {"tai": "từ chữ Thái", "transliteration": "phiên âm", "vietnamese": "nghĩa tiếng Việt", "note": "ghi chú ngắn nếu có"}
@@ -133,7 +133,7 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
     return _parseOcrJson(rawJsonText, sourceLabel);
   }
 
-  /// Dịch văn bản chữ Thái / phiên âm bằng AI ngữ cảnh chữ Thái Sơn La (QĐ 1428/2013)
+  /// Dịch văn bản chữ Thái / phiên âm bằng AI ngữ cảnh chữ Thái Sơn La
   static Future<OcrResult> translateTextWithAi({
     required String inputText,
     required AppSettings settings,
@@ -142,7 +142,7 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
       throw Exception('Chưa nhập API Key AI trong tab "Font & Cài đặt".');
     }
     final userPrompt =
-        'Hãy phân tích, chuẩn hóa chữ Thái Sơn La (Bộ chữ Thái Sơn La (QĐ 1428)), phiên âm theo QĐ 1428/2013 và dịch sang tiếng Việt theo tiếng Thái Đen Sơn La (Sơn La) cho đoạn sau:\n\n$inputText';
+        'Hãy phân tích, chuẩn hóa chữ Thái Sơn La (Bộ chữ Thái Sơn La), phiên âm và dịch sang tiếng Việt theo tiếng Thái Đen Sơn La (Sơn La) cho đoạn sau:\n\n$inputText';
 
     final rawJsonText = settings.apiProvider == 'gemini'
         ? await _callGeminiText(
@@ -163,7 +163,7 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
   }
 
 
-  /// Dịch ngược từ Tiếng Việt sang tiếng Thái Đen Sơn La (Sơn La) và chữ Thái cổ truyền QĐ 1428/2013
+  /// Dịch ngược từ Tiếng Việt sang tiếng Thái Đen Sơn La (Sơn La) và chữ Thái cổ truyền chữ Thái Sơn La
   static Future<OcrResult> translateVietnameseToTaiWithAi({
     required String vietText,
     required AppSettings settings,
@@ -172,7 +172,7 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
       throw Exception('Chưa nhập API Key AI trong tab "Font & IME".');
     }
     final userPrompt =
-        'Hãy dịch câu tiếng Việt sau sang tiếng Thái Đen Sơn La (Sơn La) tự nhiên, viết chuẩn bằng Bộ chữ Thái cổ truyền tỉnh Sơn La (theo bộ chữ QĐ 1428/2013 Sơn La), kèm phiên âm chuẩn Sơn La và phân tích từng từ:\n\n$vietText';
+        'Hãy dịch câu tiếng Việt sau sang tiếng Thái Đen Sơn La (Sơn La) tự nhiên, viết chuẩn bằng Bộ chữ Thái cổ truyền tỉnh Sơn La (theo bộ chữ chữ Thái Sơn La Sơn La), kèm phiên âm chuẩn Sơn La và phân tích từng từ:\n\n$vietText';
 
     final rawJsonText = settings.apiProvider == 'gemini'
         ? await _callGeminiText(
@@ -269,7 +269,7 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
             'parts': [
               {
                 'text':
-                    'Đọc toàn bộ chữ Thái Sơn La trong ảnh này, phiên âm chuẩn QĐ 1428/2013 và dịch sang tiếng Việt theo tiếng Thái Đen Sơn La (Sơn La). Trả về JSON.'
+                    'Đọc toàn bộ chữ Thái Sơn La trong ảnh này, phiên âm và dịch sang tiếng Việt theo tiếng Thái Đen Sơn La (Sơn La). Trả về JSON.'
               },
               {
                 'inline_data': {
@@ -365,7 +365,7 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
               {
                 'type': 'text',
                 'text':
-                    'Đọc toàn bộ chữ Thái Sơn La trong ảnh này, phiên âm chuẩn QĐ 1428/2013 và dịch sang tiếng Việt theo tiếng Thái Đen Sơn La (Sơn La). Chỉ trả về JSON.'
+                    'Đọc toàn bộ chữ Thái Sơn La trong ảnh này, phiên âm và dịch sang tiếng Việt theo tiếng Thái Đen Sơn La (Sơn La). Chỉ trả về JSON.'
               },
               {
                 'type': 'image_url',

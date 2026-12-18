@@ -9,7 +9,7 @@ import 'package:flutter/services.dart';
 class NativeBridgeService {
   static const MethodChannel _channel = MethodChannel('com.dnt.thaisonla/native');
 
-  /// Chạy bộ máy OCR nhận dạng chữ Thái Sơn La QĐ 1428 trực tiếp trên điện thoại (100% ngoại tuyến)
+  /// Chạy bộ máy OCR nhận dạng chữ Thái Sơn La trực tiếp trên điện thoại (100% ngoại tuyến)
   static Future<Map<String, dynamic>> runOfflineOcr(Uint8List imageBytes) async {
     try {
       final res = await _channel.invokeMethod<dynamic>('runOfflineOcr', {
@@ -310,6 +310,27 @@ class NativeBridgeService {
     }
   }
 
+  /// Xuất & chia sẻ tệp Word (.docx) song ngữ ngoại tuyến trực tiếp từ Android native
+  static Future<void> shareDocxDocument({
+    required String title,
+    required String taiScript,
+    required String transliteration,
+    required String vietnamese,
+    required String fileName,
+  }) async {
+    try {
+      await _channel.invokeMethod('shareDocxDocument', {
+        'title': title,
+        'taiScript': taiScript,
+        'transliteration': transliteration,
+        'vietnamese': vietnamese,
+        'fileName': fileName,
+      });
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'Không thể xuất tệp Word (.docx)');
+    }
+  }
+
   static Future<void> openUrl(String url) async {
     if (url.trim().isEmpty) return;
     try {
@@ -395,6 +416,33 @@ class NativeBridgeService {
       return 0;
     } on PlatformException catch (e) {
       throw Exception(e.message ?? 'Không thể lưu mẫu luyện OCR');
+    }
+  }
+
+  /// Tự động cắt đúng khung 1 dòng (x0,y0,x1,y1) đã được người dùng đối chiếu & duyệt để tự học
+  static Future<int> saveLineCropTrainingSample({
+    required Uint8List imageBytes,
+    required double x0,
+    required double y0,
+    required double x1,
+    required double y1,
+    required String label,
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('saveLineCropTrainingSample', {
+        'imageBytes': imageBytes,
+        'x0': x0,
+        'y0': y0,
+        'x1': x1,
+        'y1': y1,
+        'label': label,
+      });
+      if (res is Map && res['count'] is num) {
+        return (res['count'] as num).toInt();
+      }
+      return 0;
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'Không thể lưu mẫu tự học dòng chữ');
     }
   }
 

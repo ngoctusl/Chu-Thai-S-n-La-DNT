@@ -679,7 +679,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                 ),
                 const SizedBox(height: 8),
                 const Text(
-                  'Bàn phím hệ thống "Bàn phím Chữ Thái Sơn La - DNT" hiển thị chính xác bộ chữ trích xuất từ tài liệu QĐ 1428/2013, có thanh gợi ý từ Thái thông minh và đủ 4 tầng phím để gõ trong Zalo, Facebook, Word...',
+                  'Bàn phím hệ thống "Bàn phím Chữ Thái Sơn La - DNT" hiển thị chính xác bộ chữ trích xuất từ tài liệu chữ Thái Sơn La, có thanh gợi ý từ Thái thông minh và đủ 4 tầng phím để gõ trong Zalo, Facebook, Word...',
                   style: TextStyle(fontSize: 12.5, color: AppTheme.textDark),
                 ),
                 const SizedBox(height: 10),
@@ -1036,7 +1036,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
 
         const SizedBox(height: 12),
 
-        // 3. BỘ FONT CHỮ TRÍCH XUẤT TỪ TÀI LIỆU QĐ 1428/2013 & GIỌNG ĐỌC TTS NGOẠI TUYẾN
+        // 3. BỘ FONT CHỮ TRÍCH XUẤT TỪ TÀI LIỆU chữ Thái Sơn La & GIỌNG ĐỌC TTS NGOẠI TUYẾN
         Card(
           child: Padding(
             padding: const EdgeInsets.all(14),
@@ -1049,7 +1049,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                     SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Bộ Font QĐ 1428 (trích xuất từ tài liệu) & Đọc TTS',
+                        'Bộ Font chữ Thái Sơn La (trích xuất từ tài liệu) & Đọc TTS',
                         style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
                       ),
                     ),
@@ -1077,7 +1077,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                       ),
                       const SizedBox(height: 4),
                       const Text(
-                        'Font TaiSonLaQD1428 — Vector hóa trực tiếp từng ký tự từ Bộ chữ cổ truyền dân tộc Thái tỉnh Sơn La (QĐ 1428/QĐ-UBND 2013)',
+                        'Font TaiSonLaQD1428 — Vector hóa trực tiếp từng ký tự từ Bộ chữ cổ truyền dân tộc Thái tỉnh Sơn La (chữ Thái Sơn La/QĐ-UBND 2013)',
                         style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
                       ),
                     ],
@@ -1122,7 +1122,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Mặc định xuất chữ Thái cổ (không dấu thanh)', style: TextStyle(fontSize: 13)),
-                  subtitle: const Text('Tắt để hiển thị đầy đủ dấu Mai siêng 1, 2 theo QĐ 1428', style: TextStyle(fontSize: 11.5)),
+                  subtitle: const Text('Tắt để hiển thị đầy đủ dấu Mai siêng 1, 2', style: TextStyle(fontSize: 11.5)),
                   value: _ancientNoToneMode,
                   onChanged: (v) {
                     setState(() => _ancientNoToneMode = v);
@@ -1134,14 +1134,14 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                 const SizedBox(height: 8),
                 _fontExportRow(
                   title: 'TaiSonLaQD1428-Regular.ttf',
-                  subtitle: 'Đủ 70 chữ Thái QĐ 1428 + Tiếng Việt có dấu + Số 0–9',
+                  subtitle: 'Đủ 70 chữ Thái chữ Thái Sơn La + Tiếng Việt có dấu + Số 0–9',
                   assetPath: 'assets/fonts/TaiSonLaQD1428-Regular.ttf',
                   fileName: 'TaiSonLaQD1428-Regular.ttf',
                 ),
                 const SizedBox(height: 6),
                 _fontExportRow(
                   title: 'TaiSonLaQD1428-Bold.ttf',
-                  subtitle: 'Nét đậm đủ chữ Thái QĐ 1428 + Tiếng Việt + Số 0–9',
+                  subtitle: 'Nét đậm đủ chữ Thái chữ Thái Sơn La + Tiếng Việt + Số 0–9',
                   assetPath: 'assets/fonts/TaiSonLaQD1428-Bold.ttf',
                   fileName: 'TaiSonLaQD1428-Bold.ttf',
                 ),

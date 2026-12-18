@@ -14,7 +14,7 @@ import '../theme/app_theme.dart';
 /// Hub tiện ích v2.0.00 gồm 3 phân hệ:
 /// 1. Giáo trình 67 bài (Q1 28 bài + Q2 39 bài, Flashcard & Trắc nghiệm)
 /// 2. Lịch Thái Sơn La cổ truyền (Dương <-> Âm <-> Lịch Thái 60 ngày, 12 giờ)
-/// 3. Chuyển đổi Font chữ Thái cũ ("Thai VietNam chuan") <-> Unicode QĐ 1428
+/// 3. Chuyển đổi Font chữ Thái cũ ("Thai VietNam chuan") <-> Unicode chữ Thái Sơn La
 class ToolsV2Screen extends StatelessWidget {
   final AppSettings settings;
   final ValueChanged<String>? onSendToTranslator;
@@ -344,7 +344,7 @@ class _CurriculumTabViewState extends State<CurriculumTabView> {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     IconButton(
-                                      tooltip: 'Đánh vần QĐ 1428',
+                                      tooltip: 'Đánh vần chữ Thái Sơn La',
                                       icon: const Icon(Icons.spellcheck_rounded, size: 18),
                                       onPressed: () {
                                         final spell = TaiTransliterator.spellOutText(tai);
@@ -918,7 +918,7 @@ class _TaiCalendarTabViewState extends State<TaiCalendarTabView> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '${clock.taiRoman}  •  ${clock.vietText}',
+                  '${clock.taiRoman} •  ${clock.vietText}',
                   style: const TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
                 ),
                 const SizedBox(height: 10),
@@ -998,7 +998,7 @@ class _TaiCalendarTabViewState extends State<TaiCalendarTabView> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  '${info.taiMonthScript}  •  ${info.taiMonthName}',
+                  '${info.taiMonthScript} •  ${info.taiMonthName}',
                   style: TextStyle(
                     fontFamily: widget.settings.taiFontFamily,
                     fontSize: 16,
@@ -1011,8 +1011,8 @@ class _TaiCalendarTabViewState extends State<TaiCalendarTabView> {
                   children: [
                     Chip(
                       label: Text('Ngày ${info.cycleDay60}/60 Can Chi'),
-                      backgroundColor: Colors.white.withValues(alpha: 0.18),
-                      labelStyle: const TextStyle(color: Colors.white, fontSize: 12),
+                      backgroundColor: const Color(0xFFEAF0FA),
+                      labelStyle: const TextStyle(color: AppTheme.primaryIndigo, fontSize: 12, fontWeight: FontWeight.w600),
                       side: BorderSide.none,
                     ),
                     ActionChip(
@@ -1047,7 +1047,7 @@ class _TaiCalendarTabViewState extends State<TaiCalendarTabView> {
                 color: isNow ? const Color(0xFFB45309) : AppTheme.primaryIndigo,
               ),
               title: Text(
-                '${slot.range}  •  Giờ ${slot.chiTai} (${slot.chiVi})',
+                '${slot.range} •  Giờ ${slot.chiTai} (${slot.chiVi})',
                 style: TextStyle(fontWeight: isNow ? FontWeight.w800 : FontWeight.w600, fontSize: 13.5),
               ),
               subtitle: Text(slot.meaning, style: const TextStyle(fontSize: 12)),
@@ -1063,7 +1063,7 @@ class _TaiCalendarTabViewState extends State<TaiCalendarTabView> {
 }
 
 // =============================================================================
-// 3. CHUYỂN ĐỔI FONT THÁI CŨ ("Thai VietNam chuan") <-> UNICODE QĐ 1428
+// 3. CHUYỂN ĐỔI FONT THÁI CŨ ("Thai VietNam chuan") <-> UNICODE chữ Thái Sơn La
 // =============================================================================
 class FontConverterTabView extends StatefulWidget {
   final AppSettings settings;
@@ -1184,7 +1184,7 @@ class _FontConverterTabViewState extends State<FontConverterTabView> {
                   decoration: InputDecoration(
                     labelText: _toUnicode
                         ? 'Dán văn bản font "Thai VietNam chuan" (vd: US& x}G)'
-                        : 'Nhập chữ Thái Unicode QĐ 1428',
+                        : 'Nhập chữ Thái Unicode chữ Thái Sơn La',
                     border: const OutlineInputBorder(),
                   ),
                 ),

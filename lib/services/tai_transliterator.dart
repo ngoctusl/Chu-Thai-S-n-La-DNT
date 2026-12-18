@@ -6,7 +6,7 @@ class SyllableAnalysis {
   final String roman;
   final String series; // 'Tổ thấp' | 'Tổ cao' | 'Đặc biệt'
   final String toneDesc;
-  final String spelling; // Cách đánh vần chuẩn Trang 5 QĐ 1428/2013
+  final String spelling; // Cách đánh vần chuẩn Trang 5 chữ Thái Sơn La
   final String vietGloss;
 
   const SyllableAnalysis({
@@ -35,7 +35,7 @@ class OfflineTranslationResult {
   });
 }
 
-/// Bộ máy phiên âm 2 chiều, đánh vần chuẩn Trang 5 QĐ 1428/2013 và dịch 2 chiều Thái Sơn La ↔ Tiếng Việt
+/// Bộ máy phiên âm 2 chiều, đánh vần chuẩn Trang 5 chữ Thái Sơn La và dịch 2 chiều Thái Sơn La ↔ Tiếng Việt
 class TaiTransliterator {
   TaiTransliterator._();
 
@@ -58,7 +58,7 @@ class TaiTransliterator {
     return taiText.replaceAll(RegExp(r'[\uAABF\uAAC0\uAAC1\uAAC2]'), '');
   }
 
-  // Phụ âm đầu: codepoint -> [âm Việt, isHigh, cách đọc trong bảng QĐ 1428]
+  // Phụ âm đầu: codepoint -> [âm Việt, isHigh, cách đọc trong bảng chữ Thái Sơn La]
   static const Map<int, List<dynamic>> _initials = {
     0xAA80: ['c', false, 'co'], 0xAA81: ['c', true, 'cŏ'],
     0xAA82: ['kh', false, 'kho'], 0xAA83: ['kh', true, 'khŏ'],
@@ -86,7 +86,7 @@ class TaiTransliterator {
     0xAAAE: ['', false, 'o'], 0xAAAF: ['', true, 'ŏ'],
   };
 
-  // 8 phụ âm cuối chuẩn Trang 11–12 QĐ 1428/2013: [âm cuối, tên đọc khi đánh vần]
+  // 8 phụ âm cuối chuẩn Trang 11–12 chữ Thái Sơn La: [âm cuối, tên đọc khi đánh vần]
   static const Map<int, List<String>> _finals = {
     0xAA99: ['n', 'nŏ'],
     0xAAA3: ['m', 'mŏ'],
@@ -115,13 +115,13 @@ class TaiTransliterator {
 
   static bool _isTaiSonLaChar(int cp) => cp >= 0xAA80 && cp <= 0xAADF;
 
-  /// Phiên âm toàn bộ đoạn văn bản chữ Thái Sơn La sang cách đọc tiếng Việt theo QĐ 1428/2013
+  /// Phiên âm toàn bộ đoạn văn bản chữ Thái Sơn La sang cách đọc tiếng Việt
   static String taiToRoman(String input) {
     final analyzed = analyzeText(input);
     return analyzed.map((s) => s.roman).join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 
-  /// Xuất chuỗi đánh vần chuẩn Trang 5 QĐ 1428/2013 cho toàn văn bản chữ Thái
+  /// Xuất chuỗi đánh vần chuẩn Trang 5 chữ Thái Sơn La cho toàn văn bản chữ Thái
   static String spellOutText(String taiInput) {
     final analyzed = analyzeText(taiInput);
     return analyzed
@@ -270,7 +270,7 @@ class TaiTransliterator {
           tai: taiWord,
           roman: w,
           series: seriesLabel,
-          toneDesc: 'Chuyển âm trực tiếp theo QĐ 1428',
+          toneDesc: 'Chuyển âm trực tiếp',
           spelling: spell,
           vietGloss: w,
         ));
@@ -372,7 +372,7 @@ class TaiTransliterator {
         breakdown.add(SyllableAnalysis(
           tai: gTai,
           roman: gRom,
-          series: 'Ngữ pháp Sơn La (QĐ 1428)',
+          series: 'Ngữ pháp Sơn La',
           toneDesc: cleanedWords.sublist(i, i + bestLen).join(' '),
           spelling: spell,
           vietGloss: cleanedWords.sublist(i, i + bestLen).join(' '),
@@ -417,7 +417,7 @@ class TaiTransliterator {
           tai: taiWord,
           roman: w,
           series: 'Phiên âm trực tiếp',
-          toneDesc: 'Chuyển âm theo QĐ 1428',
+          toneDesc: 'Chuyển âm',
           spelling: spell,
           vietGloss: w,
         ));
@@ -478,8 +478,8 @@ class TaiTransliterator {
   static String _stripRawTaiChars(String s) =>
       s.replaceAll(RegExp(r'[\uAA80-\uAADF]+'), '').trim();
 
-  /// Tách chuỗi chữ Thái viết liền không dấu cách (hoặc từ OCR) thành từng âm tiết QĐ 1428 hợp lệ.
-  /// Hỗ trợ đầy đủ cả 2 cách đặt dấu nguyên âm trên/dưới theo Trang 5–6 & Trang 11 QĐ 1428/2013:
+  /// Tách chuỗi chữ Thái viết liền không dấu cách (hoặc từ OCR) thành từng âm tiết chữ Thái Sơn La hợp lệ.
+  /// Hỗ trợ đầy đủ cả 2 cách đặt dấu nguyên âm trên/dưới theo Trang 5–6 & Trang 11 chữ Thái Sơn La:
   /// - Trên/dưới phụ âm đầu (từ mở: bi, bu, bơ, bê...)
   /// - Trên/dưới phụ âm cuối (từ khép: bin, bun, pắt, pắc, băng...)
   static List<String> _segmentTaiWord(String rawWord) {
@@ -490,7 +490,7 @@ class TaiTransliterator {
     while (i < cps.length) {
       final cp = cps[i];
 
-      // Ký tự đặc biệt Trang 4 QĐ 1428 (côn, nưng, xặm, ho hoi, koi koi)
+      // Ký tự đặc biệt Trang 4 chữ Thái Sơn La (côn, nưng, xặm, ho hoi, koi koi)
       if (_isSpecialSymbol(cp)) {
         out.add(String.fromCharCode(cp));
         i++;
@@ -542,7 +542,7 @@ class TaiTransliterator {
         i++;
       }
 
-      // Âm đệm giữa vŏ (ꪫ) theo Quy tắc 1.2 Trang 5 & Trang 8 QĐ 1428 (VD: Quang, Khoan, Que, Hùy)
+      // Âm đệm giữa vŏ (ꪫ) theo Quy tắc 1.2 Trang 5 & Trang 8 chữ Thái Sơn La (VD: Quang, Khoan, Que, Hùy)
       // Đồng thời tự chuẩn hóa khi OCR nhận nhầm ꪫ (vŏ) thành ꪯ/ꪮ (o) đứng ngay trước nguyên âm (ꪱ/ꪲ/ꪸ/ꪵ)
       if (i < cps.length && i + 1 < cps.length) {
         final curW = cps[i];
@@ -585,7 +585,7 @@ class TaiTransliterator {
         }
       }
 
-      // Kiểm tra phụ âm cuối (8 phụ âm cuối chuẩn Trang 11–12 QĐ 1428)
+      // Kiểm tra phụ âm cuối (8 phụ âm cuối chuẩn Trang 11–12 chữ Thái Sơn La)
       // Không lấy phụ âm cuối nếu nguyên âm là may cay (ꪼ), may cau (ꪻ), may căn (ꪽ), hoặc may cau lọm (ꪹ...ꪱ)
       final bool isClosedByVowel =
           preV == 0xAABC || preV == 0xAABB || syl.contains(0xAABD) || (preV == 0xAAB9 && syl.contains(0xAAB1));
@@ -598,7 +598,7 @@ class TaiTransliterator {
         // - Nếu sau cand là may đứng sau (ꪱ/ꪺ/ꪽ) hoặc dấu thanh -> cand là phụ âm đầu của âm tiết sau!
         // - Nếu sau cand là may trên/dưới (ꪲ/ꪸ/ꪳ/ꪴ/ꪰ/ꪷ/ꪾ):
         //   + Nếu âm tiết hiện tại CHƯA có nguyên âm (hasVowel == false), thì may trên/dưới đó đang đặt
-        //     trên phụ âm cuối đúng chuẩn Trang 6 & Trang 11 QĐ 1428 (bin, bun, pắt, băng)!
+        //     trên phụ âm cuối đúng chuẩn Trang 6 & Trang 11 chữ Thái Sơn La (bin, bun, pắt, băng)!
         //   + Nếu âm tiết hiện tại ĐÃ có nguyên âm (hasVowel == true), thì cand + may trên/dưới là âm tiết mới!
         bool candStartsNext = false;
         if (next != -1) {
@@ -640,7 +640,7 @@ class TaiTransliterator {
     return out;
   }
 
-  /// Phân tích chi tiết từng âm tiết chữ Thái Sơn La kèm cách đánh vần Trang 5 QĐ 1428/2013
+  /// Phân tích chi tiết từng âm tiết chữ Thái Sơn La kèm cách đánh vần Trang 5 chữ Thái Sơn La
   static List<SyllableAnalysis> analyzeText(String text) {
     final results = <SyllableAnalysis>[];
     final rawTokens = text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
@@ -659,7 +659,7 @@ class TaiTransliterator {
         continue;
       }
 
-      // Tách từ dính liền thành từng âm tiết QĐ 1428 chuẩn
+      // Tách từ dính liền thành từng âm tiết chữ Thái Sơn La chuẩn
       final syllables = _segmentTaiWord(rawToken);
       for (final rawWord in syllables) {
         if (!rawWord.runes.any(_isTaiSonLaChar)) {
@@ -829,7 +829,7 @@ class TaiTransliterator {
     final String finalSpellName = finalCp != null ? (_finals[finalCp]?[1] ?? '') : '';
     final bool isDeadFinal = finalCp == 0xAA80 || finalCp == 0xAA9A || finalCp == 0xAA92;
 
-    // Xác định nguyên âm và tên gọi May chuẩn Trang 2–3 & Trang 5–6 QĐ 1428/2013
+    // Xác định nguyên âm và tên gọi May chuẩn Trang 2–3 & Trang 5–6 chữ Thái Sơn La
     String vowel = '';
     String maySpellName = '';
     if (preVowel == 0xAAB9 && combVowel == 0xAAB8) {
@@ -900,11 +900,11 @@ class TaiTransliterator {
       vowel = 'o';
       maySpellName = 'vŏ';
     } else {
-      // Phụ âm đứng một mình theo bảng chữ cái QĐ 1428 (bo, co, đo, ho...)
+      // Phụ âm đứng một mình theo bảng chữ cái chữ Thái Sơn La (bo, co, đo, ho...)
       vowel = 'o';
     }
 
-    // Điều chỉnh bán nguyên âm cuối vŏ (ꪫ) & dŏ (ꪥ) theo bảng vần Trang 5–6 & 11–16 QĐ 1428
+    // Điều chỉnh bán nguyên âm cuối vŏ (ꪫ) & dŏ (ꪥ) theo bảng vần Trang 5–6 & 11–16 chữ Thái Sơn La
     if (finalCp == 0xAAAB) {
       if (vowel == 'i' || vowel == 'iê' || vowel == 'ê' || vowel == 'e') {
         finalSound = vowel == 'e' ? 'o' : 'u';
@@ -1002,7 +1002,7 @@ class TaiTransliterator {
         : fullRoman;
     final roman = isProlongedHigh ? '$baseRomanˉ' : baseRoman;
 
-    // Ghép cách đánh vần chuẩn Trang 5 QĐ 1428/2013:
+    // Ghép cách đánh vần chuẩn Trang 5 chữ Thái Sơn La:
     // 1.1: Nguyên âm (may) - phụ âm cuối - phụ âm chính (tô) - (dấu thanh) lò <tiếng>
     // 1.2: Nguyên âm (may) - phụ âm giữa (vŏ) - phụ âm cuối - phụ âm chính (tô) lò <tiếng>
     final spellParts = <String>[];
@@ -1208,11 +1208,17 @@ class TaiTransliterator {
       s = s.substring(0, s.length - 1);
     }
 
-    final bool isDeadFinal = finalTai == '\uAA80' || finalTai == '\uAA92' || finalTai == '\uAA9A';
+    // Quy tắc Quyển 1 & Ngôn ngữ học đại cương (tr. 15 & 18):
+    // - Phụ âm cuối -p (ꪚ), -t (ꪒ) và may cắc (ă/â + ꪀ): không dùng mai xiêng;
+    //   Tổ thấp đọc dấu sắc, Tổ cao đọc dấu nặng.
+    // - Phụ âm cuối -c/-k (ꪀ, trừ may cắc) đọc âm thường (giữ đủ -c như Ngọc, Phác, Pạc, Pớc, Lợc, Púc, Pục):
+    //   PHẢI có mai xiêng nưng (꪿) cho dấu sắc Tổ thấp và mai xiêng song (꫁) cho dấu nặng Tổ cao.
+    final bool isNoToneDeadFinal = finalTai == '\uAA92' ||
+        finalTai == '\uAA9A' ||
+        (finalTai == '\uAA80' && (s == 'ă' || s == 'â'));
     bool useHigh;
     String toneTai = '';
-    if (isDeadFinal) {
-      // Âm tắc cuối: không thêm dấu thanh; Tổ cao cho dấu nặng/huyền/ngã, Tổ thấp cho dấu sắc/không dấu
+    if (isNoToneDeadFinal) {
       useHigh = tone == 'nang' || tone == 'huyen' || tone == 'nga';
       toneTai = '';
     } else {
@@ -1244,6 +1250,11 @@ class TaiTransliterator {
         : (useHigh ? '\uAAAF' : '\uAAAE');
     final String initialTai = '$baseInitial$medialGlide';
 
+    // Quy tắc vị trí nguyên âm (Quyển 1 & Ngôn ngữ học đại cương tr. 13–15):
+    // - Dấu thanh (mai xiêng) đặt trên phụ âm đầu.
+    // - Nguyên âm trên/dưới (ki ꪲ, kia ꪸ, cư ꪳ, cu ꪴ, căm ꪾ, cắt/cắc/căng ꪰ):
+    //   + Từ không có phụ âm cuối: đặt trên/dưới phụ âm đầu.
+    //   + Từ có vần (có phụ âm cuối): đặt trên/dưới PHỤ ÂM CUỐI, KHÔNG đặt ở phụ âm đầu.
     switch (s) {
       case 'a':
         return '$initialTai$toneTai\uAAB1$finalTai';
@@ -1252,32 +1263,44 @@ class TaiTransliterator {
         return '$initialTai$toneTai\uAABD';
       case 'ăm':
       case 'âm':
-        return '$initialTai$toneTai\uAABE';
+        return finalTai.isNotEmpty
+            ? '$initialTai$toneTai$finalTai\uAABE'
+            : '$initialTai\uAABE$toneTai';
       case 'ă':
       case 'â':
-        return '$initialTai$toneTai\uAAB0$finalTai';
+        return finalTai.isNotEmpty
+            ? '$initialTai$toneTai$finalTai\uAAB0'
+            : '$initialTai\uAAB0$toneTai';
       case 'e':
         return '\uAAB5$initialTai$toneTai$finalTai';
       case 'ê':
-        return '\uAAB9$initialTai$toneTai\uAAB8$finalTai';
+        return '\uAAB9$initialTai\uAAB8$toneTai$finalTai';
       case 'ơ':
-        return '\uAAB9$initialTai$toneTai\uAAB7$finalTai';
+        return '\uAAB9$initialTai\uAAB7$toneTai$finalTai';
       case 'ô':
         return '\uAAB6$initialTai$toneTai$finalTai';
       case 'o':
         return finalTai.isNotEmpty
             ? '$initialTai$toneTai\uAAAE$finalTai'
-            : '$initialTai$toneTai\uAAB7';
+            : '$initialTai\uAAB7$toneTai';
       case 'i':
       case 'y':
-        return '$initialTai$toneTai\uAAB2$finalTai';
+        return finalTai.isNotEmpty
+            ? '$initialTai$toneTai$finalTai\uAAB2'
+            : '$initialTai\uAAB2$toneTai';
       case 'ia':
       case 'iê':
-        return '$initialTai$toneTai\uAAB8$finalTai';
+        return finalTai.isNotEmpty
+            ? '$initialTai$toneTai$finalTai\uAAB8'
+            : '$initialTai\uAAB8$toneTai';
       case 'u':
-        return '$initialTai$toneTai\uAAB4$finalTai';
+        return finalTai.isNotEmpty
+            ? '$initialTai$toneTai$finalTai\uAAB4'
+            : '$initialTai\uAAB4$toneTai';
       case 'ư':
-        return '$initialTai$toneTai\uAAB3$finalTai';
+        return finalTai.isNotEmpty
+            ? '$initialTai$toneTai$finalTai\uAAB3'
+            : '$initialTai\uAAB3$toneTai';
       case 'ua':
       case 'uô':
         return '$initialTai$toneTai\uAABA$finalTai';

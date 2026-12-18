@@ -437,6 +437,26 @@ class MainActivity : FlutterActivity() {{
                             }}.start()
                         }}
                     }}
+                    "saveLineCropTrainingSample" -> {{
+                        val imageBytes = call.argument<ByteArray>("imageBytes")
+                        val x0 = call.argument<Double>("x0") ?: 0.0
+                        val y0 = call.argument<Double>("y0") ?: 0.0
+                        val x1 = call.argument<Double>("x1") ?: 1.0
+                        val y1 = call.argument<Double>("y1") ?: 1.0
+                        val label = call.argument<String>("label")?.trim() ?: ""
+                        if (imageBytes == null || imageBytes.isEmpty() || label.isEmpty()) {{
+                            result.error("SAMPLE_INVALID", "Thiếu ảnh hoặc nhãn chữ Thái", null)
+                        }} else {{
+                            Thread {{
+                                try {{
+                                    val cnt = saveLineCropTrainingSample(imageBytes, x0, y0, x1, y1, label)
+                                    runOnUiThread {{ result.success(mapOf("count" to cnt)) }}
+                                }} catch (e: Exception) {{
+                                    runOnUiThread {{ result.error("SAMPLE_ERR", e.message ?: "Lỗi lưu mẫu dòng", null) }}
+                                }}
+                            }}.start()
+                        }}
+                    }}
                     "exportOcrTrainingSamplesZip" -> {{
                         Thread {{
                             try {{
@@ -698,6 +718,19 @@ class MainActivity : FlutterActivity() {{
                             result.success(true)
                         }} catch (e: Exception) {{
                             result.error("DOC_SHARE_ERR", e.message, null)
+                        }}
+                    }}
+                    "shareDocxDocument" -> {{
+                        val title = call.argument<String>("title") ?: "Chữ Thái Sơn La - DNT"
+                        val taiScript = call.argument<String>("taiScript") ?: ""
+                        val transliteration = call.argument<String>("transliteration") ?: ""
+                        val vietnamese = call.argument<String>("vietnamese") ?: ""
+                        val fileName = call.argument<String>("fileName") ?: "ChuThaiSonLa.docx"
+                        try {{
+                            shareDocxDocument(title, taiScript, transliteration, vietnamese, fileName)
+                            result.success(true)
+                        }} catch (e: Exception) {{
+                            result.error("SHARE_DOCX_ERR", e.message ?: "Lỗi xuất tệp Word (.docx)", null)
                         }}
                     }}
                     "openUrl" -> {{
@@ -962,12 +995,12 @@ class MainActivity : FlutterActivity() {{
         val descXml = buildString {{
             appendLine("<?xml version='1.0' encoding='UTF-8'?>")
             appendLine("<MIUI-Theme>")
-            appendLine("    <title>Chu Thai Son La QD 1428 - DNT</title>")
+            appendLine("    <title>Chu Thai Son La chữ Thái Sơn La - DNT</title>")
             appendLine("    <designer>DNT</designer>")
             appendLine("    <author>DNT</author>")
             appendLine("    <version>1.0.19</version>")
             appendLine("    <uiVersion>14</uiVersion>")
-            appendLine("    <description>Font Chu Thai Son La QD 1428/2013 + Tieng Viet co dau + So 0-9</description>")
+            appendLine("    <description>Font Chu Thai Son La chữ Thái Sơn La + Tieng Viet co dau + So 0-9</description>")
             appendLine("</MIUI-Theme>")
         }}.toByteArray(Charsets.UTF_8)
 
@@ -1026,11 +1059,11 @@ class MainActivity : FlutterActivity() {{
 
         val moduleProp = buildString {{
             appendLine("id=tai_sonla_qd1428_dnt")
-            appendLine("name=Chu Thai Son La QD 1428 - DNT")
+            appendLine("name=Chu Thai Son La chữ Thái Sơn La - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode = 85")
+            appendLine("versionCode = 87")
             appendLine("author=DNT")
-            appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
+            appendLine("description=Font Chu Thai Son La chữ Thái Sơn La + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
 
         val q = '"'
@@ -1078,7 +1111,7 @@ class MainActivity : FlutterActivity() {{
             val shareIntent = Intent(Intent.ACTION_SEND).apply {{
                 type = "application/zip"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "Magisk Font Module — Chữ Thái Sơn La QĐ 1428")
+                putExtra(Intent.EXTRA_SUBJECT, "Magisk Font Module — Chữ Thái Sơn La")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }}
             startActivity(Intent.createChooser(shareIntent, "Mở / Chia sẻ Module Magisk (.zip)"))
@@ -1110,7 +1143,7 @@ class MainActivity : FlutterActivity() {{
         val shareIntent = Intent(Intent.ACTION_SEND).apply {{
             type = "font/ttf"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "Font Chữ Thái Sơn La QĐ 1428 ($fileName)")
+            putExtra(Intent.EXTRA_SUBJECT, "Font Chữ Thái Sơn La ($fileName)")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }}
         startActivity(Intent.createChooser(shareIntent, "Chọn zFont 3 hoặc ứng dụng cài Font"))
@@ -1243,6 +1276,90 @@ class MainActivity : FlutterActivity() {{
         startActivity(Intent.createChooser(shareIntent, "Chia sẻ văn bản song ngữ (.txt)"))
     }}
 
+    private fun xmlEscape(s: String): String {{
+        return s.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\\"", "&quot;")
+            .replace("'", "&apos;")
+    }}
+
+    private fun buildDocxParagraph(text: String, fontName: String = "Times New Roman", sizeHalfPt: Int = 26, bold: Boolean = false): String {{
+        val bTag = if (bold) "<w:b/>" else ""
+        val escaped = xmlEscape(text)
+        return "<w:p><w:r><w:rPr><w:rFonts w:ascii=\\"$fontName\\" w:hAnsi=\\"$fontName\\" w:cs=\\"$fontName\\"/>$bTag<w:sz w:val=\\"$sizeHalfPt\\"/><w:szCs w:val=\\"$sizeHalfPt\\"/></w:rPr><w:t xml:space=\\"preserve\\">$escaped</w:t></w:r></w:p>"
+    }}
+
+    private fun shareDocxDocument(
+        title: String,
+        taiScript: String,
+        transliteration: String,
+        vietnamese: String,
+        fileName: String
+    ) {{
+        val body = StringBuilder()
+        body.append(buildDocxParagraph(title, "Times New Roman", 32, true))
+        if (taiScript.isNotBlank()) {{
+            body.append(buildDocxParagraph("1. Chữ Thái Sơn La", "Times New Roman", 26, true))
+            for (line in taiScript.split("\\n")) {{
+                body.append(buildDocxParagraph(line, "TaiSonLaQD1428", 36, false))
+            }}
+        }}
+        if (transliteration.isNotBlank()) {{
+            body.append(buildDocxParagraph("2. Phiên âm cách đọc tiếng Việt", "Times New Roman", 26, true))
+            for (line in transliteration.split("\\n")) {{
+                body.append(buildDocxParagraph(line, "Times New Roman", 26, false))
+            }}
+        }}
+        if (vietnamese.isNotBlank()) {{
+            body.append(buildDocxParagraph("3. Dịch tiếng Việt (Sơn La)", "Times New Roman", 26, true))
+            for (line in vietnamese.split("\\n")) {{
+                body.append(buildDocxParagraph(line, "Times New Roman", 26, false))
+            }}
+        }}
+        val docXml = "<?xml version=\\"1.0\\" encoding=\\"UTF-8\\" standalone=\\"yes\\"?>" +
+            "<w:document xmlns:w=\\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\\">" +
+            "<w:body>${{body}}<w:sectPr/></w:body></w:document>"
+        val contentTypesXml = "<?xml version=\\"1.0\\" encoding=\\"UTF-8\\" standalone=\\"yes\\"?>" +
+            "<Types xmlns=\\"http://schemas.openxmlformats.org/package/2006/content-types\\">" +
+            "<Default Extension=\\"rels\\" ContentType=\\"application/vnd.openxmlformats-package.relationships+xml\\"/>" +
+            "<Default Extension=\\"xml\\" ContentType=\\"application/xml\\"/>" +
+            "<Override PartName=\\"/word/document.xml\\" ContentType=\\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\\"/>" +
+            "</Types>"
+        val relsXml = "<?xml version=\\"1.0\\" encoding=\\"UTF-8\\" standalone=\\"yes\\"?>" +
+            "<Relationships xmlns=\\"http://schemas.openxmlformats.org/package/2006/relationships\\">" +
+            "<Relationship Id=\\"rId1\\" Type=\\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\\" Target=\\"word/document.xml\\"/>" +
+            "</Relationships>"
+
+        val baos = java.io.ByteArrayOutputStream()
+        ZipOutputStream(baos).use {{ zos ->
+            zos.putNextEntry(ZipEntry("[Content_Types].xml"))
+            zos.write(contentTypesXml.toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("_rels/.rels"))
+            zos.write(relsXml.toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("word/document.xml"))
+            zos.write(docXml.toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+        }}
+        val docxBytes = baos.toByteArray()
+        val safeName = if (fileName.endsWith(".docx", true)) fileName else "$fileName.docx"
+        val outFile = writeCacheFile(safeName, docxBytes)
+        val uri = FileProvider.getUriForFile(
+            this,
+            "${{applicationContext.packageName}}.fileprovider",
+            outFile
+        )
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {{
+            type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, title)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }}
+        startActivity(Intent.createChooser(shareIntent, "Xuất & Chia sẻ tệp Word (.docx)"))
+    }}
+
     private fun startVoiceRecognition(locale: String, result: MethodChannel.Result) {{
         runOnUiThread {{
             pendingVoiceResult?.let {{
@@ -1329,6 +1446,43 @@ class MainActivity : FlutterActivity() {{
         File(sampleDir, "image.png").writeBytes(imageBytes)
         File(sampleDir, "label.txt").writeText(label, Charsets.UTF_8)
         return getOcrTrainingSampleCount()
+    }}
+
+    private fun saveLineCropTrainingSample(
+        imageBytes: ByteArray,
+        x0: Double,
+        y0: Double,
+        x1: Double,
+        y1: Double,
+        label: String
+    ): Int {{
+        val bmp = android.graphics.BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+            ?: return saveOcrTrainingSample(imageBytes, label)
+        try {{
+            val w = bmp.width
+            val h = bmp.height
+            val padX = (w * 0.015).toInt().coerceAtLeast(4)
+            val padY = (h * 0.012).toInt().coerceAtLeast(4)
+            val left = ((x0 * w).toInt() - padX).coerceIn(0, (w - 2).coerceAtLeast(0))
+            val top = ((y0 * h).toInt() - padY).coerceIn(0, (h - 2).coerceAtLeast(0))
+            val right = ((x1 * w).toInt() + padX).coerceIn(left + 1, w)
+            val bottom = ((y1 * h).toInt() + padY).coerceIn(top + 1, h)
+            val cropW = (right - left).coerceAtLeast(1)
+            val cropH = (bottom - top).coerceAtLeast(1)
+            val cropped = android.graphics.Bitmap.createBitmap(bmp, left, top, cropW, cropH)
+            val baos = java.io.ByteArrayOutputStream()
+            cropped.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, baos)
+            cropped.recycle()
+            val root = File(filesDir, "ocr_training_samples")
+            if (!root.exists()) root.mkdirs()
+            val sampleDir = File(root, "line_${{System.currentTimeMillis()}}")
+            sampleDir.mkdirs()
+            File(sampleDir, "image.png").writeBytes(baos.toByteArray())
+            File(sampleDir, "label.txt").writeText(label, Charsets.UTF_8)
+            return getOcrTrainingSampleCount()
+        }} finally {{
+            bmp.recycle()
+        }}
     }}
 
     private fun exportOcrTrainingSamplesZip(): Map<String, Any> {{
@@ -1522,12 +1676,12 @@ class MainActivity : FlutterActivity() {{
             val descXml = buildString {{
                 appendLine("<?xml version='1.0' encoding='utf-8'?>")
                 appendLine("<MIUI-Theme>")
-                appendLine("    <title>Chữ Thái Sơn La - DNT (QĐ 1428)</title>")
+                appendLine("    <title>Chữ Thái Sơn La - DNT</title>")
                 appendLine("    <designer>DNT Sơn La</designer>")
                 appendLine("    <author>DNT Sơn La</author>")
                 appendLine("    <version>1.0.26</version>")
                 appendLine("    <uiVersion>15</uiVersion>")
-                appendLine("    <description>Bộ chữ Thái cổ truyền Sơn La theo QĐ 1428/2013 kèm đầy đủ tiếng Việt có dấu</description>")
+                appendLine("    <description>Bộ chữ Thái cổ truyền Sơn La kèm đầy đủ tiếng Việt có dấu</description>")
                 appendLine("</MIUI-Theme>")
             }}.toByteArray(Charsets.UTF_8)
             zos.putNextEntry(ZipEntry("description.xml"))
@@ -1700,7 +1854,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 
 /**
- * Bàn phím hệ thống Android cho Bộ chữ Thái cổ truyền Sơn La (QĐ 1428/2013).
+ * Bàn phím hệ thống Android cho Bộ chữ Thái cổ truyền Sơn La.
  * Tự nạp font TaiSonLaQD1428-Regular.ttf từ flutter_assets để hiển thị sắc nét trên mọi máy Android.
  */
 class TaiSonLaInputMethodService : InputMethodService() {{
@@ -2040,11 +2194,11 @@ import java.util.Collections
 import org.json.JSONArray
 
 /**
- * Bộ máy nhận dạng chữ Thái Sơn La QĐ 1428/2013 chạy 100% NGOẠI TUYẾN trên Android.
+ * Bộ máy nhận dạng chữ Thái Sơn La chạy 100% NGOẠI TUYẾN trên Android.
  * Không cần Internet, không cần API Key.
  * - Khử nhiễu bóng tối (Adaptive Bradley Threshold) và lọc đường kẻ ô ly vở viết tay
  * - Tách dòng theo hình chiếu ngang, tách nét liên thông (BFS), ghép dấu nguyên âm/thanh điệu
- * - Đối khớp đặc trưng 16x16 + HOG 4 hướng trực tiếp với 70x3 mẫu ký tự gốc QĐ 1428/2013
+ * - Đối khớp đặc trưng 16x16 + HOG 4 hướng trực tiếp với 70x3 mẫu ký tự gốc chữ Thái Sơn La
  */
 object OfflineTaiOcrEngine {{
 
@@ -3664,7 +3818,7 @@ object OfflineTaiOcrEngine {{
                 val obj = arr.getJSONObject(i)
                 val t = obj.optString("t", "").trim()
                 if (t.isEmpty()) continue
-                val isQd = obj.optString("s", "") == "QĐ 1428" || obj.optString("d", "") == "SL"
+                val isQd = obj.optString("s", "") == "chữ Thái Sơn La" || obj.optString("d", "") == "SL"
                 val r = obj.optString("r", "").trim()
                 val rToks = if (r.isNotEmpty()) r.split(Regex("\\\\s+")) else emptyList()
                 val tToks = t.split(Regex("\\\\s+"))
@@ -3876,7 +4030,7 @@ object OfflineTaiOcrEngine {{
         set
     }}
 
-    /// Kiểm định cấu trúc âm tiết chuẩn QĐ 1428/2013 Sơn La:
+    /// Kiểm định cấu trúc âm tiết:
     /// [Nguyên âm trước?] + Phụ âm đầu + [Đệm ꪫ?] + [Nguyên âm trên/dưới/sau + tối đa 1 dấu thanh] + [1 trong 8 âm cuối hợp lệ?]
     private fun isValidQd1428Syllable(tok: String): Boolean {{
         if (tok.isEmpty()) return false
@@ -3951,7 +4105,7 @@ object OfflineTaiOcrEngine {{
         return prev[lb]
     }}
 
-    /// Tầng 4.5: Kiểm định cấu trúc âm tiết QĐ 1428 + sửa nhầm nét gần giống theo từ điển Sơn La
+    /// Tầng 4.5: Kiểm định cấu trúc âm tiết chữ Thái Sơn La + sửa nhầm nét gần giống theo từ điển Sơn La
     private fun validateAndRepairTaiLine(line: String): String {{
         val toks = line.split(Regex("\\\\s+")).filter {{ it.isNotEmpty() }}
         if (toks.isEmpty()) return line
@@ -4045,12 +4199,21 @@ object OfflineTaiOcrEngine {{
         val cy1 = min(imgH - 1, ly1 + pad)
         val cw = cx1 - cx0 + 1
         val ch = cy1 - cy0 + 1
-        val targetH = 64
-        val rawW = max(16, (cw * (targetH.toFloat() / ch)).toInt()).coerceAtMost(1280)
-        val targetW = ((rawW + 3) / 4) * 4
-        val buf = FloatBuffer.allocate(targetH * targetW)
+        val inputName = sess.inputNames.firstOrNull() ?: "input"
+        val inShape = (sess.inputInfo[inputName]?.info as? ai.onnxruntime.TensorInfo)?.shape
+        val inChannels = if (inShape != null && inShape.size >= 4 && inShape[1] == 3L) 3 else 1
+        val targetH = if (inShape != null && inShape.size >= 4 && inShape[2] > 0L) {{
+            inShape[2].toInt().coerceIn(32, 256)
+        }} else 64
+        val fixedW = if (inShape != null && inShape.size >= 4 && inShape[3] > 0L) inShape[3].toInt() else -1
+        val maxW = if (fixedW > 0) fixedW else 1600
+        val rawW = max(16, (cw * (targetH.toFloat() / ch)).toInt()).coerceAtMost(maxW)
+        val targetW = if (fixedW > 0) fixedW else ((rawW + 3) / 4) * 4
+        val planeSize = targetH * targetW
+        val plane = FloatArray(planeSize)
         val scaleY = ch.toFloat() / targetH.toFloat()
         val scaleX = cw.toFloat() / rawW.toFloat()
+        var pi = 0
         for (y in 0 until targetH) {{
             val fy = cy0 + (y + 0.5f) * scaleY - 0.5f
             val y0i = fy.toInt().coerceIn(cy0, cy1)
@@ -4060,7 +4223,7 @@ object OfflineTaiOcrEngine {{
             val off1 = y1i * imgW
             for (x in 0 until targetW) {{
                 if (x >= rawW) {{
-                    buf.put(0.95f)
+                    plane[pi++] = 0.95f
                 }} else {{
                     val fx = cx0 + (x + 0.5f) * scaleX - 0.5f
                     val x0i = fx.toInt().coerceIn(cx0, cx1)
@@ -4072,25 +4235,30 @@ object OfflineTaiOcrEngine {{
                     val v11 = if (bw[off1 + x1i].toInt() == 1) -0.85f else 0.95f
                     val top = v00 + (v01 - v00) * wx
                     val bot = v10 + (v11 - v10) * wx
-                    buf.put(top + (bot - top) * wy)
+                    plane[pi++] = top + (bot - top) * wy
                 }}
             }}
         }}
+        val buf = FloatBuffer.allocate(inChannels * planeSize)
+        for (chIdx in 0 until inChannels) {{
+            buf.put(plane)
+        }}
         buf.rewind()
-        val tensor = OnnxTensor.createTensor(env, buf, longArrayOf(1L, 1L, targetH.toLong(), targetW.toLong()))
-        val res = sess.run(Collections.singletonMap("input", tensor))
+        val tensor = OnnxTensor.createTensor(env, buf, longArrayOf(1L, inChannels.toLong(), targetH.toLong(), targetW.toLong()))
+        val res = sess.run(Collections.singletonMap(inputName, tensor))
         tensor.close()
         @Suppress("UNCHECKED_CAST")
         val logits3d = res[0].value as Array<Array<FloatArray>>
         res.close()
-        val tSteps = logits3d.size
+        val batchFirst = logits3d.size == 1 && logits3d[0].size > 1
+        val tSteps = if (batchFirst) logits3d[0].size else logits3d.size
         val numC = vocab.size
         val beamWidth = 16
         var beams = HashMap<String, Pair<Float, Float>>()
         beams[""] = Pair(0f, Float.NEGATIVE_INFINITY)
 
         for (t in 0 until tSteps) {{
-            val row = logits3d[t][0]
+            val row = if (batchFirst) logits3d[0][t] else logits3d[t][0]
             var maxV = Float.NEGATIVE_INFINITY
             for (v in row) if (v > maxV) maxV = v
             var sumE = 0f
@@ -4121,7 +4289,7 @@ object OfflineTaiOcrEngine {{
                     if (prefix.isNotEmpty() && chStr.length == 1) {{
                         val ch0 = chStr[0]
                         val prev0 = prefix.last()
-                        // Quy tắc chính tả QĐ 1428 trong Beam Search:
+                        // Quy tắc chính tả chữ Thái Sơn La trong Beam Search:
                         // 1) Cấm 2 nguyên âm đứng trước liên tiếp (ꪵ, ꪶ, ꪹ, ꪻ, ꪼ)
                         if (ch0 in taiPreVowels && prev0 in taiPreVowels) continue
                         // 2) Sau nguyên âm đứng trước bắt buộc là phụ âm đầu, cấm nguyên âm sau / dấu thanh
@@ -4184,7 +4352,7 @@ object OfflineTaiOcrEngine {{
 
         val w = bmp.width
         val h = bmp.height
-        // Chạy song song Google ML Kit Latin/Tiếng Việt 100% ngoại tuyến để tách chuẩn tiếng Việt khỏi chữ Thái QĐ 1428
+        // Chạy song song Google ML Kit Latin/Tiếng Việt 100% ngoại tuyến để tách chuẩn tiếng Việt khỏi chữ Thái chữ Thái Sơn La
         val mlWords = runMlKitVietnamese(bmp)
         val pixels = IntArray(w * h)
         bmp.getPixels(pixels, 0, w, 0, 0, w, h)
@@ -4382,6 +4550,7 @@ object OfflineTaiOcrEngine {{
             val onnxLines = ArrayList<String>()
             val onnxBilingual = ArrayList<String>()
             val onnxViet = ArrayList<String>()
+            val onnxLineBoxes = ArrayList<Map<String, Any>>()
             var onnxConfSum = 0f
             var onnxGlyphs = 0
             val sortedLineHs = lineRanges.map {{ it.second - it.first + 1 }}.sorted()
@@ -4432,6 +4601,18 @@ object OfflineTaiOcrEngine {{
                 if (isCertainPureVietLine || isInterlinearVietGloss) {{
                     onnxViet.add(vietLineText)
                     onnxBilingual.add(vietLineText)
+                    val vx0 = (lineViet.minOfOrNull {{ it.box.left }} ?: 0).coerceIn(0, max(0, w - 1))
+                    val vx1 = (lineViet.maxOfOrNull {{ it.box.right }} ?: (w - 1)).coerceIn(vx0 + 1, w)
+                    onnxLineBoxes.add(mapOf(
+                        "index" to onnxLineBoxes.size,
+                        "x0" to (vx0.toDouble() / max(1, w)),
+                        "y0" to (ly0.toDouble() / max(1, h)),
+                        "x1" to (vx1.toDouble() / max(1, w)),
+                        "y1" to ((ly1 + 1).toDouble() / max(1, h)),
+                        "text" to vietLineText,
+                        "isViet" to true,
+                        "confidence" to 92
+                    ))
                     continue
                 }}
                 // Nhận diện số thứ tự ở đầu dòng trước bằng ML Kit (VD: 1., 2., ..., 10.) rồi mới cắt phần chữ Thái bên phải cho ONNX
@@ -4476,6 +4657,18 @@ object OfflineTaiOcrEngine {{
                     onnxBilingual.add(lineTxt)
                     onnxConfSum += lineConf
                     onnxGlyphs += lineTxt.replace(" ", "").length
+                    val bx0 = (if (lineInkX0 < lineInkX1) lineInkX0 else 0).coerceIn(0, max(0, w - 1))
+                    val bx1 = (if (lineInkX0 < lineInkX1) lineInkX1 + 1 else w).coerceIn(bx0 + 1, w)
+                    onnxLineBoxes.add(mapOf(
+                        "index" to onnxLineBoxes.size,
+                        "x0" to (bx0.toDouble() / max(1, w)),
+                        "y0" to (ly0.toDouble() / max(1, h)),
+                        "x1" to (bx1.toDouble() / max(1, w)),
+                        "y1" to ((ly1 + 1).toDouble() / max(1, h)),
+                        "text" to lineTxt,
+                        "isViet" to false,
+                        "confidence" to (lineConf * 100f).toInt().coerceIn(50, 99)
+                    ))
                 }}
             }}
             if (onnxLines.isNotEmpty() || onnxViet.isNotEmpty()) {{
@@ -4488,12 +4681,13 @@ object OfflineTaiOcrEngine {{
                     "glyphCount" to onnxGlyphs,
                     "lineCount" to max(onnxLines.size, onnxBilingual.size),
                     "confidence" to avgOnnx,
-                    "engineMode" to "onnx_ctc"
+                    "engineMode" to "onnx_ctc",
+                    "lineBoxes" to onnxLineBoxes
                 )
             }}
         }}
 
-        // 4. Xử lý từng dòng: BFS tách nét -> tách dấu trên/dưới -> đối khớp 70 ký tự QĐ 1428
+        // 4. Xử lý từng dòng: BFS tách nét -> tách dấu trên/dưới -> đối khớp 70 ký tự chữ Thái Sơn La
         val outLines = ArrayList<String>()
         val vietLines = ArrayList<String>()
         val bilingualLines = ArrayList<String>()
@@ -4772,7 +4966,7 @@ object OfflineTaiOcrEngine {{
                 }}
             }}
 
-            // Nhóm các ký tự liên tiếp thành từng TỪ để phân biệt: Chữ Thái QĐ 1428 | Chữ số (0-9) | Chữ tiếng Việt
+            // Nhóm các ký tự liên tiếp thành từng TỪ để phân biệt: Chữ Thái chữ Thái Sơn La | Chữ số (0-9) | Chữ tiếng Việt
             val words = ArrayList<MutableList<Comp>>()
             for (i in merged.indices) {{
                 val c = merged[i]
@@ -4895,7 +5089,7 @@ object OfflineTaiOcrEngine {{
                         bilingualLineSb.append(vStr)
                     }}
                 }} else {{
-                    // Chữ Thái cổ truyền Sơn La (QĐ 1428/2013) + tách dấu cách thông minh theo chính tả âm tiết QĐ 1428
+                    // Chữ Thái cổ truyền Sơn La + tách dấu cách thông minh theo chính tả âm tiết chữ Thái Sơn La
                     val tokBases = ArrayList<String>()
                     val tokMarks = ArrayList<List<String>>()
                     var j = 0
@@ -4903,7 +5097,7 @@ object OfflineTaiOcrEngine {{
                         val c = wComps[j]
                         var chBase = taiChars[j]
                         if (chBase.isNotEmpty()) {{
-                            // An toàn: hai nét ꪹ đứng sát nhau luôn là máy ke ꪵ (QĐ 1428 không bao giờ có ꪹꪹ)
+                            // An toàn: hai nét ꪹ đứng sát nhau luôn là máy ke ꪵ (chữ Thái Sơn La không bao giờ có ꪹꪹ)
                             if (chBase == "\uAAB9" && j + 1 < wComps.size && taiChars[j + 1] == "\uAAB9") {{
                                 chBase = "\uAAB5"
                                 totalGlyphs++
@@ -4941,7 +5135,7 @@ object OfflineTaiOcrEngine {{
                         j++
                     }}
 
-                    // Tách từ theo cấu trúc âm tiết chuẩn QĐ 1428/2013 (đã kiểm chuẩn trên 25.167 âm tiết từ điển)
+                    // Tách từ theo cấu trúc âm tiết (đã kiểm chuẩn trên 25.167 âm tiết từ điển)
                     val preVowels = setOf("\uAAB5", "\uAAB6", "\uAAB9", "\uAABB", "\uAABC")
                     val closedPreVowels = setOf("\uAABB", "\uAABC")
                     val rightVowels = setOf("\uAAB1", "\uAABA", "\uAABD")
@@ -4990,7 +5184,7 @@ object OfflineTaiOcrEngine {{
                         val nextIsRightVowel = nextCh in rightVowels
                         val nextIsFinal = nextCh in finalConsonants
 
-                        // Quy tắc 1.2 Trang 5 & Trang 8 QĐ 1428:
+                        // Quy tắc 1.2 Trang 5 & Trang 8 chữ Thái Sơn La:
                         // 1) ꪮ (o) đứng sau phụ âm đầu khi chưa có nguyên âm/phụ âm cuối là nguyên âm 'o' (ꪙꪮꪉ, ꪚꪮꪀ) hoặc âm đệm trước ꪱ (ꪁꪮꪱꪉ -> ꪁꪫꪱꪉ)
                         val isOVowel = (ch == "\uAAAE" || ch == "\uAAAF") && hasInit && !hasVowel && !hasCoda && !hasClosedRime &&
                             (nextIsFinal || nextIsRightVowel || hasMarkVowel)
@@ -5312,7 +5506,7 @@ import java.io.File
 
 /**
  * Bộ kiểm tra & duy trì trạng thái Font Chữ Thái Sơn La trên toàn hệ thống Android / HyperOS.
- * - Kiểm tra trực tiếp bằng Paint(Typeface.DEFAULT).hasGlyph(...) trên 8 ký tự cốt lõi QĐ 1428.
+ * - Kiểm tra trực tiếp bằng Paint(Typeface.DEFAULT).hasGlyph(...) trên 8 ký tự cốt lõi chữ Thái Sơn La.
  * - Tự chạy lại sau khi khởi động lại máy (BOOT_COMPLETED) và định kỳ mỗi 6 giờ (AlarmManager tiết kiệm pin).
  * - Nếu HyperOS/MIUI Chủ đề tự đặt lại font gốc, gửi thông báo nhắc khôi phục 1 chạm.
  */

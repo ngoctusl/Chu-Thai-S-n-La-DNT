@@ -93,14 +93,14 @@ class TaiCalendarService {
   static const List<List<String>> thienCan = [
     ['Giáp', 'Cáp', 'ꪀꪱꪚ'],
     ['Ất', 'Háp', 'ꪭꪱꪚ'],
-    ['Bính', 'Hải', 'ꪭꪱꪥ'],
-    ['Đinh', 'Mưng', 'ꪣꪳꪉ'],
-    ['Mậu', 'Pớc', 'ꪜꪷꪀ'],
-    ['Kỷ', 'Cắt', 'ꪀꪰꪒ'],
+    ['Bính', 'Hải', 'ꪬ꫁ꪱꪥ'],
+    ['Đinh', 'Mưng', 'ꪣꪉꪳ'],
+    ['Mậu', 'Pớc', 'ꪹꪜ꪿ꪷꪀ'],
+    ['Kỷ', 'Cắt', 'ꪀꪒꪰ'],
     ['Canh', 'Cốt', 'ꪶꪀꪒ'],
-    ['Tân', 'Huổng', 'ꪭꪺꪉ'],
-    ['Nhâm', 'Táu', 'ꪹꪔ꫁ꪱ'],
-    ['Quý', 'Cả', 'ꪀꪱ'],
+    ['Tân', 'Huổng', 'ꪬ꫁ꪺꪉ'],
+    ['Nhâm', 'Táu', 'ꪹꪔ꪿ꪱ'],
+    ['Quý', 'Cả', 'ꪀ꫁ꪱ'],
   ];
 
   // 12 ký hiệu Địa Chi cổ (biểu tượng trực quan theo bảng trang 13 Q1)
@@ -112,21 +112,21 @@ class TaiCalendarService {
   static const List<List<String>> diaChi = [
     ['Tý', 'Chaủ', 'ꪹꪊꪱ꫁'],
     ['Sửu', 'Pẩu', 'ꪹꪜꪱ꫁'],
-    ['Dần', 'Nhĩ', 'ꪑꪲ'],
+    ['Dần', 'Nhĩ', 'ꪑꪲ꪿'],
     ['Mão', 'Mẩu', 'ꪹꪣꪱ꫁'],
     ['Thìn', 'Xi', 'ꪎꪲ'],
-    ['Tỵ', 'Xaử', 'ꪻꪎ꪿'],
-    ['Ngọ', 'X-ngạ', 'ꪎꪉꪱ'],
+    ['Tỵ', 'Xaử', 'ꪻꪎ꫁'],
+    ['Ngọ', 'X-ngạ', 'ꪎꪉ꫁ꪱ'],
     ['Mùi', 'Một', 'ꪶꪣꪒ'],
     ['Thân', 'Xăn', 'ꪎꪽ'],
     ['Dậu', 'Hậu', 'ꪹꪭꪱ꫁'],
     ['Tuất', 'Mệt', 'ꪹꪣꪸꪒ'],
-    ['Hợi', 'Caự', 'ꪻꪀ'],
+    ['Hợi', 'Caự', 'ꪻꪁ꫁'],
   ];
 
   // 12 Tháng Lịch Thái Sơn La (Tháng Giêng Thái = Tháng 7 Âm lịch)
   static const List<List<String>> taiMonths = [
-    ['bươn chiêng (Tháng 1 Thái)', 'ꪹꪚꪙ ꪋꪸꪉ'],
+    ['bươn chiêng (Tháng 1 Thái)', 'ꪹꪚꪙ ꪋꪉꪸ'],
     ['bươn nhì (Tháng 2 Thái)', 'ꪹꪚꪙ ꪑꪲ꪿'],
     ['bươn xam (Tháng 3 Thái)', 'ꪹꪚꪙ ꪎꪱꪣ'],
     ['bươn xì (Tháng 4 Thái)', 'ꪹꪚꪙ ꪎꪲ'],
@@ -135,9 +135,9 @@ class TaiCalendarService {
     ['bươn chết (Tháng 7 Thái)', 'ꪹꪚꪙ ꪹꪊꪸꪒ'],
     ['bươn pét (Tháng 8 Thái)', 'ꪹꪚꪙ ꪵꪜꪒ'],
     ['bươn cảu (Tháng 9 Thái)', 'ꪹꪚꪙ ꪹꪀꪱ꫁'],
-    ['bươn xíp (Tháng 10 Thái)', 'ꪹꪚꪙ ꪎꪲꪚ'],
-    ['bươn xíp ết (Tháng 11 Thái)', 'ꪹꪚꪙ ꪎꪲꪚ ꪹꪮꪸꪒ'],
-    ['bươn xíp xong (Tháng 12 Thái)', 'ꪹꪚꪙ ꪎꪲꪚ ꪎꪮꪉ'],
+    ['bươn xíp (Tháng 10 Thái)', 'ꪹꪚꪙ ꪎꪚꪲ'],
+    ['bươn xíp ết (Tháng 11 Thái)', 'ꪹꪚꪙ ꪎꪚꪲ ꪹꪮꪸꪒ'],
+    ['bươn xíp xong (Tháng 12 Thái)', 'ꪹꪚꪙ ꪎꪚꪲ ꪎꪮꪉ'],
   ];
 
   // 12 giờ Thái cổ truyền trong ngày
@@ -159,8 +159,8 @@ class TaiCalendarService {
 
   // Số đếm 0..9 chuẩn Thái Sơn La (chữ Thái, phiên âm)
   static const List<List<String>> _digitsTai = [
-    ['ꪎꪴꪙ', 'xun'],       // 0
-    ['ꪘꪳ꪿ꪉ', 'nưng'],     // 1
+    ['ꪎꪙꪴ', 'xun'],       // 0
+    ['ꪘ꪿ꪉꪳ', 'nưng'],     // 1
     ['ꪎꪮꪉ', 'xong'],      // 2
     ['ꪎꪱꪣ', 'xam'],       // 3
     ['ꪎꪲ', 'xì'],         // 4
@@ -174,11 +174,11 @@ class TaiCalendarService {
   static List<String> _numberToTai(int n) {
     if (n < 0) n = 0;
     if (n <= 9) return _digitsTai[n];
-    if (n == 10) return const ['ꪎꪲꪚ', 'xíp'];
+    if (n == 10) return const ['ꪎꪚꪲ', 'xíp'];
     if (n < 20) {
       final u = n % 10;
-      if (u == 1) return const ['ꪎꪲꪚ ꪹꪮꪸꪒ', 'xíp ết'];
-      return ['ꪎꪲꪚ ${_digitsTai[u][0]}', 'xíp ${_digitsTai[u][1]}'];
+      if (u == 1) return const ['ꪎꪚꪲ ꪹꪮꪸꪒ', 'xíp ết'];
+      return ['ꪎꪚꪲ ${_digitsTai[u][0]}', 'xíp ${_digitsTai[u][1]}'];
     }
     if (n < 30) {
       final u = n % 10;
@@ -188,7 +188,7 @@ class TaiCalendarService {
     }
     final tens = n ~/ 10;
     final u = n % 10;
-    final tScript = '${_digitsTai[tens][0]} ꪎꪲꪚ';
+    final tScript = '${_digitsTai[tens][0]} ꪎꪚꪲ';
     final tRom = '${_digitsTai[tens][1]} xíp';
     if (u == 0) return [tScript, tRom];
     if (u == 1) return ['$tScript ꪹꪮꪸꪒ', '$tRom ết'];
@@ -225,7 +225,7 @@ class TaiCalendarService {
       periodRom = 'khằm';
       periodVi = 'tối';
     } else {
-      periodScript = 'ꪃꪳꪙ';
+      periodScript = 'ꪃꪙꪳ';
       periodRom = 'khưn';
       periodVi = 'đêm';
     }
@@ -234,7 +234,7 @@ class TaiCalendarService {
     final mTai = _numberToTai(m);
     final sTai = _numberToTai(s);
 
-    final script = '${hTai[0]} ꪶꪣꪉ ${mTai[0]} ꪠꪴꪒ ${sTai[0]} ꪼꪥ $periodScript';
+    final script = '${hTai[0]} ꪶꪣꪉ ${mTai[0]} ꪠꪒꪴ ${sTai[0]} ꪼꪥ $periodScript';
     final rom = '${hTai[1]} mông ${mTai[1]} phút ${sTai[1]} giây $periodRom';
     final viet = '$h12 giờ $m phút $s giây $periodVi';
     final tts = '${hTai[1]} mông, ${mTai[1]} phút, ${sTai[1]} giây, $periodRom';

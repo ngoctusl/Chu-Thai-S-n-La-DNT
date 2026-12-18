@@ -1,6 +1,6 @@
 import 'package:flutter_tts/flutter_tts.dart';
 
-/// Dịch vụ phát âm / đọc chữ Thái Sơn La và đánh vần theo quy tắc QĐ 1428/2013
+/// Dịch vụ phát âm / đọc chữ Thái Sơn La và đánh vần theo quy tắc chữ Thái
 /// Có lớp chuẩn hóa ngữ âm tiếng Thái Đen Sơn La giúp giọng TTS tiếng Việt đọc tự nhiên hơn.
 class TaiSpeechService {
   TaiSpeechService._();
@@ -29,7 +29,7 @@ class TaiSpeechService {
     var s = romanText.trim();
     if (s.isEmpty) return '';
 
-    // Chuyển dấu ŏ (tổ cao trong bảng QĐ 1428) sang o và bỏ ký hiệu kéo dài ˉ để TTS đọc tự nhiên
+    // Chuyển dấu ŏ (tổ cao trong bảng chữ Thái Sơn La) sang o và bỏ ký hiệu kéo dài ˉ để TTS đọc tự nhiên
     s = s.replaceAll('ŏ', 'o').replaceAll('Ŏ', 'O').replaceAll('ˉ', '');
 
     // Quy tắc âm tắc Tổ thấp: chỉ bỏ đuôi -k (chữ co tổ thấp ꪀ) khi đi với dấu sắc không Mai xiêng (vd: Mák bốp → Má bốp);
@@ -49,7 +49,7 @@ class TaiSpeechService {
     // Nguyên âm kép đặc trưng "aư" -> "a ư" đọc liền mạch
     s = s.replaceAll('aư', 'au');
 
-    // Dấu nối trong đánh vần QĐ 1428
+    // Dấu nối trong đánh vần chữ Thái Sơn La
     s = s.replaceAll(' • ', '. ').replaceAll(' - ', ', ').replaceAll(' lò ', ', là ');
     return s;
   }
@@ -64,7 +64,7 @@ class TaiSpeechService {
     await _tts.speak(normalized);
   }
 
-  /// Đọc đánh vần từng chữ theo quy tắc Trang 5 QĐ 1428/2013
+  /// Đọc đánh vần từng chữ theo quy tắc Trang 5 chữ Thái Sơn La
   static Future<void> speakSpelling(String spellingText) async {
     final normalized = normalizeForSonLaTts(spellingText);
     if (normalized.isEmpty) return;

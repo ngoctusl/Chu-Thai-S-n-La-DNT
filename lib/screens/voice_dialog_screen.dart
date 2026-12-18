@@ -27,8 +27,8 @@ class _VoiceTurn {
   });
 }
 
-/// Màn hình Hội thoại 2 chiều (Việt ⇄ Thái Sơn La QĐ 1428)
-/// - Chiều Việt -> Thái: Nghe tiếng Việt (Android SpeechRecognizer) -> dịch sang chữ Thái QĐ 1428 -> tự đọc to cách đọc tiếng Thái
+/// Màn hình Hội thoại 2 chiều (Việt ⇄ Thái Sơn La)
+/// - Chiều Việt -> Thái: Nghe tiếng Việt (Android SpeechRecognizer) -> dịch sang chữ Thái chữ Thái Sơn La -> tự đọc to cách đọc tiếng Thái
 /// - Chiều Thái -> Việt: Nghe âm tiếng Thái -> so khớp ngữ âm mờ trên 13.247 mục từ -> trả về chữ Thái + nghĩa Việt -> tự đọc to tiếng Việt
 class VoiceDialogScreen extends StatefulWidget {
   final AppSettings settings;
@@ -344,7 +344,7 @@ class _VoiceDialogScreenState extends State<VoiceDialogScreen> {
                 ),
                 SizedBox(height: 8),
                 Text(
-                  '• Bấm nút "Nói Tiếng Việt" bên trái để nói câu tiếng Việt → ứng dụng tự dịch sang Chữ Thái Sơn La (QĐ 1428) và đọc to cách đọc tiếng Thái.\n'
+                  '• Bấm nút "Nói Tiếng Việt" bên trái để nói câu tiếng Việt → ứng dụng tự dịch sang Chữ Thái Sơn La và đọc to cách đọc tiếng Thái.\n'
                   '• Bấm nút "Nói Tiếng Thái" bên phải để nói từ/cụm tiếng Thái rõ từng tiếng → ứng dụng so khớp ngữ âm trên 13.247 mục từ và đọc to nghĩa tiếng Việt.\n'
                   '• Bạn có thể bấm biểu tượng bút (Sửa) trên từng tin nhắn nếu máy nghe nhầm 1–2 âm.',
                   style: TextStyle(fontSize: 13, height: 1.45, color: Color(0xFF2D3748)),

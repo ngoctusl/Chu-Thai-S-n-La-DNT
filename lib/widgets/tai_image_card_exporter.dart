@@ -5,7 +5,7 @@ import 'package:flutter/rendering.dart';
 import '../services/native_bridge_service.dart';
 import '../theme/app_theme.dart';
 
-/// Hộp thoại xem trước & xuất/copy trực tiếp ảnh PNG chữ Thái Sơn La QĐ 1428 sắc nét
+/// Hộp thoại xem trước & xuất/copy trực tiếp ảnh PNG chữ Thái Sơn La sắc nét
 /// để dán hoặc gửi sang Zalo, Messenger, Facebook ngay cả khi máy người nhận chưa cài font.
 class TaiImageCardExporter {
   static Future<void> show(
@@ -139,7 +139,7 @@ class TaiImageCardExporter {
 
     final footerPainter = TextPainter(
       text: TextSpan(
-        text: 'Chữ Thái Sơn La (QĐ 1428/2013) • DNT',
+        text: 'Chữ Thái Sơn La • DNT',
         style: TextStyle(
           fontSize: 25.0,
           color: AppTheme.textMuted.withAlpha(195),
@@ -269,7 +269,7 @@ class _TaiImageExportSheetState extends State<_TaiImageExportSheet> {
           fileName,
           caption: _includeReading && widget.readingText.isNotEmpty
               ? widget.readingText
-              : 'Chữ Thái Sơn La (QĐ 1428/2013)',
+              : 'Chữ Thái Sơn La',
         );
       } else if (action == 'copy') {
         final msg = await NativeBridgeService.copyImageToClipboard(bytes, fileName);
@@ -340,7 +340,7 @@ class _TaiImageExportSheetState extends State<_TaiImageExportSheet> {
             ),
             const SizedBox(height: 4),
             const Text(
-              'Copy dán thẳng hoặc gửi qua Zalo, Messenger, Facebook — máy người nhận xem đúng nét QĐ 1428 dù chưa cài font.',
+              'Copy dán thẳng hoặc gửi qua Zalo, Messenger, Facebook — máy người nhận xem đúng nét chữ Thái Sơn La dù chưa cài font.',
               style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
             ),
             const SizedBox(height: 12),
@@ -402,7 +402,7 @@ class _TaiImageExportSheetState extends State<_TaiImageExportSheet> {
                     ],
                     const SizedBox(height: 12),
                     Text(
-                      'Chữ Thái Sơn La (QĐ 1428/2013) • DNT',
+                      'Chữ Thái Sơn La • DNT',
                       style: TextStyle(
                         fontSize: 10,
                         color: AppTheme.textMuted.withAlpha(190),

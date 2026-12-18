@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import '../data/tai_sonla_data.dart';
 import '../theme/app_theme.dart';
 
-/// Bàn phím chữ Thái Sơn La tích hợp ngay trong ứng dụng (hiển thị bộ chữ trích xuất từ tài liệu QĐ 1428/2013)
+/// Bàn phím chữ Thái Sơn La tích hợp ngay trong ứng dụng (hiển thị bộ chữ trích xuất từ tài liệu chữ Thái Sơn La)
 /// Chia 3 bảng rõ ràng: Phụ âm Tổ thấp (24) | Phụ âm Tổ cao (24) | Nguyên âm May (19) + Thanh điệu + Đặc biệt (5)
 class TaiInAppKeyboard extends StatefulWidget {
   final String fontFamily;

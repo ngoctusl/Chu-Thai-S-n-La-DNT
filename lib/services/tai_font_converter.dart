@@ -1,6 +1,6 @@
 /// Bộ chuyển đổi 2 chiều giữa font chữ Thái cổ điển "Thai VietNam chuan"
 /// (Lò Mai Cương — dùng trong giáo trình Sơn La 2021) và Unicode Tai Viet
-/// (QĐ 1428/2013, dải mã U+AA80..U+AADF).
+/// (chữ Thái Sơn La, dải mã U+AA80..U+AADF).
 class TaiFontConverter {
   static const Map<String, String> _legacyToUni = {
     // 24 cặp phụ âm (tổ thấp / tổ cao)
@@ -76,7 +76,7 @@ class TaiFontConverter {
     return cp >= 0xAA80 && cp <= 0xAAAF;
   }
 
-  /// Chuyển font cũ ("Thai VietNam chuan", "Thai VietNam co", "TayViet chuan") -> Unicode Tai Viet (QĐ 1428).
+  /// Chuyển font cũ ("Thai VietNam chuan", "Thai VietNam co", "TayViet chuan") -> Unicode Tai Viet.
   static String legacyToUnicode(String input, {String variant = 'chuan'}) {
     if (variant == 'co' || variant == 'tayviet') {
       input = input.replaceAll(']', '\uAAB7').replaceAll('`', '\uAADF');
@@ -156,7 +156,7 @@ class TaiFontConverter {
     return out.join();
   }
 
-  /// Chuyển Unicode Tai Viet (QĐ 1428) -> font cũ "Thai VietNam chuan".
+  /// Chuyển Unicode Tai Viet -> font cũ "Thai VietNam chuan".
   static String unicodeToLegacy(String input) {
     if (input.trim().isEmpty) return '';
     final sepRe = RegExp(r'([ \t\r\n/,.;:()?!\"' "'" r'“”–—-]+)');

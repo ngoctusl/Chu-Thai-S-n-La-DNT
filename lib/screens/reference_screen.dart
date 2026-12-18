@@ -61,7 +61,7 @@ class ReferenceScreen extends StatelessWidget {
         const Padding(
           padding: EdgeInsets.only(bottom: 8),
           child: Text(
-            'Phần I — Bảng 24 cặp phụ âm (Tổ thấp & Tổ cao) theo QĐ 1428/QĐ-UBND ngày 09/7/2013 tỉnh Sơn La. Chạm vào chữ để sao chép.',
+            'Phần I — Bảng 24 cặp phụ âm (Tổ thấp & Tổ cao)/QĐ-UBND ngày 09/7/2013 tỉnh Sơn La. Chạm vào chữ để sao chép.',
             style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
           ),
         ),
@@ -174,7 +174,7 @@ class ReferenceScreen extends StatelessWidget {
         const Padding(
           padding: EdgeInsets.only(bottom: 8),
           child: Text(
-            'II. Bảng 19 Nguyên âm và Âm kép (May) — Trang 2–3 QĐ 1428/2013.',
+            'II. Bảng 19 Nguyên âm và Âm kép (May) — Trang 2–3 chữ Thái Sơn La.',
             style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
           ),
         ),
@@ -218,7 +218,7 @@ class ReferenceScreen extends StatelessWidget {
       padding: const EdgeInsets.all(12),
       children: [
         const Text(
-          '8 Thanh điệu chính (Trang 10–11 QĐ 1428/2013)',
+          '8 Thanh điệu chính (Trang 10–11 chữ Thái Sơn La)',
           style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
         ),
         const SizedBox(height: 8),
@@ -249,7 +249,7 @@ class ReferenceScreen extends StatelessWidget {
             )),
         const SizedBox(height: 14),
         const Text(
-          '5 Ký tự đặc biệt (Trang 4 QĐ 1428/2013)',
+          '5 Ký tự đặc biệt (Trang 4 chữ Thái Sơn La)',
           style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
         ),
         const SizedBox(height: 8),
@@ -319,7 +319,7 @@ class ReferenceScreen extends StatelessWidget {
         const Padding(
           padding: EdgeInsets.only(bottom: 8),
           child: Text(
-            'III. Bảng hệ thống vần đầy đủ — Trang 12–16 QĐ 1428/2013 tỉnh Sơn La.',
+            'III. Bảng hệ thống vần đầy đủ — Trang 12–16 chữ Thái Sơn La tỉnh Sơn La.',
             style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
           ),
         ),

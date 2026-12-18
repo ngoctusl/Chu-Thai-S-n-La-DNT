@@ -238,7 +238,7 @@ class _HomeShellState extends State<HomeShell> {
                 indicatorColor: AppTheme.primaryIndigo,
                 tabs: [
                   Tab(text: 'Tra từ điển'),
-                  Tab(text: 'Bảng chữ QĐ 1428'),
+                  Tab(text: 'Bảng chữ Thái'),
                 ],
               ),
             ),

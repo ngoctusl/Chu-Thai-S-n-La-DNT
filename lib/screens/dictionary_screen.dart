@@ -503,7 +503,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                     final viet = item['viet'] as String;
                     final cat = item['category'] as String;
                     final dCode = (item['dialect'] ?? 'MS') as String;
-                    final dBadge = dCode == 'SL' ? 'QĐ 1428' : 'Mường So';
+                    final dBadge = dCode == 'SL' ? 'chữ Thái Sơn La' : 'Mường So';
 
                     return Card(
                       margin: const EdgeInsets.only(bottom: 8),
@@ -632,7 +632,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                                             ),
                                           ),
                                           const TextSpan(
-                                            text: '  •  ',
+                                            text: ' •  ',
                                             style: TextStyle(fontSize: 13, color: AppTheme.textMuted),
                                           ),
                                           TextSpan(

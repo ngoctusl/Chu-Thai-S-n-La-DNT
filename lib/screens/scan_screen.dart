@@ -46,6 +46,11 @@ class _ScanScreenState extends State<ScanScreen> {
   int _sampleCount = 0;
   bool _isInlineEditing = false;
   final TextEditingController _inlineEditCtrl = TextEditingController();
+  int? _selectedLineIndex;
+  bool _showLineByLineMode = true;
+  final TextEditingController _lineEditCtrl = TextEditingController();
+  double? _imageAspectRatio;
+  bool _savingLineSample = false;
 
   @override
   void initState() {
@@ -56,7 +61,128 @@ class _ScanScreenState extends State<ScanScreen> {
   @override
   void dispose() {
     _inlineEditCtrl.dispose();
+    _lineEditCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _computeImageAspect(Uint8List bytes) async {
+    try {
+      final decoded = await decodeImageFromList(bytes);
+      if (mounted && decoded.height > 0) {
+        setState(() {
+          _imageAspectRatio = decoded.width / decoded.height;
+        });
+      }
+      decoded.dispose();
+    } catch (_) {}
+  }
+
+  void _selectLineForReview(OcrLineBox box) {
+    setState(() {
+      _selectedLineIndex = box.index;
+      _lineEditCtrl.text = box.text;
+    });
+  }
+
+  Future<void> _approveSelectedLine(OcrResult res, OcrLineBox box) async {
+    final edited = _lineEditCtrl.text.trim();
+    if (edited.isEmpty) return;
+
+    final updatedBoxes = res.lineBoxes
+        .map((b) => b.index == box.index
+            ? b.copyWith(text: edited, verified: true)
+            : b)
+        .toList();
+
+    final taiLines = <String>[];
+    final vietLines = <String>[];
+    final biLines = <String>[];
+    for (final b in updatedBoxes) {
+      final t = b.text.trim();
+      if (t.isEmpty) continue;
+      biLines.add(t);
+      if (b.isViet && !t.runes.any(_isTaiCodePoint)) {
+        vietLines.add(t);
+      } else {
+        taiLines.add(t);
+      }
+    }
+    final newTai = taiLines.join('
+');
+    final newViet = vietLines.join('
+');
+    final newBi = biLines.join('
+');
+    final offline = TaiTransliterator.translateOffline(newTai.isNotEmpty ? newTai : newBi);
+    final newBreakdown = offline.breakdown
+        .map((s) => WordGloss(
+              tai: s.tai,
+              transliteration: s.roman,
+              vietnamese: s.vietGloss.isNotEmpty ? s.vietGloss : '(chưa có trong từ điển — bấm Tra Google)',
+              note: '${s.series}${s.toneDesc.isNotEmpty ? ' • ${s.toneDesc}' : ''}',
+            ))
+        .toList();
+
+    final updated = OcrResult(
+      id: res.id,
+      createdAt: res.createdAt,
+      taiScript: newTai,
+      transliteration: offline.transliteration,
+      ruleTransliteration: offline.transliteration,
+      vietnameseTranslation: offline.vietnamese,
+      vietnameseDetected: newViet,
+      bilingualScript: newBi,
+      breakdown: newBreakdown,
+      lineBoxes: updatedBoxes,
+      notes: res.notes,
+      sourceLabel: res.sourceLabel,
+    );
+
+    setState(() {
+      _currentResult = updated;
+      _savingLineSample = true;
+    });
+
+    int? newCnt;
+    final imgBytes = _selectedImageBytes;
+    if (imgBytes != null && !box.isViet && edited.runes.any(_isTaiCodePoint)) {
+      try {
+        newCnt = await NativeBridgeService.saveLineCropTrainingSample(
+          imageBytes: imgBytes,
+          x0: box.x0,
+          y0: box.y0,
+          x1: box.x1,
+          y1: box.y1,
+          label: edited,
+        );
+      } catch (_) {}
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _savingLineSample = false;
+      if (newCnt != null) _sampleCount = newCnt;
+      // Tự chuyển sang dòng tiếp theo chưa duyệt nếu có
+      final nextUnverified = updatedBoxes.where((b) => b.index > box.index && !b.verified).toList();
+      if (nextUnverified.isNotEmpty) {
+        _selectedLineIndex = nextUnverified.first.index;
+        _lineEditCtrl.text = nextUnverified.first.text;
+      } else {
+        _selectedLineIndex = null;
+      }
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          newCnt != null
+              ? 'Đã duyệt dòng #${box.index + 1} & lưu mẫu tự học (#$newCnt)!'
+              : 'Đã cập nhật & duyệt dòng #${box.index + 1}!',
+        ),
+        backgroundColor: const Color(0xFF0E7C66),
+        duration: const Duration(seconds: 2),
+      ),
+    );
   }
 
   static bool _isTaiCodePoint(int cp) => cp >= 0xAA80 && cp <= 0xAADF;
@@ -204,7 +330,7 @@ class _ScanScreenState extends State<ScanScreen> {
                 style: TextStyle(fontFamily: widget.settings.taiFontFamily, fontSize: 20, height: 1.5),
                 decoration: const InputDecoration(
                   border: OutlineInputBorder(),
-                  labelText: 'Nhãn chữ Thái chuẩn (QĐ 1428)',
+                  labelText: 'Nhãn chữ Thái chuẩn',
                 ),
               ),
             ],
@@ -281,7 +407,10 @@ class _ScanScreenState extends State<ScanScreen> {
       setState(() {
         _selectedImageBytes = cropped;
         _selectedMime = 'image/png';
+        _selectedLineIndex = null;
+        _imageAspectRatio = null;
       });
+      _computeImageAspect(cropped);
 
       await _runOcr(
         cropped,
@@ -325,6 +454,7 @@ class _ScanScreenState extends State<ScanScreen> {
       setState(() {
         _currentResult = finalRes;
         _isInlineEditing = false;
+        _selectedLineIndex = null;
       });
       widget.onNewResult(finalRes);
     } catch (e) {
@@ -371,7 +501,7 @@ class _ScanScreenState extends State<ScanScreen> {
                     SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Quét & Đọc chữ Thái Sơn La (QĐ 1428/2013)',
+                        'Quét & Đọc chữ Thái Sơn La',
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
                           fontSize: 14.5,
@@ -383,7 +513,7 @@ class _ScanScreenState extends State<ScanScreen> {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Nhận diện ngoại tuyến chữ Thái QĐ 1428/2013 cùng chữ số (0–9), tự phân biệt văn bản tiếng Việt nếu có trong ảnh, phiên âm sang cách đọc tiếng Việt, đánh vần, đọc phát âm và tra nghĩa.',
+                  'Nhận diện ngoại tuyến chữ Thái chữ Thái Sơn La cùng chữ số (0–9), tự phân biệt văn bản tiếng Việt nếu có trong ảnh, phiên âm sang cách đọc tiếng Việt, đánh vần, đọc phát âm và tra nghĩa.',
                   style: TextStyle(fontSize: 12.5, color: AppTheme.textDark),
                 ),
                 const SizedBox(height: 10),
@@ -455,7 +585,7 @@ class _ScanScreenState extends State<ScanScreen> {
                   Text(
                     _onnxLoaded
                         ? 'Lõi AI ONNX CTC (${_onnxSource == "imported" ? "đã nạp" : "sẵn"})'
-                        : 'Lõi cổ điển QĐ 1428',
+                        : 'Lõi cổ điển chữ Thái Sơn La',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
@@ -514,24 +644,101 @@ class _ScanScreenState extends State<ScanScreen> {
           Card(
             clipBehavior: Clip.antiAlias,
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 240),
-                  child: Image.memory(
-                    _selectedImageBytes!,
-                    width: double.infinity,
-                    fit: BoxFit.contain,
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 330),
+                    child: AspectRatio(
+                      aspectRatio: _imageAspectRatio ?? 1.33,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Image.memory(
+                            _selectedImageBytes!,
+                            fit: BoxFit.fill,
+                          ),
+                          if (_currentResult != null && _currentResult!.lineBoxes.isNotEmpty)
+                            LayoutBuilder(
+                              builder: (ctx, constraints) {
+                                final w = constraints.maxWidth;
+                                final h = constraints.maxHeight;
+                                return Stack(
+                                  children: _currentResult!.lineBoxes.map((box) {
+                                    final isSel = _selectedLineIndex == box.index;
+                                    final borderColor = isSel
+                                        ? const Color(0xFFF59E0B)
+                                        : (box.verified
+                                            ? const Color(0xFF10B981)
+                                            : const Color(0xFF2563EB));
+                                    final fillColor = isSel
+                                        ? const Color(0x33F59E0B)
+                                        : (box.verified
+                                            ? const Color(0x2210B981)
+                                            : const Color(0x182563EB));
+                                    final left = (box.x0 * w).clamp(0.0, w);
+                                    final top = (box.y0 * h).clamp(0.0, h);
+                                    final bw = ((box.x1 - box.x0) * w).clamp(16.0, w - left);
+                                    final bh = ((box.y1 - box.y0) * h).clamp(14.0, h - top);
+                                    return Positioned(
+                                      left: left,
+                                      top: top,
+                                      width: bw,
+                                      height: bh,
+                                      child: GestureDetector(
+                                        onTap: () => _selectLineForReview(box),
+                                        child: Container(
+                                          decoration: BoxDecoration(
+                                            color: fillColor,
+                                            border: Border.all(
+                                              color: borderColor,
+                                              width: isSel ? 2.0 : 1.3,
+                                            ),
+                                            borderRadius: BorderRadius.circular(3),
+                                          ),
+                                          alignment: Alignment.topLeft,
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 0.5),
+                                            decoration: BoxDecoration(
+                                              color: borderColor,
+                                              borderRadius: const BorderRadius.only(
+                                                bottomRight: Radius.circular(3),
+                                              ),
+                                            ),
+                                            child: Text(
+                                              '${box.index + 1}',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 8.5,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  }).toList(),
+                                );
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   child: Row(
                     children: [
-                      const Text(
-                        'Ảnh đang quét',
-                        style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                      Expanded(
+                        child: Text(
+                          (_currentResult != null && _currentResult!.lineBoxes.isNotEmpty)
+                              ? 'Bấm khung số trên ảnh để đối chiếu & tự học'
+                              : 'Ảnh đang quét',
+                          style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                      const Spacer(),
                       TextButton.icon(
                         onPressed: _isScanning
                             ? null
@@ -542,6 +749,105 @@ class _ScanScreenState extends State<ScanScreen> {
                     ],
                   ),
                 ),
+                if (_currentResult != null && _selectedLineIndex != null)
+                  Builder(
+                    builder: (_) {
+                      final matches = _currentResult!.lineBoxes
+                          .where((b) => b.index == _selectedLineIndex)
+                          .toList();
+                      if (matches.isEmpty) return const SizedBox.shrink();
+                      final selBox = matches.first;
+                      return Container(
+                        margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFFBEB),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFF59E0B), width: 1.3),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: selBox.verified
+                                        ? const Color(0xFF10B981)
+                                        : const Color(0xFFF59E0B),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    'Dòng #${selBox.index + 1} • ${selBox.verified ? "Đã duyệt" : "Đang đối chiếu"}',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                const Spacer(),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(),
+                                  icon: const Icon(Icons.close_rounded, size: 18),
+                                  onPressed: () => setState(() => _selectedLineIndex = null),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            TextField(
+                              controller: _lineEditCtrl,
+                              maxLines: 2,
+                              minLines: 1,
+                              style: selBox.isViet
+                                  ? const TextStyle(fontSize: 15, color: AppTheme.textDark)
+                                  : TextStyle(
+                                      fontFamily: widget.settings.taiFontFamily,
+                                      fontSize: widget.settings.taiFontSize,
+                                      height: 1.45,
+                                      color: AppTheme.textDark,
+                                    ),
+                              decoration: const InputDecoration(
+                                isDense: true,
+                                filled: true,
+                                fillColor: Colors.white,
+                                border: OutlineInputBorder(),
+                                hintText: 'Sửa lại nội dung dòng này cho khớp ảnh gốc...',
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                Text(
+                                  selBox.isViet ? 'Dòng tiếng Việt' : 'Tự cắt dòng lưu mẫu học',
+                                  style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                                ),
+                                const Spacer(),
+                                FilledButton.icon(
+                                  onPressed: _savingLineSample
+                                      ? null
+                                      : () => _approveSelectedLine(_currentResult!, selBox),
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: const Color(0xFF0E7C66),
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                  ),
+                                  icon: const Icon(Icons.check_circle_outline_rounded, size: 17),
+                                  label: Text(
+                                    selBox.isViet ? 'Duyệt dòng' : 'Duyệt & Tự học',
+                                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
               ],
             ),
           ),
@@ -557,7 +863,7 @@ class _ScanScreenState extends State<ScanScreen> {
                   CircularProgressIndicator(),
                   SizedBox(height: 12),
                   Text(
-                    'Đang tách dòng, nhận dạng từng chữ Thái QĐ 1428 & dịch ngoại tuyến...',
+                    'Đang tách dòng, nhận dạng từng chữ Thái Sơn La & dịch ngoại tuyến...',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontWeight: FontWeight.w600),
                   ),
@@ -733,7 +1039,7 @@ class _ScanScreenState extends State<ScanScreen> {
                           child: Text(
                             _includeVietnameseInBox && hasVietInImg
                                 ? '1. Chữ Thái cổ Sơn La & Tiếng Việt'
-                                : '1. Chữ Thái cổ Sơn La (QĐ 1428/2013)',
+                                : '1. Chữ Thái cổ Sơn La',
                             style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
                           ),
                         ),
@@ -840,9 +1146,122 @@ class _ScanScreenState extends State<ScanScreen> {
                                 ),
                               ],
                             )
-                          : SelectableText.rich(
-                              _buildBilingualSpan(box1Text),
-                            ),
+                          : (res.lineBoxes.isNotEmpty && _showLineByLineMode)
+                              ? Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        ChoiceChip(
+                                          label: const Text('Theo dòng', style: TextStyle(fontSize: 11.5)),
+                                          selected: _showLineByLineMode,
+                                          visualDensity: VisualDensity.compact,
+                                          onSelected: (_) => setState(() => _showLineByLineMode = true),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        ChoiceChip(
+                                          label: const Text('Toàn văn', style: TextStyle(fontSize: 11.5)),
+                                          selected: !_showLineByLineMode,
+                                          visualDensity: VisualDensity.compact,
+                                          onSelected: (_) => setState(() => _showLineByLineMode = false),
+                                        ),
+                                        const Spacer(),
+                                        Text(
+                                          '${res.lineBoxes.where((b) => b.verified).length}/${res.lineBoxes.length} đã duyệt',
+                                          style: const TextStyle(fontSize: 11, color: Color(0xFF0E7C66), fontWeight: FontWeight.w600),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    ...res.lineBoxes
+                                        .where((b) => _includeVietnameseInBox || !b.isViet)
+                                        .map((b) {
+                                      final isSel = _selectedLineIndex == b.index;
+                                      return InkWell(
+                                        borderRadius: BorderRadius.circular(8),
+                                        onTap: () => _selectLineForReview(b),
+                                        child: Container(
+                                          margin: const EdgeInsets.only(bottom: 6),
+                                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+                                          decoration: BoxDecoration(
+                                            color: isSel
+                                                ? const Color(0xFFFFFBEB)
+                                                : (b.verified ? const Color(0xFFECFDF5) : Colors.white),
+                                            borderRadius: BorderRadius.circular(8),
+                                            border: Border.all(
+                                              color: isSel
+                                                  ? const Color(0xFFF59E0B)
+                                                  : (b.verified
+                                                      ? const Color(0xFF10B981)
+                                                      : Colors.grey.shade200),
+                                            ),
+                                          ),
+                                          child: Row(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Container(
+                                                margin: const EdgeInsets.only(top: 3, right: 8),
+                                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                                decoration: BoxDecoration(
+                                                  color: b.verified
+                                                      ? const Color(0xFF10B981)
+                                                      : const Color(0xFF2563EB),
+                                                  borderRadius: BorderRadius.circular(4),
+                                                ),
+                                                child: Text(
+                                                  '#${b.index + 1}',
+                                                  style: const TextStyle(
+                                                    color: Colors.white,
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ),
+                                              Expanded(
+                                                child: Text.rich(
+                                                  _buildBilingualSpan(b.text),
+                                                ),
+                                              ),
+                                              Icon(
+                                                b.verified ? Icons.verified_rounded : Icons.edit_outlined,
+                                                size: 16,
+                                                color: b.verified ? const Color(0xFF10B981) : AppTheme.textMuted,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      );
+                                    }),
+                                  ],
+                                )
+                              : Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (res.lineBoxes.isNotEmpty) ...[
+                                      Row(
+                                        children: [
+                                          ChoiceChip(
+                                            label: const Text('Theo dòng', style: TextStyle(fontSize: 11.5)),
+                                            selected: _showLineByLineMode,
+                                            visualDensity: VisualDensity.compact,
+                                            onSelected: (_) => setState(() => _showLineByLineMode = true),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          ChoiceChip(
+                                            label: const Text('Toàn văn', style: TextStyle(fontSize: 11.5)),
+                                            selected: !_showLineByLineMode,
+                                            visualDensity: VisualDensity.compact,
+                                            onSelected: (_) => setState(() => _showLineByLineMode = false),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 6),
+                                    ],
+                                    SelectableText.rich(
+                                      _buildBilingualSpan(box1Text),
+                                    ),
+                                  ],
+                                ),
                     ),
                   ],
                 );
@@ -851,8 +1270,8 @@ class _ScanScreenState extends State<ScanScreen> {
 
             const SizedBox(height: 12),
 
-            // 2. Phiên âm QĐ 1428/2013
-            _sectionHeader('2. Phiên âm cách đọc tiếng Việt (QĐ 1428/2013)', () => _copy(res.transliteration, 'phiên âm')),
+            // 2. Phiên âm chữ Thái Sơn La
+            _sectionHeader('2. Phiên âm cách đọc tiếng Việt', () => _copy(res.transliteration, 'phiên âm')),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(12),
@@ -874,7 +1293,7 @@ class _ScanScreenState extends State<ScanScreen> {
                   if (offlineRule.isNotEmpty && offlineRule.toLowerCase() != res.transliteration.toLowerCase()) ...[
                     const SizedBox(height: 6),
                     Text(
-                      'Đối chiếu bộ máy quy tắc QĐ 1428: $offlineRule',
+                      'Đối chiếu bộ máy quy tắc chữ Thái: $offlineRule',
                       style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
                     ),
                   ],
@@ -928,13 +1347,35 @@ class _ScanScreenState extends State<ScanScreen> {
                     }
                   },
                 ),
+                ActionChip(
+                  avatar: const Icon(Icons.description_outlined, size: 16, color: Color(0xFF1E40AF)),
+                  label: const Text('Xuất Word (.docx)', style: TextStyle(fontSize: 12)),
+                  onPressed: () async {
+                    try {
+                      final fname = 'ThaiSonLa_${DateTime.now().millisecondsSinceEpoch}.docx';
+                      await NativeBridgeService.shareDocxDocument(
+                        title: 'Chữ Thái Sơn La - DNT',
+                        taiScript: res.bilingualScript.isNotEmpty ? res.bilingualScript : res.taiScript,
+                        transliteration: res.transliteration,
+                        vietnamese: res.vietnameseTranslation,
+                        fileName: fname,
+                      );
+                    } catch (e) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Lỗi xuất Word (.docx): $e')),
+                        );
+                      }
+                    }
+                  },
+                ),
               ],
             ),
 
             const SizedBox(height: 10),
 
-            // 3. Bản dịch trực tiếp tiếng Việt (Sơn La - QĐ 1428)
-            _sectionHeader('3. Dịch tiếng Việt (Sơn La - QĐ 1428)', () => _copy(res.vietnameseTranslation, 'bản dịch tiếng Việt')),
+            // 3. Bản dịch trực tiếp tiếng Việt (Sơn La)
+            _sectionHeader('3. Dịch tiếng Việt (Sơn La)', () => _copy(res.vietnameseTranslation, 'bản dịch tiếng Việt')),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(12),

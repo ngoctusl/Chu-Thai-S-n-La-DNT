@@ -5,7 +5,7 @@ class AppSettings {
   final String apiKey; // Tùy chọn nâng cao (không bắt buộc — mặc định quét & đọc 100% ngoại tuyến)
   final String modelName;
   final String customBaseUrl;
-  final String taiFontFamily; // 'TaiSonLaQD1428' (trích xuất trực tiếp từ tài liệu QĐ 1428/2013)
+  final String taiFontFamily; // 'TaiSonLaQD1428' (trích xuất trực tiếp từ tài liệu chữ Thái Sơn La)
   final double taiFontSize;
   final double ttsSpeed; // 0.34 (chậm), 0.45 (vừa), 0.56 (nhanh)
   final bool ancientNoToneMode; // true: xuất chữ Thái cổ không dấu thanh
@@ -77,7 +77,7 @@ class AppSettings {
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
-    // Luôn dùng bộ font TaiSonLaQD1428 trích xuất trực tiếp từ tài liệu QĐ 1428/2013
+    // Luôn dùng bộ font TaiSonLaQD1428 trích xuất trực tiếp từ tài liệu chữ Thái Sơn La
     final rawFont = (json['taiFontFamily'] ?? 'TaiSonLaQD1428').toString();
     final safeFont = (rawFont == 'TaiSonLaQD1428') ? rawFont : 'TaiSonLaQD1428';
     return AppSettings(
@@ -172,6 +172,77 @@ class WordGloss {
       );
 }
 
+class OcrLineBox {
+  final int index;
+  final double x0;
+  final double y0;
+  final double x1;
+  final double y1;
+  final String text;
+  final bool isViet;
+  final int confidence;
+  final bool verified;
+
+  const OcrLineBox({
+    required this.index,
+    required this.x0,
+    required this.y0,
+    required this.x1,
+    required this.y1,
+    required this.text,
+    this.isViet = false,
+    this.confidence = 85,
+    this.verified = false,
+  });
+
+  OcrLineBox copyWith({
+    int? index,
+    double? x0,
+    double? y0,
+    double? x1,
+    double? y1,
+    String? text,
+    bool? isViet,
+    int? confidence,
+    bool? verified,
+  }) =>
+      OcrLineBox(
+        index: index ?? this.index,
+        x0: x0 ?? this.x0,
+        y0: y0 ?? this.y0,
+        x1: x1 ?? this.x1,
+        y1: y1 ?? this.y1,
+        text: text ?? this.text,
+        isViet: isViet ?? this.isViet,
+        confidence: confidence ?? this.confidence,
+        verified: verified ?? this.verified,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'index': index,
+        'x0': x0,
+        'y0': y0,
+        'x1': x1,
+        'y1': y1,
+        'text': text,
+        'isViet': isViet,
+        'confidence': confidence,
+        'verified': verified,
+      };
+
+  factory OcrLineBox.fromJson(Map<String, dynamic> json) => OcrLineBox(
+        index: (json['index'] is num) ? (json['index'] as num).toInt() : 0,
+        x0: (json['x0'] is num) ? (json['x0'] as num).toDouble() : 0.0,
+        y0: (json['y0'] is num) ? (json['y0'] as num).toDouble() : 0.0,
+        x1: (json['x1'] is num) ? (json['x1'] as num).toDouble() : 1.0,
+        y1: (json['y1'] is num) ? (json['y1'] as num).toDouble() : 1.0,
+        text: (json['text'] ?? '').toString(),
+        isViet: json['isViet'] == true,
+        confidence: (json['confidence'] is num) ? (json['confidence'] as num).toInt() : 85,
+        verified: json['verified'] == true,
+      );
+}
+
 class OcrResult {
   final String id;
   final DateTime createdAt;
@@ -182,6 +253,7 @@ class OcrResult {
   final String vietnameseDetected;
   final String bilingualScript;
   final List<WordGloss> breakdown;
+  final List<OcrLineBox> lineBoxes;
   final String notes;
   final String sourceLabel;
 
@@ -195,8 +267,9 @@ class OcrResult {
     this.vietnameseDetected = '',
     this.bilingualScript = '',
     required this.breakdown,
+    this.lineBoxes = const [],
     this.notes = '',
-    this.sourceLabel = 'OCR Ngoại tuyến (QĐ 1428)',
+    this.sourceLabel = 'OCR Ngoại tuyến',
   });
 
   OcrResult appendPage(OcrResult nextPage) {
@@ -217,15 +290,15 @@ class OcrResult {
 
   String toBilingualTxt() {
     final sb = StringBuffer()
-      ..writeln('=== CHỮ THÁI SƠN LA - DNT (QĐ 1428/2013) ===')
+      ..writeln('=== CHỮ THÁI SƠN LA - DNT ===')
       ..writeln()
-      ..writeln('[1. CHỮ THÁI SƠN LA (QĐ 1428/2013)]')
+      ..writeln('[1. CHỮ THÁI SƠN LA]')
       ..writeln(taiScript)
       ..writeln()
-      ..writeln('[2. PHIÊN ÂM CÁCH ĐỌC TIẾNG VIỆT (QĐ 1428/2013)]')
+      ..writeln('[2. PHIÊN ÂM CÁCH ĐỌC TIẾNG VIỆT]')
       ..writeln(transliteration)
       ..writeln()
-      ..writeln('[3. BẢN DỊCH TIẾNG VIỆT (SƠN LA - QĐ 1428)]')
+      ..writeln('[3. BẢN DỊCH TIẾNG VIỆT (SƠN LA)]')
       ..writeln(vietnameseTranslation);
     if (breakdown.isNotEmpty) {
       sb.writeln();
@@ -247,6 +320,7 @@ class OcrResult {
         'vietnameseDetected': vietnameseDetected,
         'bilingualScript': bilingualScript,
         'breakdown': breakdown.map((e) => e.toJson()).toList(),
+        'lineBoxes': lineBoxes.map((e) => e.toJson()).toList(),
         'notes': notes,
         'sourceLabel': sourceLabel,
       };
@@ -266,8 +340,14 @@ class OcrResult {
                 .map((m) => WordGloss.fromJson(Map<String, dynamic>.from(m)))
                 .toList()
             : const [],
+        lineBoxes: (json['lineBoxes'] is List)
+            ? (json['lineBoxes'] as List)
+                .whereType<Map>()
+                .map((m) => OcrLineBox.fromJson(Map<String, dynamic>.from(m)))
+                .toList()
+            : const [],
         notes: (json['notes'] ?? '').toString(),
-        sourceLabel: (json['sourceLabel'] ?? 'OCR Ngoại tuyến (QĐ 1428)').toString(),
+        sourceLabel: (json['sourceLabel'] ?? 'OCR Ngoại tuyến').toString(),
       );
 
   static String encodeList(List<OcrResult> items) =>

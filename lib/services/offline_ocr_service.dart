@@ -4,9 +4,9 @@ import '../models/app_models.dart';
 import 'native_bridge_service.dart';
 import 'tai_transliterator.dart';
 
-/// Bộ máy OCR chữ Thái Sơn La QĐ 1428/2013 chạy 100% NGOẠI TUYẾN trực tiếp trên điện thoại.
+/// Bộ máy OCR chữ Thái Sơn La chạy 100% NGOẠI TUYẾN trực tiếp trên điện thoại.
 /// Không cần Internet, không cần API Key.
-/// - Nhận diện 70 ký tự gốc trích xuất từ tài liệu QĐ 1428/2013
+/// - Nhận diện 70 ký tự gốc trích xuất từ tài liệu chữ Thái Sơn La
 /// - Nhận diện chữ số (0–9) trong văn bản
 /// - Tự phân biệt & tách riêng chữ tiếng Việt nếu có trong ảnh để không làm nhiễu phiên âm chữ Thái
 class OfflineOcrService {
@@ -15,13 +15,13 @@ class OfflineOcrService {
   static Future<OcrResult> scanImage({
     required Uint8List imageBytes,
     required AppSettings settings,
-    String sourceLabel = 'OCR Ngoại tuyến (QĐ 1428)',
+    String sourceLabel = 'OCR Ngoại tuyến',
   }) async {
     await TaiSonLaDictionary.ensureLoaded();
     final raw = await NativeBridgeService.runOfflineOcr(imageBytes);
     final engineMode = (raw['engineMode'] ?? 'classic_qd1428').toString();
     final rawTai = (raw['taiScript'] ?? '').toString().trim();
-    // Khi chạy lõi AI ONNX CTC, Kotlin đã tách từ & hiệu chỉnh chính tả QĐ 1428 chuẩn xác — không chạy lại Viterbi Dart tránh xé âm tiết
+    // Khi chạy lõi AI ONNX CTC, Kotlin đã tách từ & hiệu chỉnh chính tả chữ Thái Sơn La chuẩn xác — không chạy lại Viterbi Dart tránh xé âm tiết
     final recognizedTai = engineMode == 'onnx_ctc'
         ? rawTai
         : TaiSonLaDictionary.refineHandwrittenSpacing(rawTai);
@@ -62,7 +62,7 @@ class OfflineOcrService {
 
     final engineDesc = engineMode == 'onnx_ctc'
         ? 'AI ONNX CTC + Từ điển'
-        : 'Ngoại tuyến QĐ 1428';
+        : 'Ngoại tuyến chữ Thái Sơn La';
     final noteParts = <String>[
       'Nhận diện $engineDesc: $glyphCount ký tự ($lineCount dòng), độ khớp TB $confidence%.',
     ];
@@ -71,6 +71,32 @@ class OfflineOcrService {
     }
     if (vietDetected.isNotEmpty) {
       noteParts.add('Chữ tiếng Việt phát hiện riêng trong ảnh (đã tách khỏi phần chữ Thái): "$vietDetected".');
+    }
+
+    final rawBoxes = raw['lineBoxes'];
+    final parsedBoxes = <OcrLineBox>[];
+    if (rawBoxes is List) {
+      for (int i = 0; i < rawBoxes.length; i++) {
+        final item = rawBoxes[i];
+        if (item is Map) {
+          final map = Map<String, dynamic>.from(item);
+          final boxText = (map['text'] ?? '').toString().trim();
+          final isVietBox = map['isViet'] == true;
+          final dispText = (!isVietBox && settings.ancientNoToneMode)
+              ? TaiTransliterator.stripToneMarks(boxText)
+              : boxText;
+          parsedBoxes.add(OcrLineBox(
+            index: (map['index'] is num) ? (map['index'] as num).toInt() : i,
+            x0: (map['x0'] is num) ? (map['x0'] as num).toDouble().clamp(0.0, 1.0) : 0.0,
+            y0: (map['y0'] is num) ? (map['y0'] as num).toDouble().clamp(0.0, 1.0) : 0.0,
+            x1: (map['x1'] is num) ? (map['x1'] as num).toDouble().clamp(0.0, 1.0) : 1.0,
+            y1: (map['y1'] is num) ? (map['y1'] as num).toDouble().clamp(0.0, 1.0) : 1.0,
+            text: dispText,
+            isViet: isVietBox,
+            confidence: (map['confidence'] is num) ? (map['confidence'] as num).toInt() : confidence,
+          ));
+        }
+      }
     }
 
     return OcrResult(
@@ -83,6 +109,7 @@ class OfflineOcrService {
       vietnameseDetected: vietDetected,
       bilingualScript: bilingualRaw.isNotEmpty ? bilingualRaw : displayTai,
       breakdown: breakdown,
+      lineBoxes: parsedBoxes,
       notes: noteParts.join(' '),
       sourceLabel: '$sourceLabel • Ngoại tuyến',
     );

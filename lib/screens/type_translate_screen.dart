@@ -606,7 +606,7 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
                           ),
                           FilterChip(
                             label: Text(
-                              _ancientNoTone ? 'Chữ cổ (không dấu thanh)' : 'Chữ QĐ 1428 (có dấu thanh)',
+                              _ancientNoTone ? 'Chữ cổ (không dấu thanh)' : 'Chữ Thái Sơn La (có dấu thanh)',
                               style: const TextStyle(fontSize: 11.5),
                             ),
                             selected: _ancientNoTone,
@@ -628,7 +628,7 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
                             children: [
                               const Expanded(
                                 child: Text(
-                                  'Phiên âm đọc tiếng Thái (QĐ 1428)',
+                                  'Phiên âm đọc tiếng Thái',
                                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textMuted),
                                 ),
                               ),
