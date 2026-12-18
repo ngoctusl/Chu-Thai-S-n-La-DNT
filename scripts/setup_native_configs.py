@@ -845,7 +845,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode=75")
+            appendLine("versionCode=76")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -3144,6 +3144,49 @@ object OfflineTaiOcrEngine {{
      * bằng phương sai hình chiếu ngang (Horizontal Projection Variance) trên ảnh thu nhỏ (<20ms).
      * Chỉ xoay khi cải thiện phương sai >= 12% để tuyệt đối không làm lệch ảnh thẳng.
      */
+    /// Tự động phát hiện ảnh chụp ngang 90 độ (chữ chạy dọc như trang sách xoay ngang) bằng phương sai hình chiếu.
+    private fun autoOrientHorizontal(src: Bitmap): Bitmap {{
+        val sw = src.width
+        val sh = src.height
+        if (sw < 160 || sh < 160) return src
+        val scale = 200f / max(sw, sh).toFloat()
+        val tw = max(32, (sw * scale).toInt())
+        val th = max(32, (sh * scale).toInt())
+        val thumb = Bitmap.createScaledBitmap(src, tw, th, true)
+        val px = IntArray(tw * th)
+        thumb.getPixels(px, 0, tw, 0, 0, tw, th)
+        thumb.recycle()
+        val rowSum = DoubleArray(th)
+        val colSum = DoubleArray(tw)
+        for (y in 0 until th) {{
+            val off = y * tw
+            for (x in 0 until tw) {{
+                val p = px[off + x]
+                val lum = (0.299 * ((p shr 16) and 0xFF) + 0.587 * ((p shr 8) and 0xFF) + 0.114 * (p and 0xFF))
+                if (lum < 155.0) {{
+                    rowSum[y] += 1.0
+                    colSum[x] += 1.0
+                }}
+            }}
+        }}
+        val rowMean = rowSum.average()
+        val colMean = colSum.average()
+        var rowVar = 0.0
+        for (v in rowSum) rowVar += (v - rowMean) * (v - rowMean)
+        rowVar /= max(1, th)
+        var colVar = 0.0
+        for (v in colSum) colVar += (v - colMean) * (v - colMean)
+        colVar /= max(1, tw)
+        // Chuẩn hóa theo kích thước để so sánh công bằng khi ảnh hình chữ nhật
+        val normRow = rowVar / max(1.0, (tw * tw).toDouble())
+        val normCol = colVar / max(1.0, (th * th).toDouble())
+        return if (normCol > normRow * 2.35 && colMean > 1.5) {{
+            rotateBitmap(src, 3) // Xoay 270 độ (ngược chiều kim đồng hồ 90 độ) đưa dòng dọc về ngang
+        }} else {{
+            src
+        }}
+    }}
+
     private fun autoDeskewBitmap(src: Bitmap): Bitmap {{
         if (src.width < 160 || src.height < 100) return src
         val previewMax = 420
@@ -3285,6 +3328,7 @@ object OfflineTaiOcrEngine {{
     private var dictSylsNoTone: HashSet<String>? = null
     private var dictQdByLen: Map<Int, List<String>>? = null
     private var dictAllByLen: Map<Int, List<String>>? = null
+    private var dictBigrams: HashSet<String>? = null
 
     fun resetOnnxSession() {{
         try {{ ortSession?.close() }} catch (_: Exception) {{}}
@@ -3299,6 +3343,7 @@ object OfflineTaiOcrEngine {{
         val qdNoTone = HashSet<String>()
         val exact = HashSet<String>()
         val noTone = HashSet<String>()
+        val bigrams = HashSet<String>()
         try {{
             val raw = assets.open("flutter_assets/assets/data/thai_sonla_dictionary.json").bufferedReader().use {{ it.readText() }}
             val trimmed = raw.trim()
@@ -3326,6 +3371,9 @@ object OfflineTaiOcrEngine {{
                     }}
                     exact.add(tok)
                     noTone.add(stripped)
+                    if (idx > 0 && tToks[idx - 1].length >= 2) {{
+                        bigrams.add("${{tToks[idx - 1]}} $tok")
+                    }}
                 }}
             }}
         }} catch (_: Exception) {{}}
@@ -3335,6 +3383,7 @@ object OfflineTaiOcrEngine {{
         dictSylsNoTone = noTone
         dictQdByLen = qdExact.filter {{ isValidQd1428Syllable(it) }}.groupBy {{ it.length }}
         dictAllByLen = exact.filter {{ isValidQd1428Syllable(it) }}.groupBy {{ it.length }}
+        dictBigrams = bigrams
     }}
 
     private fun ensureOnnxLoaded(assets: AssetManager, filesDir: File?): Boolean {{
@@ -3599,6 +3648,7 @@ object OfflineTaiOcrEngine {{
         val exact = dictSylsExact ?: return line
         val qdByLen = dictQdByLen ?: return line
         val allByLen = dictAllByLen ?: return line
+        val bigrams = dictBigrams ?: emptySet()
         val out = ArrayList<String>(toks.size)
         for (tok in toks) {{
             var core = tok
@@ -3616,13 +3666,17 @@ object OfflineTaiOcrEngine {{
                 out.add(tok)
                 continue
             }}
+            val prevWord = if (out.isNotEmpty()) out.last().trimEnd('.', ',', ';', ':', '!', '?') else ""
             var bestW: String? = null
             var bestD = (if (validStruct) 0.75f else 1.05f) + 0.01f
             val len = core.length
             for (l in intArrayOf(len, len - 1, len + 1)) {{
                 val cands = qdByLen[l] ?: continue
                 for (cand in cands) {{
-                    val d = strokeWeightedDist(core, cand, bestD)
+                    val rawD = strokeWeightedDist(core, cand, bestD + 0.36f)
+                    if (rawD > bestD + 0.36f) continue
+                    val ctxBonus = if (prevWord.isNotEmpty() && bigrams.contains("$prevWord $cand")) 0.35f else 0f
+                    val d = max(0f, rawD - ctxBonus)
                     if (d < bestD) {{
                         bestD = d
                         bestW = cand
@@ -3633,7 +3687,10 @@ object OfflineTaiOcrEngine {{
                 for (l in intArrayOf(len, len - 1, len + 1)) {{
                     val cands = allByLen[l] ?: continue
                     for (cand in cands) {{
-                        val d = strokeWeightedDist(core, cand, bestD)
+                        val rawD = strokeWeightedDist(core, cand, bestD + 0.36f)
+                        if (rawD > bestD + 0.36f) continue
+                        val ctxBonus = if (prevWord.isNotEmpty() && bigrams.contains("$prevWord $cand")) 0.35f else 0f
+                        val d = max(0f, rawD - ctxBonus)
                         if (d < bestD) {{
                             bestD = d
                             bestW = cand
@@ -3748,6 +3805,17 @@ object OfflineTaiOcrEngine {{
                             continue
                         }}
                     }}
+                    if (prefix.isNotEmpty() && chStr.length == 1) {{
+                        val ch0 = chStr[0]
+                        val prev0 = prefix.last()
+                        // Quy tắc chính tả QĐ 1428 trong Beam Search:
+                        // 1) Cấm 2 nguyên âm đứng trước liên tiếp (ꪵ, ꪶ, ꪹ, ꪻ, ꪼ)
+                        if (ch0 in taiPreVowels && prev0 in taiPreVowels) continue
+                        // 2) Sau nguyên âm đứng trước bắt buộc là phụ âm đầu, cấm nguyên âm sau / dấu thanh
+                        if (prev0 in taiPreVowels && (ch0 in taiPostVowels || ch0 in taiToneChars)) continue
+                        // 3) Cấm lặp 2 nguyên âm giống hệt nhau liền kề (ꪱꪱ, ꪲꪲ, ꪴꪴ...)
+                        if (ch0 == prev0 && (ch0 in taiPostVowels || ch0 in taiPreVowels)) continue
+                    }}
                     val pChar = logP[c]
                     val endsWithSame = prefix.isNotEmpty() && prefix.endsWith(chStr)
                     if (endsWithSame) {{
@@ -3798,7 +3866,8 @@ object OfflineTaiOcrEngine {{
         }} else {{
             rawBmp
         }}
-        val bmp = autoDeskewBitmap(scaledBmp)
+        val orientedBmp = autoOrientHorizontal(scaledBmp)
+        val bmp = autoDeskewBitmap(orientedBmp)
 
         val w = bmp.width
         val h = bmp.height
@@ -3997,6 +4066,8 @@ object OfflineTaiOcrEngine {{
             val onnxViet = ArrayList<String>()
             var onnxConfSum = 0f
             var onnxGlyphs = 0
+            val sortedLineHs = lineRanges.map {{ it.second - it.first + 1 }}.sorted()
+            val medianMainLineH = if (sortedLineHs.isNotEmpty()) sortedLineHs[sortedLineHs.size * 6 / 10] else 28
             for ((ly0, ly1) in lineRanges) {{
                 val lineMidY = (ly0 + ly1) * 0.5f
                 val lineLh = max(12, ly1 - ly0 + 1)
@@ -4033,7 +4104,12 @@ object OfflineTaiOcrEngine {{
                     validVietCount >= 1 &&
                     vietTokenRatio >= 0.78f &&
                     vietCovRatio >= 0.78f
-                if (isCertainPureVietLine) {{
+                // Chú thích phiên âm tiếng Việt viết tay chữ nhỏ xen giữa 2 dòng chữ Thái in (như tờ Bài 4)
+                val isInterlinearVietGloss = lineLh < (medianMainLineH * 0.62f).toInt() &&
+                    vietLineText.length >= 4 &&
+                    validVietCount >= 1 &&
+                    vietTokenRatio >= 0.55f
+                if (isCertainPureVietLine || isInterlinearVietGloss) {{
                     onnxViet.add(vietLineText)
                     onnxBilingual.add(vietLineText)
                     continue
