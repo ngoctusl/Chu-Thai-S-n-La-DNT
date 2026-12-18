@@ -845,7 +845,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode = 81")
+            appendLine("versionCode = 82")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -2426,6 +2426,44 @@ object OfflineTaiOcrEngine {{
                     }}
                 }}
             }}
+            // Xóa thêm đường viền khung mảnh (TextBox Word, đường kẻ bảng, gạch chân dài) dày <= 3px trải dài >= 28% trang
+            val hRuleThr = (w * 0.28f).toInt()
+            for (y in 2 until h - 2) {{
+                val off = y * w
+                var thinCnt = 0
+                for (x in 0 until w) {{
+                    if (bw[off + x].toInt() == 1 && (bw[(y - 2) * w + x].toInt() == 0 || bw[(y + 2) * w + x].toInt() == 0)) {{
+                        thinCnt++
+                    }}
+                }}
+                if (thinCnt >= hRuleThr) {{
+                    for (x in 0 until w) {{
+                        if (bw[off + x].toInt() == 1 && bw[(y - 2) * w + x].toInt() == 0 && bw[(y + 2) * w + x].toInt() == 0) {{
+                            bw[off + x] = 0
+                            cleanInv[off + x] = 0f
+                        }}
+                    }}
+                }}
+            }}
+            val vRuleThr = (h * 0.28f).toInt()
+            for (x in 2 until w - 2) {{
+                var thinCnt = 0
+                for (y in 0 until h) {{
+                    val off = y * w
+                    if (bw[off + x].toInt() == 1 && (bw[off + x - 2].toInt() == 0 || bw[off + x + 2].toInt() == 0)) {{
+                        thinCnt++
+                    }}
+                }}
+                if (thinCnt >= vRuleThr) {{
+                    for (y in 0 until h) {{
+                        val off = y * w
+                        if (bw[off + x].toInt() == 1 && bw[off + x - 2].toInt() == 0 && bw[off + x + 2].toInt() == 0) {{
+                            bw[off + x] = 0
+                            cleanInv[off + x] = 0f
+                        }}
+                    }}
+                }}
+            }}
         }}
         // Xóa chấm nhiễu li ti (<=3px) và đường viền khung cắt mảnh kéo dài dọc/ngang (>45% trang)
         val visited = ByteArray(n)
@@ -3144,16 +3182,26 @@ object OfflineTaiOcrEngine {{
                 for (y in 0 until fh) bg[y * fw + x] = lineOut[y]
             }}
             for (i in 0 until n) {{
+                val p = px[i]
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
                 val localBg = max(90f, bg[i])
                 val ratio = (lum[i] / localBg).coerceIn(0f, 1.05f)
-                // Kéo nhẹ tương phản vùng mực (ratio < 0.88) và làm trắng đều nền giấy (ratio >= 0.94)
-                val stretched = if (ratio >= 0.94f) {{
-                    255f
+                // Tẩy sạch ô li xanh mờ vở học sinh & nền highlight xám nhạt ngay từ bước làm sáng ảnh (giữ nguyên màu mực bút!)
+                val isPaleGridOrTint = (ratio >= 0.80f && (b - r) >= 8) ||
+                    (ratio >= 0.885f) ||
+                    (ratio >= 0.83f && abs(b - r) <= 10 && lum[i] > 155f)
+                if (isPaleGridOrTint) {{
+                    px[i] = Color.WHITE
                 }} else {{
-                    ((ratio - 0.10f) / 0.84f * 255f).coerceIn(0f, 255f)
+                    val stretched = ((ratio - 0.10f) / 0.785f * 255f).coerceIn(0f, 255f)
+                    val gain = stretched / max(1f, lum[i])
+                    val nr = (r * gain).toInt().coerceIn(0, 255)
+                    val ng = (g * gain).toInt().coerceIn(0, 255)
+                    val nb = (b * gain).toInt().coerceIn(0, 255)
+                    px[i] = Color.rgb(nr, ng, nb)
                 }}
-                val v = stretched.toInt().coerceIn(0, 255)
-                px[i] = Color.rgb(v, v, v)
             }}
             warped.setPixels(px, 0, fw, 0, 0, fw, fh)
         }}
@@ -3788,16 +3836,18 @@ object OfflineTaiOcrEngine {{
         imgW: Int,
         imgH: Int,
         ly0: Int,
-        ly1: Int
+        ly1: Int,
+        minX: Int = 0
     ): Pair<String, Float> {{
         val sess = ortSession ?: return Pair("", 0f)
         val env = ortEnv ?: return Pair("", 0f)
         val vocab = onnxVocab ?: return Pair("", 0f)
+        val startX = minX.coerceIn(0, max(0, imgW - 1))
         var x0 = imgW - 1
         var x1 = 0
         for (y in ly0..ly1) {{
             val off = y * imgW
-            for (x in 0 until imgW) {{
+            for (x in startX until imgW) {{
                 if (bw[off + x].toInt() == 1) {{
                     if (x < x0) x0 = x
                     if (x > x1) x1 = x
@@ -4201,12 +4251,42 @@ object OfflineTaiOcrEngine {{
                     onnxBilingual.add(vietLineText)
                     continue
                 }}
-                val (lineTxt, lineConf) = runOnnxLine(bw, w, h, ly0, ly1)
-                val baseCharCnt = lineTxt.count {{ ch ->
+                // Nhận diện số thứ tự ở đầu dòng trước bằng ML Kit (VD: 1., 2., ..., 10.) rồi mới cắt phần chữ Thái bên phải cho ONNX
+                var lineInkX0 = w
+                var lineInkX1 = 0
+                for (yy in ly0..ly1) {{
+                    val off = yy * w
+                    for (xx in 0 until w) {{
+                        if (bw[off + xx].toInt() == 1) {{
+                            if (xx < lineInkX0) lineInkX0 = xx
+                            if (xx > lineInkX1) lineInkX1 = xx
+                        }}
+                    }}
+                }}
+                val lineSpanW = max(1, lineInkX1 - lineInkX0 + 1)
+                val numLeadRe = Regex("^\\d{{1,3}}[.):]?$")
+                val leadNumWord = mlWords.filter {{ mw ->
+                    val b = mw.box
+                    b.centerY() >= ly0 - lineLh * 0.25f &&
+                        b.centerY() <= ly1 + lineLh * 0.25f &&
+                        numLeadRe.matches(mw.text.trim()) &&
+                        b.left <= lineInkX0 + max(28, lineSpanW / 6) &&
+                        b.right < lineInkX0 + (lineSpanW * 0.35f).toInt()
+                }}.minByOrNull {{ it.box.left }}
+                val cropMinX = if (leadNumWord != null) (leadNumWord.box.right + 2) else 0
+                val leadNumPrefix = if (leadNumWord != null) "${{leadNumWord.text.trim()}} " else ""
+
+                val (rawOnnxTxt, lineConf) = runOnnxLine(bw, w, h, ly0, ly1, cropMinX)
+                val cleanedOnnxTxt = rawOnnxTxt
+                    .replace(Regex("[.·•_\\-]{{3,}}"), " ")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                val lineTxt = (leadNumPrefix + cleanedOnnxTxt).trim()
+                val baseCharCnt = cleanedOnnxTxt.count {{ ch ->
                     val cp = ch.code
                     (cp in 0xAA80..0xAAAF) || cp == 0xAADB || cp == 0xAADC || ch.isLetterOrDigit()
                 }}
-                val totalNonSpace = lineTxt.count {{ !it.isWhitespace() }}
+                val totalNonSpace = cleanedOnnxTxt.count {{ !it.isWhitespace() }}
                 val isGridJunkLine = totalNonSpace == 0 || (baseCharCnt < 2 && totalNonSpace >= 4) || (totalNonSpace >= 6 && baseCharCnt * 4 < totalNonSpace)
                 if (lineTxt.isNotEmpty() && !isGridJunkLine) {{
                     onnxLines.add(lineTxt)
