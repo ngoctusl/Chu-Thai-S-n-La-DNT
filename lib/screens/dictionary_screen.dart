@@ -36,6 +36,8 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
   static const String _kFavCategory = '★ Yêu thích';
 
   final TextEditingController _searchCtrl = TextEditingController();
+  final ScrollController _letterBarCtrl = ScrollController();
+  final ScrollController _listCtrl = ScrollController();
   String _query = '';
   String _selectedCategory = 'Tất cả';
   String _selectedLetter = 'Tất cả';
@@ -101,12 +103,51 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
     }
   }
 
+  void _selectLetterByIndex(int targetIdx) {
+    final idx = targetIdx.clamp(0, _letters.length - 1);
+    final nextLetter = _letters[idx];
+    if (nextLetter == _selectedLetter) return;
+    HapticFeedback.selectionClick();
+    setState(() => _selectedLetter = nextLetter);
+    if (_listCtrl.hasClients) {
+      _listCtrl.jumpTo(0);
+    }
+    if (_letterBarCtrl.hasClients) {
+      final targetOffset = (idx * 36.0 - 80.0).clamp(0.0, _letterBarCtrl.position.maxScrollExtent);
+      _letterBarCtrl.animateTo(
+        targetOffset,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  void _onHorizontalSwipe(DragEndDetails details) {
+    final vx = details.primaryVelocity ?? 0.0;
+    if (vx.abs() < 240.0) return;
+    final curIdx = _letters.indexOf(_selectedLetter);
+    if (curIdx < 0) return;
+    if (vx < 0) {
+      // Vuốt sang trái -> vần tiếp theo (Tất cả -> A -> B -> C ...)
+      if (curIdx < _letters.length - 1) {
+        _selectLetterByIndex(curIdx + 1);
+      }
+    } else {
+      // Vuốt sang phải -> vần trước đó (... -> C -> B -> A -> Tất cả)
+      if (curIdx > 0) {
+        _selectLetterByIndex(curIdx - 1);
+      }
+    }
+  }
+
   @override
   void dispose() {
     if (_isListeningVoice) {
       NativeBridgeService.stopVoiceRecognition();
     }
     _searchCtrl.dispose();
+    _letterBarCtrl.dispose();
+    _listCtrl.dispose();
     super.dispose();
   }
 
@@ -378,10 +419,11 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
           ),
         ),
         const SizedBox(height: 4),
-        // Dải nhảy nhanh A–Z
+        // Dải nhảy nhanh A–Z (chạm hoặc vuốt trái/phải trên danh sách để chuyển vần)
         SizedBox(
           height: 32,
           child: ListView.separated(
+            controller: _letterBarCtrl,
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 14),
             itemCount: _letters.length,
@@ -391,7 +433,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
               final selected = lt == _selectedLetter;
               return InkWell(
                 borderRadius: BorderRadius.circular(8),
-                onTap: () => setState(() => _selectedLetter = lt),
+                onTap: () => _selectLetterByIndex(idx),
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   alignment: Alignment.center,
@@ -418,7 +460,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
             children: [
               Expanded(
                 child: Text(
-                  'Hiển thị ${filtered.length} / $totalCount mục từ (QĐ 1428 & Mường So)',
+                  '${_selectedLetter == 'Tất cả' ? 'Tất cả vần' : 'Vần $_selectedLetter'} • ${filtered.length} / $totalCount mục từ • Vuốt ◀ ▶ đổi vần',
                   style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
                 ),
               ),
@@ -432,21 +474,25 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
           ),
         ),
         Expanded(
-          child: filtered.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(
-                      _selectedCategory == _kFavCategory
-                          ? 'Chưa có từ yêu thích nào. Chạm biểu tượng ★ ở mục từ để lưu lại.'
-                          : 'Không tìm thấy mục từ phù hợp.',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 13.5, color: AppTheme.textMuted),
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onHorizontalDragEnd: _onHorizontalSwipe,
+            child: filtered.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        _selectedCategory == _kFavCategory
+                            ? 'Chưa có từ yêu thích nào. Chạm biểu tượng ★ ở mục từ để lưu lại.'
+                            : 'Không tìm thấy mục từ phù hợp ở vần $_selectedLetter. Vuốt trái/phải để sang vần khác.',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 13.5, color: AppTheme.textMuted),
+                      ),
                     ),
-                  ),
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
+                  )
+                : ListView.builder(
+                    controller: _listCtrl,
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
                   itemCount: filtered.length,
                   itemBuilder: (context, index) {
                     final item = filtered[index];
@@ -615,6 +661,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                     );
                   },
                 ),
+          ),
         ),
       ],
     );
@@ -658,7 +705,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
               const SizedBox(height: 8),
               Container(
                 width: double.infinity,
-                constraints: const BoxConstraints(minHeight: 150, maxHeight: 260),
+                height: 240,
                 decoration: BoxDecoration(
                   color: AppTheme.softIndigo,
                   borderRadius: BorderRadius.circular(14),
@@ -666,11 +713,11 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                 ),
                 child: InteractiveViewer(
                   minScale: 0.8,
-                  maxScale: 4.0,
-                  boundaryMargin: const EdgeInsets.all(24),
+                  maxScale: 5.0,
+                  boundaryMargin: const EdgeInsets.all(32),
                   child: Center(
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
                         child: Text(
@@ -678,8 +725,8 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontFamily: widget.settings.taiFontFamily,
-                            fontSize: 34,
-                            height: 1.55,
+                            fontSize: 96,
+                            height: 1.45,
                             color: AppTheme.textDark,
                           ),
                         ),

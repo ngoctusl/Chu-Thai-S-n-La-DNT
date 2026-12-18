@@ -26,10 +26,13 @@ class TypeTranslateScreen extends StatefulWidget {
 
 class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
   final TextEditingController _controller = TextEditingController();
-  bool _isVietToTai = false; // false: Thái -> Việt | true: Việt -> Thái (dịch ngược)
+  final FocusNode _inputFocusNode = FocusNode();
+
+  bool _isVietToTai = false; // false: Chữ Thái → Tiếng Việt | true: Tiếng Việt → Chữ Thái
   bool _ancientNoTone = false;
-  bool _phoneticNameMode = false; // true: Chữ Thái cổ (không dấu thanh)
-  bool _showTaiKeyboard = true;
+  bool _phoneticNameMode = false; // true: Viết tên riêng (phiên âm trực tiếp, không dịch nghĩa)
+  bool _useTaiKeyboardMode = true; // true: dùng bàn phím chữ Thái nội bộ khi gõ ở chiều Thái → Việt
+  bool _showTaiKeyboard = false; // CHỈ hiện lên khi người dùng chạm vào ô gõ chữ Thái
   bool _isTranslatingAi = false;
   bool _isListeningVoice = false;
   OcrResult? _aiResult;
@@ -47,9 +50,15 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
     {'label': 'hoa ban', 'val': 'hoa ban'},
     {'label': 'bản mường', 'val': 'bản mường'},
     {'label': 'bắt cá', 'val': 'bắt cá'},
-    {'label': 'ăn cơm rồi', 'val': 'ăn cơm rồi'},
+    {'label': 'Tên riêng trong ""', 'val': 'Chào "Lò Văn Xo"'},
     {'label': 'cảm ơn', 'val': 'cảm ơn'},
-    {'label': 'người Thái Sơn La', 'val': 'người Thái Sơn La'},
+  ];
+
+  static const List<Map<String, String>> _nameSamples = [
+    {'label': 'Lò Văn Xo', 'val': 'Lò Văn Xo'},
+    {'label': 'Dương Ngọc Tú', 'val': 'Dương Ngọc Tú'},
+    {'label': 'Mường Bám', 'val': 'Mường Bám'},
+    {'label': 'Sơn La', 'val': 'Sơn La'},
   ];
 
   @override
@@ -68,6 +77,7 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
         widget.initialText != oldWidget.initialText &&
         widget.initialText!.isNotEmpty) {
       _isVietToTai = false;
+      _showTaiKeyboard = false;
       _controller.text = widget.initialText!;
       _aiResult = null;
       _aiError = null;
@@ -81,7 +91,10 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
       return;
     }
     await TaiSpeechService.stop();
-    setState(() => _isListeningVoice = true);
+    setState(() {
+      _isListeningVoice = true;
+      _showTaiKeyboard = false;
+    });
     final res = await NativeBridgeService.startVoiceRecognition(locale: 'vi-VN');
     if (!mounted) return;
     setState(() => _isListeningVoice = false);
@@ -125,15 +138,31 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
     if (_isListeningVoice) {
       NativeBridgeService.stopVoiceRecognition();
     }
+    _inputFocusNode.dispose();
     _controller.dispose();
     super.dispose();
   }
 
-  void _switchMode(bool vietToTai) {
+  void _swapDirection(OfflineTranslationResult currentResult) {
+    FocusScope.of(context).unfocus();
+    final nextVietToTai = !_isVietToTai;
+    String carryText = '';
+    if (_controller.text.trim().isNotEmpty) {
+      if (nextVietToTai) {
+        // Đang Thái -> Việt, đổi sang Việt -> Thái: mang nghĩa tiếng Việt sang nếu có
+        final v = currentResult.vietnamese.trim();
+        if (v.isNotEmpty && !v.startsWith('(')) carryText = v;
+      } else {
+        // Đang Việt -> Thái, đổi sang Thái -> Việt: mang chữ Thái kết quả sang
+        if (currentResult.taiScript.trim().isNotEmpty) {
+          carryText = currentResult.taiScript.trim();
+        }
+      }
+    }
     setState(() {
-      _isVietToTai = vietToTai;
-      _showTaiKeyboard = !vietToTai;
-      _controller.clear();
+      _isVietToTai = nextVietToTai;
+      _showTaiKeyboard = false;
+      _controller.text = carryText;
       _aiResult = null;
       _aiError = null;
     });
@@ -179,7 +208,9 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
   Future<void> _translateWithAi() async {
     final raw = _controller.text.trim();
     if (raw.isEmpty) return;
+    FocusScope.of(context).unfocus();
     setState(() {
+      _showTaiKeyboard = false;
       _isTranslatingAi = true;
       _aiError = null;
     });
@@ -210,436 +241,626 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
     );
   }
 
+  /// Lấy chuỗi phiên âm chữ Thái chuẩn để đọc TTS (ở chiều Việt → Thái luôn đọc tiếng Thái, không đọc chữ Việt)
+  String _taiReadingForSpeech(OfflineTranslationResult result) {
+    if (result.taiScript.trim().isNotEmpty) {
+      final fromTai = TaiTransliterator.translateOffline(result.taiScript).transliteration.trim();
+      if (fromTai.isNotEmpty) return fromTai;
+    }
+    return result.transliteration;
+  }
+
   @override
   Widget build(BuildContext context) {
     final OfflineTranslationResult result = _isVietToTai
-        ? TaiTransliterator.translateVietnameseToTaiOffline(_controller.text, phoneticNameMode: _phoneticNameMode)
+        ? TaiTransliterator.translateVietnameseToTaiOffline(
+            _controller.text,
+            phoneticNameMode: _phoneticNameMode,
+          )
         : TaiTransliterator.translateOffline(_controller.text);
-    final samples = _isVietToTai ? _vietSamples : _taiSamples;
+
+    final samples = _isVietToTai
+        ? (_phoneticNameMode ? _nameSamples : _vietSamples)
+        : _taiSamples;
+
+    final taiToDisplay = _ancientNoTone
+        ? TaiTransliterator.stripToneMarks(result.taiScript)
+        : result.taiScript;
+    final taiSpeechText = _taiReadingForSpeech(result);
 
     return Column(
       children: [
         Expanded(
-          child: ListView(
-            padding: const EdgeInsets.all(14),
-            children: [
-              // Chuyển chiều dịch: Thái -> Việt | Việt -> Thái (Dịch ngược)
-              SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment<bool>(
-                    value: false,
-                    icon: Icon(Icons.keyboard_alt_outlined, size: 17),
-                    label: Text('Thái → Việt', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-                  ),
-                  ButtonSegment<bool>(
-                    value: true,
-                    icon: Icon(Icons.swap_horiz_rounded, size: 17),
-                    label: Text('Việt → Thái (Dịch ngược)', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-                  ),
-                ],
-                selected: {_isVietToTai},
-                onSelectionChanged: (s) => _switchMode(s.first),
-              ),
-              const SizedBox(height: 10),
-
-              // Ví dụ nhanh theo chiều đang chọn
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    const Text('Thử nhanh: ', style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
-                    ...samples.map((s) => Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: ActionChip(
-                            label: Text(s['label']!, style: const TextStyle(fontSize: 12)),
-                            onPressed: () {
-                              _controller.text = s['val']!;
-                              setState(() {
-                                _aiResult = null;
-                                _aiError = null;
-                              });
-                            },
-                          ),
-                        )),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 8),
-
-              // Ô nhập văn bản
-              TextField(
-                controller: _controller,
-                readOnly: !_isVietToTai && _showTaiKeyboard,
-                showCursor: true,
-                maxLines: 3,
-                minLines: 2,
-                onChanged: (_) => setState(() {
-                  _aiResult = null;
-                  _aiError = null;
-                }),
-                style: _isVietToTai
-                    ? const TextStyle(fontSize: 16, height: 1.4)
-                    : TextStyle(
-                        fontFamily: widget.settings.taiFontFamily,
-                        fontSize: widget.settings.taiFontSize,
-                        height: 1.4,
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: () {
+              FocusScope.of(context).unfocus();
+              if (_showTaiKeyboard) {
+                setState(() => _showTaiKeyboard = false);
+              }
+            },
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
+              children: [
+                // 1. Thanh dịch 2 chiều thống nhất (Thái ⇄ Việt)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppTheme.primaryIndigo.withValues(alpha: 0.16)),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.03),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
                       ),
-                decoration: InputDecoration(
-                  hintText: _isVietToTai
-                      ? 'Nhập tiếng Việt để dịch sang Chữ Thái Sơn La (VD: hoa ban, bắt cá, bản mường)...'
-                      : (_showTaiKeyboard
-                          ? 'Chạm các phím chữ Thái Sơn La bên dưới...'
-                          : 'Nhập phiên âm (VD: ban muong, pat pa, khop cho)...'),
-                  hintStyle: const TextStyle(fontFamily: null, fontSize: 13.5, color: AppTheme.textMuted),
-                  suffixIcon: Column(
-                    mainAxisSize: MainAxisSize.min,
+                    ],
+                  ),
+                  child: Row(
                     children: [
-                      IconButton(
-                        tooltip: _isListeningVoice
-                            ? 'Dừng nghe'
-                            : (_isVietToTai ? 'Nói Tiếng Việt để dịch' : 'Nói Tiếng Thái để nhập'),
-                        icon: Icon(
-                          _isListeningVoice ? Icons.stop_circle_rounded : Icons.mic_rounded,
-                          color: _isListeningVoice ? Colors.red : AppTheme.primaryIndigo,
-                          size: 20,
-                        ),
-                        onPressed: _listenVoiceInput,
-                      ),
-                      if (_controller.text.isNotEmpty)
-                        IconButton(
-                          icon: const Icon(Icons.clear, size: 19),
-                          onPressed: () {
-                            _controller.clear();
-                            setState(() {
-                              _aiResult = null;
-                              _aiError = null;
-                            });
-                          },
-                        ),
-                      if (!_isVietToTai)
-                        IconButton(
-                          icon: Icon(
-                            _showTaiKeyboard ? Icons.keyboard_hide_rounded : Icons.keyboard_rounded,
+                      Expanded(
+                        child: Text(
+                          _isVietToTai ? 'Tiếng Việt' : 'Chữ Thái',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
                             color: AppTheme.primaryIndigo,
                           ),
-                          tooltip: _showTaiKeyboard ? 'Chuyển sang bàn phím thường' : 'Mở bàn phím chữ Thái',
-                          onPressed: () => setState(() => _showTaiKeyboard = !_showTaiKeyboard),
                         ),
+                      ),
+                      Material(
+                        color: AppTheme.softIndigo,
+                        shape: const CircleBorder(),
+                        child: IconButton(
+                          tooltip: 'Đảo chiều dịch',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => _swapDirection(result),
+                          icon: const Icon(Icons.swap_horiz_rounded, color: AppTheme.primaryIndigo, size: 22),
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          _isVietToTai ? 'Chữ Thái' : 'Tiếng Việt',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF134E2E),
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ),
-              ),
-              const SizedBox(height: 10),
+                const SizedBox(height: 10),
 
-              // Hàng nút thao tác: Copy chữ Thái + Xuất ảnh PNG + Dịch AI
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: result.taiScript.isEmpty
-                          ? null
-                          : () => _copy(_ancientNoTone ? TaiTransliterator.stripToneMarks(result.taiScript) : result.taiScript, 'chữ Thái'),
-                      icon: const Icon(Icons.copy, size: 15),
-                      label: const Text('Copy', style: TextStyle(fontSize: 11.5)),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: result.taiScript.isEmpty
-                          ? null
-                          : () => TaiImageCardExporter.show(
-                                context,
-                                taiText: _ancientNoTone ? TaiTransliterator.stripToneMarks(result.taiScript) : result.taiScript,
-                                fontFamily: widget.settings.taiFontFamily,
-                                readingText: result.transliteration,
-                                meaningText: result.vietnamese,
-                              ),
-                      icon: const Icon(Icons.image_rounded, size: 15),
-                      label: const Text('Ảnh PNG', style: TextStyle(fontSize: 11.5)),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      onPressed: (_controller.text.trim().isEmpty || _isTranslatingAi)
-                          ? null
-                          : _translateWithAi,
-                      icon: _isTranslatingAi
-                          ? const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                            )
-                          : const Icon(Icons.auto_awesome, size: 15),
-                      label: Text(
-                        _isVietToTai ? 'AI → Thái' : 'AI → Việt',
-                        style: const TextStyle(fontSize: 11.5),
+                // 2. Chế độ nhập nhanh theo chiều đang chọn
+                if (_isVietToTai) ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ChoiceChip(
+                          avatar: const Icon(Icons.translate_rounded, size: 16),
+                          label: const Text('Dịch nghĩa', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                          selected: !_phoneticNameMode,
+                          onSelected: (_) => setState(() => _phoneticNameMode = false),
+                          visualDensity: VisualDensity.compact,
+                        ),
                       ),
-                    ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: ChoiceChip(
+                          avatar: const Icon(Icons.badge_outlined, size: 16),
+                          label: const Text('Viết tên riêng', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                          selected: _phoneticNameMode,
+                          onSelected: (_) => setState(() => _phoneticNameMode = true),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                    ],
                   ),
+                  const SizedBox(height: 6),
+                ] else ...[
+                  Row(
+                    children: [
+                      ChoiceChip(
+                        avatar: const Icon(Icons.keyboard_alt_outlined, size: 15),
+                        label: const Text('Phím chữ Thái', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                        selected: _useTaiKeyboardMode,
+                        onSelected: (_) {
+                          FocusScope.of(context).unfocus();
+                          setState(() {
+                            _useTaiKeyboardMode = true;
+                            _showTaiKeyboard = true;
+                          });
+                        },
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      const SizedBox(width: 8),
+                      ChoiceChip(
+                        avatar: const Icon(Icons.abc_rounded, size: 16),
+                        label: const Text('Gõ phiên âm', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                        selected: !_useTaiKeyboardMode,
+                        onSelected: (_) {
+                          setState(() {
+                            _useTaiKeyboardMode = false;
+                            _showTaiKeyboard = false;
+                          });
+                          _inputFocusNode.requestFocus();
+                        },
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
                 ],
-              ),
 
-              if (result.taiScript.isNotEmpty) ...[
-                const SizedBox(height: 12),
+                // 3. Khung nhập văn bản gọn gàng
                 Card(
+                  margin: EdgeInsets.zero,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(color: AppTheme.primaryIndigo.withValues(alpha: 0.22)),
+                  ),
                   child: Padding(
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.fromLTRB(12, 6, 6, 8),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        TextField(
+                          controller: _controller,
+                          focusNode: _inputFocusNode,
+                          readOnly: !_isVietToTai && _useTaiKeyboardMode,
+                          showCursor: true,
+                          maxLines: 4,
+                          minLines: 2,
+                          onTap: () {
+                            if (!_isVietToTai && _useTaiKeyboardMode && !_showTaiKeyboard) {
+                              setState(() => _showTaiKeyboard = true);
+                            }
+                          },
+                          onChanged: (_) => setState(() {
+                            _aiResult = null;
+                            _aiError = null;
+                          }),
+                          style: _isVietToTai
+                              ? const TextStyle(fontSize: 16, height: 1.45)
+                              : TextStyle(
+                                  fontFamily: _useTaiKeyboardMode ? widget.settings.taiFontFamily : null,
+                                  fontSize: _useTaiKeyboardMode ? widget.settings.taiFontSize : 16,
+                                  height: 1.45,
+                                ),
+                          decoration: InputDecoration(
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                            hintText: _isVietToTai
+                                ? (_phoneticNameMode
+                                    ? 'Nhập tên người, địa danh (VD: Lò Văn Xo, Mường Bám) — chuyển thẳng sang chữ Thái...'
+                                    : 'Nhập tiếng Việt để dịch sang Chữ Thái...\nĐặt trong "..." hoặc \'...\' để giữ nguyên tên riêng')
+                                : (_useTaiKeyboardMode
+                                    ? 'Chạm vào đây để mở bàn phím chữ Thái Sơn La...'
+                                    : 'Nhập phiên âm tiếng Thái (VD: ban muong, pat pa)...'),
+                            hintStyle: const TextStyle(fontFamily: null, fontSize: 13.5, color: AppTheme.textMuted),
+                          ),
+                        ),
+                        const Divider(height: 8),
                         Row(
                           children: [
-                            Expanded(
-                              child: Text(
-                                _isVietToTai
-                                    ? 'Chữ Thái Sơn La (Dịch ngược Offline)'
-                                    : 'Chữ Thái Sơn La',
-                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textMuted),
+                            IconButton(
+                              tooltip: _isListeningVoice
+                                  ? 'Dừng nghe'
+                                  : (_isVietToTai ? 'Nói Tiếng Việt' : 'Nói Tiếng Thái'),
+                              visualDensity: VisualDensity.compact,
+                              icon: Icon(
+                                _isListeningVoice ? Icons.stop_circle_rounded : Icons.mic_rounded,
+                                color: _isListeningVoice ? Colors.red : AppTheme.primaryIndigo,
+                                size: 20,
                               ),
+                              onPressed: _listenVoiceInput,
                             ),
-                            TextButton.icon(
-                              onPressed: () => TaiImageCardExporter.copyImageDirectly(
-                                context,
-                                taiText: _ancientNoTone
-                                    ? TaiTransliterator.stripToneMarks(result.taiScript)
-                                    : result.taiScript,
-                                fontFamily: widget.settings.taiFontFamily,
-                                readingText: result.transliteration,
-                                meaningText: result.vietnamese,
+                            if (!_isVietToTai && _useTaiKeyboardMode)
+                              IconButton(
+                                tooltip: _showTaiKeyboard ? 'Ẩn bàn phím chữ Thái' : 'Mở bàn phím chữ Thái',
+                                visualDensity: VisualDensity.compact,
+                                icon: Icon(
+                                  _showTaiKeyboard ? Icons.keyboard_hide_rounded : Icons.keyboard_rounded,
+                                  color: AppTheme.primaryIndigo,
+                                  size: 20,
+                                ),
+                                onPressed: () => setState(() => _showTaiKeyboard = !_showTaiKeyboard),
                               ),
-                              style: TextButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            if (_controller.text.isNotEmpty)
+                              IconButton(
+                                tooltip: 'Xóa nội dung',
+                                visualDensity: VisualDensity.compact,
+                                icon: const Icon(Icons.clear_rounded, size: 19, color: AppTheme.textMuted),
+                                onPressed: () {
+                                  _controller.clear();
+                                  setState(() {
+                                    _aiResult = null;
+                                    _aiError = null;
+                                  });
+                                },
+                              ),
+                            const Spacer(),
+                            if (_isVietToTai && !_phoneticNameMode)
+                              const Padding(
+                                padding: EdgeInsets.only(right: 6),
+                                child: Text(
+                                  '"" / \'\' = tên riêng',
+                                  style: TextStyle(fontSize: 11, color: AppTheme.textMuted, fontStyle: FontStyle.italic),
+                                ),
+                              ),
+                            ElevatedButton.icon(
+                              onPressed: (_controller.text.trim().isEmpty || _isTranslatingAi)
+                                  ? null
+                                  : _translateWithAi,
+                              style: ElevatedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                 minimumSize: Size.zero,
                                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               ),
-                              icon: const Icon(Icons.image_outlined, size: 17, color: AppTheme.primaryIndigo),
-                              label: const Text(
-                                'Copy ảnh',
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: 'Đọc chữ Thái (chậm)',
-                              visualDensity: VisualDensity.compact,
-                              onPressed: () => TaiSpeechService.speakTaiReading(result.transliteration, slow: true),
-                              icon: const Icon(Icons.volume_up_rounded, color: AppTheme.primaryIndigo, size: 20),
-                            ),
-                          ],
-                        ),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 4,
-                          children: [
-                            FilterChip(
+                              icon: _isTranslatingAi
+                                  ? const SizedBox(
+                                      width: 13,
+                                      height: 13,
+                                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                    )
+                                  : const Icon(Icons.auto_awesome, size: 14),
                               label: Text(
-                                _ancientNoTone ? 'Chữ cổ (không dấu thanh)' : 'Chữ QĐ 1428 (có dấu thanh)',
-                                style: const TextStyle(fontSize: 11.5),
+                                _isVietToTai ? 'Dịch AI' : 'Dịch AI',
+                                style: const TextStyle(fontSize: 12),
                               ),
-                              selected: _ancientNoTone,
-                              onSelected: (v) => setState(() => _ancientNoTone = v),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+
+                // 4. Dải ví dụ nhanh
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      const Text('Thử nhanh: ', style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
+                      ...samples.map((s) => Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ActionChip(
                               visualDensity: VisualDensity.compact,
+                              label: Text(s['label']!, style: const TextStyle(fontSize: 12)),
+                              onPressed: () {
+                                _controller.text = s['val']!;
+                                setState(() {
+                                  _showTaiKeyboard = false;
+                                  _aiResult = null;
+                                  _aiError = null;
+                                });
+                              },
                             ),
-                            if (_isVietToTai)
-                              FilterChip(
-                                label: const Text(
-                                  'Viết tên / Phiên âm',
-                                  style: TextStyle(fontSize: 11.5),
+                          )),
+                    ],
+                  ),
+                ),
+
+                // 5. Thẻ kết quả dịch
+                if (result.taiScript.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Card(
+                    margin: EdgeInsets.zero,
+                    child: Padding(
+                      padding: const EdgeInsets.all(13),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  _isVietToTai
+                                      ? (_phoneticNameMode ? 'Chữ Thái Sơn La • Tên riêng' : 'Chữ Thái Sơn La')
+                                      : 'Chữ Thái Sơn La',
+                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textMuted),
                                 ),
-                                selected: _phoneticNameMode,
-                                onSelected: (v) => setState(() => _phoneticNameMode = v),
+                              ),
+                              IconButton(
+                                tooltip: 'Đọc chữ Thái',
                                 visualDensity: VisualDensity.compact,
+                                onPressed: () => TaiSpeechService.speakTaiReading(taiSpeechText, slow: true),
+                                icon: const Icon(Icons.volume_up_rounded, color: AppTheme.primaryIndigo, size: 21),
                               ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        SelectableText(
-                          _ancientNoTone ? TaiTransliterator.stripToneMarks(result.taiScript) : result.taiScript,
-                          style: TextStyle(
-                            fontFamily: widget.settings.taiFontFamily,
-                            fontSize: widget.settings.taiFontSize + 2,
-                            color: AppTheme.primaryIndigo,
+                              IconButton(
+                                tooltip: 'Sao chép chữ Thái',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => _copy(taiToDisplay, 'chữ Thái'),
+                                icon: const Icon(Icons.copy_rounded, color: AppTheme.primaryIndigo, size: 18),
+                              ),
+                              TextButton.icon(
+                                onPressed: () => TaiImageCardExporter.copyImageDirectly(
+                                  context,
+                                  taiText: taiToDisplay,
+                                  fontFamily: widget.settings.taiFontFamily,
+                                  readingText: result.transliteration,
+                                  meaningText: result.vietnamese,
+                                ),
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                icon: const Icon(Icons.image_outlined, size: 17, color: AppTheme.primaryIndigo),
+                                label: const Text(
+                                  'Ảnh',
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                        const Divider(height: 16),
-                        Row(
-                          children: [
-                            const Expanded(
-                              child: Text(
-                                'Cách đọc tiếng Việt (QĐ 1428/2013)',
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textMuted),
-                              ),
+                          FilterChip(
+                            label: Text(
+                              _ancientNoTone ? 'Chữ cổ (không dấu thanh)' : 'Chữ QĐ 1428 (có dấu thanh)',
+                              style: const TextStyle(fontSize: 11.5),
                             ),
-                            TextButton.icon(
-                              onPressed: () => TaiSpeechService.speakTaiReading(result.transliteration),
-                              icon: const Icon(Icons.play_arrow_rounded, size: 17),
-                              label: const Text('Đọc trơn', style: TextStyle(fontSize: 12)),
+                            selected: _ancientNoTone,
+                            onSelected: (v) => setState(() => _ancientNoTone = v),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          const SizedBox(height: 6),
+                          SelectableText(
+                            taiToDisplay,
+                            style: TextStyle(
+                              fontFamily: widget.settings.taiFontFamily,
+                              fontSize: widget.settings.taiFontSize + 4,
+                              height: 1.45,
+                              color: AppTheme.primaryIndigo,
                             ),
-                          ],
-                        ),
-                        SelectableText(
-                          result.transliteration,
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppTheme.textDark),
-                        ),
-                        if (!_isVietToTai) ...[
-                          const Divider(height: 16),
+                          ),
+                          const Divider(height: 18),
                           Row(
                             children: [
                               const Expanded(
                                 child: Text(
-                                  'Tra nghĩa theo cách đọc (Từ điển ngoại tuyến)',
-                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF1B6E3D)),
+                                  'Phiên âm đọc tiếng Thái (QĐ 1428)',
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textMuted),
                                 ),
                               ),
                               TextButton.icon(
-                                onPressed: () => NativeBridgeService.searchGoogleReading(result.transliteration),
-                                icon: const Icon(Icons.travel_explore_rounded, size: 16, color: Color(0xFF1A73E8)),
-                                label: const Text('Tra Google', style: TextStyle(fontSize: 12, color: Color(0xFF1A73E8))),
-                              ),
-                              IconButton(
-                                tooltip: 'Đọc tiếng Việt',
-                                visualDensity: VisualDensity.compact,
-                                onPressed: () => TaiSpeechService.speakVietnamese(result.vietnamese),
-                                icon: const Icon(Icons.volume_up_outlined, color: Color(0xFF1B6E3D), size: 19),
+                                onPressed: () => TaiSpeechService.speakTaiReading(taiSpeechText),
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                                label: const Text('Đọc chữ Thái', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                               ),
                             ],
                           ),
+                          const SizedBox(height: 2),
                           SelectableText(
-                            result.vietnamese,
-                            style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: Color(0xFF134E2E)),
+                            result.transliteration,
+                            style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, color: AppTheme.textDark),
                           ),
-                        ],
-                        if (result.breakdown.isNotEmpty) ...[
-                          const SizedBox(height: 10),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: result.breakdown.map((s) {
-                              return InkWell(
-                                onTap: () => TaiSpeechService.speakTaiReading(s.roman, slow: true),
-                                borderRadius: BorderRadius.circular(8),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                                  decoration: BoxDecoration(
-                                    color: AppTheme.softIndigo,
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        s.tai,
-                                        style: TextStyle(
-                                          fontFamily: widget.settings.taiFontFamily,
-                                          fontSize: 18,
-                                          color: AppTheme.primaryIndigo,
-                                        ),
-                                      ),
-                                      Text(
-                                        s.roman,
-                                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-                                      ),
-                                      if (s.vietGloss.isNotEmpty)
-                                        Text(
-                                          s.vietGloss.split(',').first,
-                                          style: const TextStyle(fontSize: 10.5, color: Color(0xFF1B6E3D)),
-                                        ),
-                                    ],
+
+                          if (!_isVietToTai) ...[
+                            const Divider(height: 18),
+                            Row(
+                              children: [
+                                const Expanded(
+                                  child: Text(
+                                    'Nghĩa Tiếng Việt (Từ điển ngoại tuyến)',
+                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF1B6E3D)),
                                   ),
                                 ),
-                              );
-                            }).toList(),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-
-              if (_aiResult != null) ...[
-                const SizedBox(height: 10),
-                Card(
-                  color: const Color(0xFFEDF7F1),
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                _aiResult!.sourceLabel,
-                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF134E2E)),
-                              ),
+                                TextButton.icon(
+                                  onPressed: () => NativeBridgeService.searchGoogleReading(result.transliteration),
+                                  style: TextButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  icon: const Icon(Icons.travel_explore_rounded, size: 16, color: Color(0xFF1A73E8)),
+                                  label: const Text('Tra Google', style: TextStyle(fontSize: 12, color: Color(0xFF1A73E8))),
+                                ),
+                                IconButton(
+                                  tooltip: 'Đọc nghĩa Tiếng Việt',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => TaiSpeechService.speakVietnamese(result.vietnamese),
+                                  icon: const Icon(Icons.volume_up_outlined, color: Color(0xFF1B6E3D), size: 19),
+                                ),
+                              ],
                             ),
-                            if (_aiResult!.taiScript.isNotEmpty)
-                              IconButton(
-                                tooltip: 'Sao chép chữ Thái AI',
-                                visualDensity: VisualDensity.compact,
-                                onPressed: () => _copy(_aiResult!.taiScript, 'chữ Thái AI'),
-                                icon: const Icon(Icons.copy, size: 17, color: Color(0xFF134E2E)),
-                              ),
-                            IconButton(
-                              tooltip: 'Đọc phiên âm AI',
-                              visualDensity: VisualDensity.compact,
-                              onPressed: () => TaiSpeechService.speakTaiReading(_aiResult!.transliteration),
-                              icon: const Icon(Icons.volume_up_rounded, size: 19, color: Color(0xFF134E2E)),
+                            const SizedBox(height: 2),
+                            SelectableText(
+                              result.vietnamese,
+                              style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: Color(0xFF134E2E)),
                             ),
                           ],
-                        ),
-                        if (_aiResult!.taiScript.isNotEmpty) ...[
-                          SelectableText(
-                            _aiResult!.taiScript,
-                            style: TextStyle(
-                              fontFamily: widget.settings.taiFontFamily,
-                              fontSize: widget.settings.taiFontSize,
-                              color: AppTheme.primaryIndigo,
+
+                          if (result.breakdown.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: result.breakdown.map((s) {
+                                final chipSpeech = s.tai.trim().isNotEmpty
+                                    ? TaiTransliterator.translateOffline(s.tai).transliteration.trim()
+                                    : s.roman;
+                                return InkWell(
+                                  onTap: () => TaiSpeechService.speakTaiReading(
+                                    chipSpeech.isNotEmpty ? chipSpeech : s.roman,
+                                    slow: true,
+                                  ),
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.softIndigo,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          _ancientNoTone ? TaiTransliterator.stripToneMarks(s.tai) : s.tai,
+                                          style: TextStyle(
+                                            fontFamily: widget.settings.taiFontFamily,
+                                            fontSize: 19,
+                                            color: AppTheme.primaryIndigo,
+                                          ),
+                                        ),
+                                        Text(
+                                          s.roman,
+                                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                                        ),
+                                        if (s.vietGloss.isNotEmpty)
+                                          Text(
+                                            s.vietGloss.split(',').first,
+                                            style: const TextStyle(fontSize: 10.5, color: Color(0xFF1B6E3D)),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              }).toList(),
                             ),
-                          ),
-                          const SizedBox(height: 4),
+                          ],
                         ],
-                        SelectableText(
-                          'Phiên âm: ${_aiResult!.transliteration}',
-                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFF134E2E)),
-                        ),
-                        if (_aiResult!.vietnameseTranslation.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          SelectableText(
-                            'Tiếng Việt: ${_aiResult!.vietnameseTranslation}',
-                            style: const TextStyle(fontSize: 13.5, color: Color(0xFF134E2E)),
-                          ),
-                        ],
-                        if (_aiResult!.notes.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            'Ghi chú: ${_aiResult!.notes}',
-                            style: const TextStyle(fontSize: 11.5, fontStyle: FontStyle.italic, color: AppTheme.textMuted),
-                          ),
-                        ],
-                      ],
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
 
-              if (_aiError != null) ...[
-                const SizedBox(height: 10),
-                Card(
-                  color: const Color(0xFFFFEFEF),
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Text(_aiError!, style: const TextStyle(fontSize: 12.5, color: Color(0xFF8B1E1E))),
+                if (_aiResult != null) ...[
+                  const SizedBox(height: 10),
+                  Card(
+                    margin: EdgeInsets.zero,
+                    color: const Color(0xFFEDF7F1),
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  _aiResult!.sourceLabel,
+                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF134E2E)),
+                                ),
+                              ),
+                              if (_aiResult!.taiScript.isNotEmpty)
+                                IconButton(
+                                  tooltip: 'Sao chép chữ Thái AI',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => _copy(_aiResult!.taiScript, 'chữ Thái AI'),
+                                  icon: const Icon(Icons.copy, size: 17, color: Color(0xFF134E2E)),
+                                ),
+                              IconButton(
+                                tooltip: 'Đọc chữ Thái AI',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () {
+                                  final aiTaiRead = _aiResult!.taiScript.trim().isNotEmpty
+                                      ? TaiTransliterator.translateOffline(_aiResult!.taiScript).transliteration.trim()
+                                      : _aiResult!.transliteration;
+                                  TaiSpeechService.speakTaiReading(
+                                    aiTaiRead.isNotEmpty ? aiTaiRead : _aiResult!.transliteration,
+                                  );
+                                },
+                                icon: const Icon(Icons.volume_up_rounded, size: 19, color: Color(0xFF134E2E)),
+                              ),
+                            ],
+                          ),
+                          if (_aiResult!.taiScript.isNotEmpty) ...[
+                            SelectableText(
+                              _aiResult!.taiScript,
+                              style: TextStyle(
+                                fontFamily: widget.settings.taiFontFamily,
+                                fontSize: widget.settings.taiFontSize,
+                                color: AppTheme.primaryIndigo,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                          ],
+                          SelectableText(
+                            'Phiên âm tiếng Thái: ${_aiResult!.transliteration}',
+                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFF134E2E)),
+                          ),
+                          if (!_isVietToTai && _aiResult!.vietnameseTranslation.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            SelectableText(
+                              'Tiếng Việt: ${_aiResult!.vietnameseTranslation}',
+                              style: const TextStyle(fontSize: 13.5, color: Color(0xFF134E2E)),
+                            ),
+                          ],
+                          if (_aiResult!.notes.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              'Ghi chú: ${_aiResult!.notes}',
+                              style: const TextStyle(fontSize: 11.5, fontStyle: FontStyle.italic, color: AppTheme.textMuted),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                   ),
-                ),
+                ],
+
+                if (_aiError != null) ...[
+                  const SizedBox(height: 10),
+                  Card(
+                    margin: EdgeInsets.zero,
+                    color: const Color(0xFFFFEFEF),
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Text(_aiError!, style: const TextStyle(fontSize: 12.5, color: Color(0xFF8B1E1E))),
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
 
-        if (!_isVietToTai && _showTaiKeyboard)
+        // Bàn phím chữ Thái CHỈ hiện khi đang chạm gõ ở chiều Chữ Thái → Tiếng Việt
+        if (!_isVietToTai && _useTaiKeyboardMode && _showTaiKeyboard) ...[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+            decoration: BoxDecoration(
+              color: AppTheme.softIndigo,
+              border: Border(top: BorderSide(color: AppTheme.primaryIndigo.withValues(alpha: 0.18))),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.keyboard_alt_outlined, size: 15, color: AppTheme.primaryIndigo),
+                const SizedBox(width: 6),
+                const Expanded(
+                  child: Text(
+                    'Bàn phím Chữ Thái Sơn La',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: () => setState(() => _showTaiKeyboard = false),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: const Icon(Icons.keyboard_hide_rounded, size: 16, color: AppTheme.primaryIndigo),
+                  label: const Text('Ẩn phím', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo)),
+                ),
+              ],
+            ),
+          ),
           TaiInAppKeyboard(
             fontFamily: widget.settings.taiFontFamily,
             onInsertText: _insertText,
@@ -647,6 +868,7 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
             onSpace: () => _insertText(' '),
             onNewLine: () => _insertText('\n'),
           ),
+        ],
       ],
     );
   }

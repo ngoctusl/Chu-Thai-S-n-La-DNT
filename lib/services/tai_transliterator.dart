@@ -251,20 +251,17 @@ class TaiTransliterator {
       );
     }
 
-    // Chuẩn bị danh sách từ tiếng Việt đã tách sạch dấu câu
-    final cleanedWords = trimmed
-        .replaceAll(RegExp(r'[.,!?;:()"\[\]]'), ' ')
-        .split(RegExp(r'\s+'))
-        .where((w) => w.isNotEmpty)
-        .toList();
-
     final taiOut = <String>[];
     final romanOut = <String>[];
     final breakdown = <SyllableAnalysis>[];
 
-    final bool usePhoneticOnly = phoneticNameMode || _looksLikePersonName(cleanedWords);
-    if (usePhoneticOnly) {
-      for (final w in cleanedWords) {
+    void addPhoneticWords(String rawSpan, {String seriesLabel = 'Phiên âm tên riêng'}) {
+      final words = rawSpan
+          .replaceAll(RegExp(r'''[.,!?;:()"'“”‘’\[\]]'''), ' ')
+          .split(RegExp(r'\s+'))
+          .where((w) => w.isNotEmpty)
+          .toList();
+      for (final w in words) {
         final taiWord = _convertSingleRomanSyllable(w);
         final spell = spellOutText(taiWord);
         taiOut.add(taiWord);
@@ -272,12 +269,17 @@ class TaiTransliterator {
         breakdown.add(SyllableAnalysis(
           tai: taiWord,
           roman: w,
-          series: 'Phiên âm tên riêng',
+          series: seriesLabel,
           toneDesc: 'Chuyển âm trực tiếp theo QĐ 1428',
           spelling: spell,
           vietGloss: w,
         ));
       }
+    }
+
+    // Nếu bật chế độ Viết tên riêng toàn câu -> chuyển âm trực tiếp toàn bộ
+    if (phoneticNameMode) {
+      addPhoneticWords(trimmed);
       final taiFull = taiOut.join(' ');
       final romanFull = romanOut.join(' ');
       final spellFull = breakdown.where((b) => b.spelling.isNotEmpty).map((b) => b.spelling).join(' • ');
@@ -290,8 +292,62 @@ class TaiTransliterator {
       );
     }
 
-    int i = 0;
-    while (i < cleanedWords.length) {
+    // Tách các đoạn nằm trong ngoặc "..." / '...' / “...” / ‘...’ để dịch như tên riêng (không dịch nghĩa)
+    final quoteRe = RegExp(r'''"([^"]+)"|'([^']+)'|“([^”]+)”|‘([^’]+)’''');
+    final segments = <Map<String, dynamic>>[];
+    int cursor = 0;
+    for (final m in quoteRe.allMatches(trimmed)) {
+      if (m.start > cursor) {
+        segments.add({'text': trimmed.substring(cursor, m.start), 'quoted': false});
+      }
+      final inner = m.group(1) ?? m.group(2) ?? m.group(3) ?? m.group(4) ?? '';
+      if (inner.trim().isNotEmpty) {
+        segments.add({'text': inner, 'quoted': true});
+      }
+      cursor = m.end;
+    }
+    if (cursor < trimmed.length) {
+      segments.add({'text': trimmed.substring(cursor), 'quoted': false});
+    }
+
+    // Nếu không có ngoặc và toàn câu là họ tên tiếng Việt quen thuộc -> chuyển âm tên riêng
+    if (segments.length == 1 && segments.first['quoted'] == false) {
+      final onlyWords = trimmed
+          .replaceAll(RegExp(r'''[.,!?;:()"'“”‘’\[\]]'''), ' ')
+          .split(RegExp(r'\s+'))
+          .where((w) => w.isNotEmpty)
+          .toList();
+      if (_looksLikePersonName(onlyWords)) {
+        addPhoneticWords(trimmed);
+        final taiFull = taiOut.join(' ');
+        final romanFull = romanOut.join(' ');
+        final spellFull = breakdown.where((b) => b.spelling.isNotEmpty).map((b) => b.spelling).join(' • ');
+        return OfflineTranslationResult(
+          taiScript: taiFull,
+          transliteration: romanFull,
+          spellingGuide: spellFull,
+          vietnamese: trimmed,
+          breakdown: breakdown,
+        );
+      }
+    }
+
+    for (final seg in segments) {
+      final segText = (seg['text'] as String).trim();
+      if (segText.isEmpty) continue;
+      if (seg['quoted'] == true) {
+        addPhoneticWords(segText, seriesLabel: 'Tên riêng (trong ngoặc)');
+        continue;
+      }
+
+      final cleanedWords = segText
+          .replaceAll(RegExp(r'''[.,!?;:()"'“”‘’\[\]]'''), ' ')
+          .split(RegExp(r'\s+'))
+          .where((w) => w.isNotEmpty)
+          .toList();
+
+      int i = 0;
+      while (i < cleanedWords.length) {
       TaiDictEntry? bestMatch;
       int bestLen = 0;
 
@@ -367,6 +423,7 @@ class TaiTransliterator {
         ));
         i++;
       }
+    }
     }
 
     final taiFull = taiOut.join(' ');

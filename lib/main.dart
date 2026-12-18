@@ -185,6 +185,7 @@ class _HomeShellState extends State<HomeShell> {
             ),
             Expanded(
               child: TabBarView(
+                physics: const NeverScrollableScrollPhysics(),
                 children: [
                   DictionaryScreen(
                     settings: _settings,
