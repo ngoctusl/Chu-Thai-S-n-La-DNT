@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../app_version.dart';
 import '../models/app_models.dart';
 import '../services/ai_ocr_service.dart';
+import '../services/app_update_service.dart';
 import '../services/native_bridge_service.dart';
 import '../services/tai_speech_service.dart';
 import '../theme/app_theme.dart';
@@ -38,7 +39,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   String? _testResult;
   bool _checkingUpdate = false;
   String? _updateMsg;
-  String? _updateUrl;
+  bool _autoDownloadUpdate = true;
+  AppUpdateInfo? _foundUpdate;
   bool _imeEnabled = false;
   bool _busyFontPkg = false;
   Map<String, dynamic> _deviceInfo = {};
@@ -69,6 +71,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     _loadDeviceInfo();
     _refreshSystemFontStatus();
     _refreshAutoInstallPerms();
+    _loadAutoUpdatePref();
   }
 
   @override
@@ -547,29 +550,47 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     }
   }
 
-  Future<void> _checkGithubUpdate() async {
+  Future<void> _loadAutoUpdatePref() async {
+    final enabled = await AppUpdateService.isAutoDownloadEnabled();
+    if (mounted) setState(() => _autoDownloadUpdate = enabled);
+  }
+
+  Future<void> _toggleAutoDownloadUpdate(bool val) async {
+    setState(() => _autoDownloadUpdate = val);
+    await AppUpdateService.setAutoDownloadEnabled(val);
+  }
+
+  Future<void> _checkAppUpdate() async {
     setState(() {
       _checkingUpdate = true;
       _updateMsg = null;
-      _updateUrl = null;
+      _foundUpdate = null;
     });
     try {
-      final info = await AiOcrService.checkGithubUpdate(
-        repo: _githubRepoCtrl.text.trim(),
-        currentVersion: kAppVersion,
-      );
-      if (mounted) {
-        if (info['hasUpdate'] == true) {
-          setState(() {
-            _updateMsg = 'Có bản mới v${info['latest']} (hiện tại v$kAppVersion)!';
-            _updateUrl = info['url'].toString();
-          });
-        } else {
-          setState(() => _updateMsg = 'Bạn đang dùng bản mới nhất (v$kAppVersion).');
+      final info = await AppUpdateService.checkForUpdate(ignoreSkipped: true);
+      if (!mounted) return;
+      if (info != null) {
+        bool ready = await NativeBridgeService.hasDownloadedApk(
+          fileName: info.apkFileName,
+          expectedSize: info.apkSizeBytes,
+        );
+        if (!ready && _autoDownloadUpdate) {
+          setState(() => _updateMsg = 'Đang tự động tải bản mới v${info.version}...');
+          ready = await AppUpdateService.prepareAutoDownload(info);
         }
+        if (!mounted) return;
+        setState(() {
+          _foundUpdate = info;
+          _updateMsg = ready
+              ? 'Đã tải sẵn bản mới v${info.version} — bấm Cập nhật để cài đặt!'
+              : 'Có bản mới v${info.version} (hiện tại v$kAppVersion)!';
+        });
+        await AppUpdateService.showUpdateDialog(context, info, isDownloaded: ready);
+      } else {
+        setState(() => _updateMsg = 'Bạn đang dùng phiên bản mới nhất (v$kAppVersion).');
       }
-    } catch (e) {
-      if (mounted) setState(() => _updateMsg = e.toString().replaceFirst('Exception: ', ''));
+    } catch (_) {
+      if (mounted) setState(() => _updateMsg = 'Không kiểm tra được lúc này, vui lòng thử lại sau.');
     } finally {
       if (mounted) setState(() => _checkingUpdate = false);
     }
@@ -1268,42 +1289,43 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                     Icon(Icons.system_update_rounded, color: AppTheme.primaryIndigo),
                     SizedBox(width: 8),
                     Text(
-                      'Cập nhật phiên bản từ GitHub Releases',
+                      'Cập nhật phiên bản mới',
                       style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _githubRepoCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Repository GitHub (owner/repo)',
-                    hintText: 'VD: ten-github/Chu-Thai-Son-La-DNT',
+                const SizedBox(height: 6),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: _autoDownloadUpdate,
+                  onChanged: _toggleAutoDownloadUpdate,
+                  title: const Text(
+                    'Tự động tải xuống khi có bản mới nhất',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: const Text(
+                    'Tự tải sẵn gói cập nhật ở chế độ nền và nhắc bạn bấm nút Cập nhật để cài đặt.',
+                    style: TextStyle(fontSize: 12),
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 Row(
                   children: [
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: _checkingUpdate ? null : _checkGithubUpdate,
+                        onPressed: _checkingUpdate ? null : _checkAppUpdate,
                         icon: _checkingUpdate
                             ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
                             : const Icon(Icons.refresh_rounded, size: 17),
                         label: const Text('Kiểm tra bản mới'),
                       ),
                     ),
-                    if (_updateUrl != null) ...[
+                    if (_foundUpdate != null) ...[
                       const SizedBox(width: 8),
                       ElevatedButton.icon(
-                        onPressed: () {
-                          Clipboard.setData(ClipboardData(text: _updateUrl!));
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Đã sao chép link tải APK bản mới!')),
-                          );
-                        },
-                        icon: const Icon(Icons.copy, size: 16),
-                        label: const Text('Copy link APK'),
+                        onPressed: () => AppUpdateService.showUpdateDialog(context, _foundUpdate!),
+                        icon: const Icon(Icons.install_mobile_rounded, size: 16),
+                        label: const Text('Cập nhật'),
                       ),
                     ],
                   ],

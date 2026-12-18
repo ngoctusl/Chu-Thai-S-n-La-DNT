@@ -1,7 +1,7 @@
 name: chu_thai_son_la_dnt
 description: Chữ Thái Sơn La - DNT — Bộ font trích xuất trực tiếp từng ký tự từ tài liệu QĐ 1428/2013 Sơn La, hỗ trợ cài font toàn hệ thống (.mtz, zFont 3, Magisk), xuất ảnh PNG, quét OCR & đọc phát âm 100% ngoại tuyến không cần API Key, dịch 2 chiều Thái ↔ Việt và bàn phím hệ thống Android.
 publish_to: 'none'
-version: 2.0.17+82
+version: 2.0.20+85
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

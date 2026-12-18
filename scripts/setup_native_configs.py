@@ -70,6 +70,7 @@ def configure_android():
         '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
         '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />',
         '<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />',
+        '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />',
     ]
     for perm in permissions:
         if perm not in content:
@@ -170,6 +171,7 @@ def configure_android():
         """<?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <cache-path name="shared_fonts" path="fonts/" />
+    <cache-path name="apk_updates" path="updates/" />
     <external-path name="external_downloads" path="Download/" />
 </paths>
 """,
@@ -356,6 +358,8 @@ import android.content.ClipboardManager
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -370,11 +374,13 @@ class MainActivity : FlutterActivity() {{
     private var pendingVoiceResult: MethodChannel.Result? = null
     private var pendingVoiceLocale: String = "vi-VN"
     private var lastPartialVoiceText: String = ""
+    private var nativeChannel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
-            .setMethodCallHandler {{ call, result ->
+        val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+        nativeChannel = ch
+        ch.setMethodCallHandler {{ call, result ->
                 when (call.method) {{
                     "startVoiceRecognition" -> {{
                         val locale = call.argument<String>("locale") ?: "vi-VN"
@@ -721,9 +727,186 @@ class MainActivity : FlutterActivity() {{
                         }}
                         result.success(enabled)
                     }}
+                    "hasDownloadedApk" -> {{
+                        val fileName = call.argument<String>("fileName") ?: "update.apk"
+                        val expectedSize = (call.argument<Number>("expectedSize"))?.toLong() ?: 0L
+                        result.success(hasDownloadedApk(fileName, expectedSize))
+                    }}
+                    "downloadApkOnly" -> {{
+                        val urlStr = call.argument<String>("url") ?: ""
+                        val fileName = call.argument<String>("fileName") ?: "update.apk"
+                        if (urlStr.isBlank()) {{
+                            result.error("UPDATE_URL", "Thiếu thông tin gói cập nhật", null)
+                        }} else {{
+                            downloadApkInternal(urlStr, fileName, installAfter = false, result = result)
+                        }}
+                    }}
+                    "installDownloadedApk" -> {{
+                        val fileName = call.argument<String>("fileName") ?: "update.apk"
+                        val safeName = if (fileName.endsWith(".apk", ignoreCase = true)) fileName else "$fileName.apk"
+                        val apkFile = File(File(cacheDir, "updates"), safeName)
+                        if (!apkFile.exists() || apkFile.length() <= 0L) {{
+                            result.error("APK_MISSING", "Gói cập nhật chưa có sẵn, vui lòng tải lại.", null)
+                        }} else {{
+                            try {{
+                                result.success(installApkFile(apkFile))
+                            }} catch (e: Exception) {{
+                                result.error("INSTALL_ERR", e.message ?: "Không thể mở trình cài đặt", null)
+                            }}
+                        }}
+                    }}
+                    "downloadAndInstallApk" -> {{
+                        val urlStr = call.argument<String>("url") ?: ""
+                        val fileName = call.argument<String>("fileName") ?: "update.apk"
+                        if (urlStr.isBlank()) {{
+                            result.error("UPDATE_URL", "Thiếu thông tin gói cập nhật", null)
+                        }} else {{
+                            downloadApkInternal(urlStr, fileName, installAfter = true, result = result)
+                        }}
+                    }}
                     else -> result.notImplemented()
                 }}
             }}
+    }}
+
+    private fun hasDownloadedApk(fileName: String, expectedSize: Long): Boolean {{
+        val safeName = if (fileName.endsWith(".apk", ignoreCase = true)) fileName else "$fileName.apk"
+        val apkFile = File(File(cacheDir, "updates"), safeName)
+        if (!apkFile.exists()) return false
+        val len = apkFile.length()
+        if (len <= 0L) return false
+        return expectedSize <= 0L || len == expectedSize
+    }}
+
+    private fun downloadApkInternal(
+        urlStr: String,
+        fileName: String,
+        installAfter: Boolean,
+        result: MethodChannel.Result
+    ) {{
+        Thread {{
+            var conn: HttpURLConnection? = null
+            try {{
+                val updatesDir = File(cacheDir, "updates").apply {{ if (!exists()) mkdirs() }}
+                val safeName = if (fileName.endsWith(".apk", ignoreCase = true)) fileName else "$fileName.apk"
+                val outFile = File(updatesDir, safeName)
+                val partFile = File(updatesDir, "$safeName.part")
+
+                var currentUrl = urlStr
+                var hops = 0
+                while (hops < 6) {{
+                    val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {{
+                        instanceFollowRedirects = true
+                        connectTimeout = 15000
+                        readTimeout = 30000
+                        requestMethod = "GET"
+                        setRequestProperty("User-Agent", "ChuThaiSonLaDNT-Updater")
+                    }}
+                    val code = c.responseCode
+                    if (code in 300..308) {{
+                        val loc = c.getHeaderField("Location")
+                        c.disconnect()
+                        if (loc.isNullOrBlank()) throw Exception("Không thể kết nối máy chủ cập nhật")
+                        currentUrl = URL(URL(currentUrl), loc).toString()
+                        hops++
+                        continue
+                    }}
+                    if (code != HttpURLConnection.HTTP_OK) {{
+                        c.disconnect()
+                        throw Exception("Máy chủ chưa sẵn sàng (mã $code)")
+                    }}
+                    conn = c
+                    break
+                }}
+                val activeConn = conn ?: throw Exception("Không thể tải gói cập nhật")
+                val totalBytes = activeConn.contentLengthLong
+
+                // Nếu file hoàn chỉnh đã tồn tại đúng dung lượng thì dùng lại ngay
+                if (outFile.exists() && totalBytes > 0L && outFile.length() == totalBytes) {{
+                    activeConn.disconnect()
+                }} else {{
+                    updatesDir.listFiles()?.forEach {{ f ->
+                        if (f.name != safeName && f.name != "$safeName.part") {{
+                            runCatching {{ f.delete() }}
+                        }}
+                    }}
+                    runCatching {{ partFile.delete() }}
+                    activeConn.inputStream.use {{ input ->
+                        FileOutputStream(partFile).use {{ output ->
+                            val buf = ByteArray(8192)
+                            var received = 0L
+                            var lastPct = -1
+                            while (true) {{
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                output.write(buf, 0, n)
+                                received += n
+                                val pct = if (totalBytes > 0L) ((received * 100L) / totalBytes).toInt().coerceIn(0, 100) else 0
+                                if (pct != lastPct) {{
+                                    lastPct = pct
+                                    val snapRec = received
+                                    runOnUiThread {{
+                                        nativeChannel?.invokeMethod(
+                                            "onApkDownloadProgress",
+                                            mapOf("percent" to pct, "received" to snapRec, "total" to totalBytes)
+                                        )
+                                    }}
+                                }}
+                            }}
+                        }}
+                    }}
+                    activeConn.disconnect()
+                    if (outFile.exists()) runCatching {{ outFile.delete() }}
+                    if (!partFile.renameTo(outFile)) {{
+                        partFile.copyTo(outFile, overwrite = true)
+                        runCatching {{ partFile.delete() }}
+                    }}
+                }}
+
+                runOnUiThread {{
+                    if (installAfter) {{
+                        try {{
+                            val msg = installApkFile(outFile)
+                            result.success(msg)
+                        }} catch (e: Exception) {{
+                            result.error("INSTALL_ERR", e.message ?: "Không thể mở trình cài đặt", null)
+                        }}
+                    }} else {{
+                        result.success(safeName)
+                    }}
+                }}
+            }} catch (e: Exception) {{
+                try {{ conn?.disconnect() }} catch (_: Exception) {{}}
+                runOnUiThread {{
+                    result.error("UPDATE_ERR", "Tải bản cập nhật thất bại, vui lòng kiểm tra mạng và thử lại.", null)
+                }}
+            }}
+        }}.start()
+    }}
+
+    private fun installApkFile(apkFile: File): String {{
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {{
+            val permIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:$packageName")
+            ).apply {{
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }}
+            startActivity(permIntent)
+            return "Vui lòng bật quyền 'Cho phép cài đặt ứng dụng không xác định' rồi bấm Cập nhật ngay một lần nữa."
+        }}
+        val apkUri = FileProvider.getUriForFile(
+            this,
+            "${{applicationContext.packageName}}.fileprovider",
+            apkFile
+        )
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {{
+            setDataAndType(apkUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }}
+        startActivity(installIntent)
+        return "Đã tải xong — vui lòng xác nhận Cài đặt trên màn hình."
     }}
 
     private fun isPackageInstalled(pkgName: String): Boolean {{
@@ -845,7 +1028,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode = 82")
+            appendLine("versionCode = 85")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -4264,7 +4447,7 @@ object OfflineTaiOcrEngine {{
                     }}
                 }}
                 val lineSpanW = max(1, lineInkX1 - lineInkX0 + 1)
-                val numLeadRe = Regex("^\\d{{1,3}}[.):]?$")
+                val numLeadRe = Regex("^\\\\d{{1,3}}[.):]?$")
                 val leadNumWord = mlWords.filter {{ mw ->
                     val b = mw.box
                     b.centerY() >= ly0 - lineLh * 0.25f &&
@@ -4278,8 +4461,8 @@ object OfflineTaiOcrEngine {{
 
                 val (rawOnnxTxt, lineConf) = runOnnxLine(bw, w, h, ly0, ly1, cropMinX)
                 val cleanedOnnxTxt = rawOnnxTxt
-                    .replace(Regex("[.·•_\\-]{{3,}}"), " ")
-                    .replace(Regex("\\s+"), " ")
+                    .replace(Regex("[.·•_\\\\-]{{3,}}"), " ")
+                    .replace(Regex("\\\\s+"), " ")
                     .trim()
                 val lineTxt = (leadNumPrefix + cleanedOnnxTxt).trim()
                 val baseCharCnt = cleanedOnnxTxt.count {{ ch ->

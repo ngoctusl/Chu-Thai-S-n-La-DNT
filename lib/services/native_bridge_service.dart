@@ -423,4 +423,88 @@ class NativeBridgeService {
       throw Exception(e.message ?? 'Không thể nạp model ONNX');
     }
   }
+
+  static void Function(int percent, int received, int total)? _apkProgressListener;
+
+  /// Đăng ký lắng nghe tiến độ tải file APK cập nhật từ Android native
+  static void setApkDownloadProgressListener(
+    void Function(int percent, int received, int total)? listener,
+  ) {
+    _apkProgressListener = listener;
+    if (listener == null) {
+      _channel.setMethodCallHandler(null);
+      return;
+    }
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onApkDownloadProgress' && call.arguments is Map) {
+        final args = Map<String, dynamic>.from(call.arguments as Map);
+        final pct = (args['percent'] is num) ? (args['percent'] as num).toInt() : 0;
+        final rec = (args['received'] is num) ? (args['received'] as num).toInt() : 0;
+        final tot = (args['total'] is num) ? (args['total'] as num).toInt() : 0;
+        _apkProgressListener?.call(pct, rec, tot);
+      }
+    });
+  }
+
+  /// Tải trực tiếp file APK cập nhật và mở trình cài đặt Android (không hiện đường dẫn)
+  static Future<String> downloadAndInstallApk({
+    required String url,
+    required String fileName,
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<String>('downloadAndInstallApk', {
+        'url': url,
+        'fileName': fileName,
+      });
+      return res ?? 'Đã mở trình cài đặt bản cập nhật';
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'Không thể tải hoặc cài đặt bản cập nhật');
+    }
+  }
+
+  /// Kiểm tra gói APK đã được tải sẵn trong bộ nhớ đệm hay chưa
+  static Future<bool> hasDownloadedApk({
+    required String fileName,
+    int expectedSize = 0,
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<bool>('hasDownloadedApk', {
+        'fileName': fileName,
+        'expectedSize': expectedSize,
+      });
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Tải sẵn file APK cập nhật ở chế độ nền (không mở trình cài đặt ngay)
+  static Future<String> downloadApkOnly({
+    required String url,
+    required String fileName,
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<String>('downloadApkOnly', {
+        'url': url,
+        'fileName': fileName,
+      });
+      return res ?? fileName;
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'Không thể tải sẵn gói cập nhật');
+    }
+  }
+
+  /// Mở trình cài đặt Android cho gói APK đã tải sẵn
+  static Future<String> installDownloadedApk({
+    required String fileName,
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<String>('installDownloadedApk', {
+        'fileName': fileName,
+      });
+      return res ?? 'Đã mở trình cài đặt bản cập nhật';
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'Không thể mở trình cài đặt');
+    }
+  }
 }
