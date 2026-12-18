@@ -845,7 +845,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La QD 1428 - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode=74")
+            appendLine("versionCode=75")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La QD 1428/2013 + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -2216,13 +2216,18 @@ object OfflineTaiOcrEngine {{
         for (i in 0 until n) {{
             val p = pixels[i]
             val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
             val b = p and 0xFF
             val lum = gray[i]
-            if (lum > 132f && (b - r) > 14) {{
+            val isPaleBlueGrid = lum > 165f && (paperBg - lum) < 34f && (b - r) > 12
+            if (isPaleBlueGrid) {{
                 inv[i] = 0f
             }} else {{
+                // Tăng tương phản chữ mực đỏ trên slide/máy chiếu để không bị mờ khi nhị phân hóa
+                val isRedInk = (r - g) > 28 && (r - b) > 25
+                val effLum = if (isRedInk) min(lum, (g + b) * 0.5f) else lum
                 val safeBg = max(bg[i], safeBgFloor)
-                val norm = ((lum / safeBg) * 255f).coerceIn(0f, 255f)
+                val norm = ((effLum / safeBg) * 255f).coerceIn(0f, 255f)
                 inv[i] = 255f - norm
             }}
         }}
