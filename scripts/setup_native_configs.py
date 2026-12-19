@@ -1141,7 +1141,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La chữ Thái Sơn La - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode = 95")
+            appendLine("versionCode = 96")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La chữ Thái Sơn La + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -6227,6 +6227,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.graphics.Typeface
@@ -6236,14 +6237,16 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
-import android.text.TextUtils
 import android.util.Size
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
@@ -6263,6 +6266,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 class LiveCameraOcrActivity : Activity() {
 
@@ -6280,7 +6284,9 @@ class LiveCameraOcrActivity : Activity() {
         val taiText: String,
         val roman: String,
         val viet: String,
-        val isViet: Boolean
+        val isViet: Boolean,
+        val bgColor: Int,
+        val isLightBg: Boolean
     )
 
     private val reqCameraPerm = 9101
@@ -6292,11 +6298,12 @@ class LiveCameraOcrActivity : Activity() {
     private lateinit var frozenImageView: ImageView
     private lateinit var overlayView: LiveOverlayView
     private lateinit var statusPill: TextView
-    private lateinit var subtitleBox: TextView
     private lateinit var btnMode: TextView
     private lateinit var btnFlash: TextView
     private lateinit var btnPause: TextView
     private lateinit var btnCapture: TextView
+    private lateinit var zoomBadge: TextView
+    private val zoomPresetButtons = ArrayList<Pair<Float, TextView>>()
 
     private var cameraThread: HandlerThread? = null
     private var cameraHandler: Handler? = null
@@ -6307,6 +6314,13 @@ class LiveCameraOcrActivity : Activity() {
     private var cameraId: String? = null
     private var hasFlash = false
     private var flashOn = false
+
+    private var sensorActiveRect: Rect? = null
+    private var minZoom: Float = 1.0f
+    private var maxZoom: Float = 4.0f
+    private var currentZoom: Float = 1.0f
+    private lateinit var scaleDetector: ScaleGestureDetector
+    private var isScalingGesture = false
 
     @Volatile private var isPaused = false
     @Volatile private var isDestroyedFlag = false
@@ -6319,19 +6333,36 @@ class LiveCameraOcrActivity : Activity() {
             if (!isPaused) {
                 triggerOcrPass(forceSnapshot = false)
             }
-            mainHandler.postDelayed(this, 1050L)
+            mainHandler.postDelayed(this, 1000L)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        scaleDetector = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                isScalingGesture = true
+                return true
+            }
+
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                if (!isPaused) {
+                    val target = (currentZoom * detector.scaleFactor).coerceIn(minZoom, maxZoom)
+                    applyCameraZoom(target)
+                }
+                return true
+            }
+        })
         buildUi()
         ocrExecutor.execute { LiveTaiTranslator.ensureLoaded(assets) }
     }
 
     private fun dp(v: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+    private fun dpF(v: Float): Float =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
 
     private fun pillBg(fillColor: Int, strokeColor: Int = Color.TRANSPARENT, radiusDp: Int = 22): GradientDrawable {
         return GradientDrawable().apply {
@@ -6344,18 +6375,19 @@ class LiveCameraOcrActivity : Activity() {
         }
     }
 
-    private fun makeTopButton(text: String, bgColor: Int = Color.parseColor("#AA0F172A")): TextView {
+    private fun makeTopButton(text: String, bgColor: Int = Color.parseColor("#B30F172A")): TextView {
         return TextView(this).apply {
             this.text = text
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            background = pillBg(bgColor, Color.parseColor("#55FFFFFF"), 20)
+            setPadding(dp(13), dp(7), dp(13), dp(7))
+            background = pillBg(bgColor, Color.parseColor("#44FFFFFF"), 20)
         }
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     private fun buildUi() {
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -6380,10 +6412,20 @@ class LiveCameraOcrActivity : Activity() {
                 override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
                 override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
             }
-            setOnClickListener {
-                if (!isPaused) {
-                    triggerOcrPass(forceSnapshot = false)
+            setOnTouchListener { _, event ->
+                scaleDetector.onTouchEvent(event)
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        isScalingGesture = false
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (!isScalingGesture && !isPaused) {
+                            triggerOcrPass(forceSnapshot = false)
+                        }
+                        isScalingGesture = false
+                    }
                 }
+                true
             }
         }
         root.addView(textureView)
@@ -6407,10 +6449,10 @@ class LiveCameraOcrActivity : Activity() {
         }
         root.addView(overlayView)
 
-        // Top HUD bar
+        // Top HUD bar (compact, non-intrusive)
         val topContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(34), dp(12), dp(10))
+            setPadding(dp(12), dp(34), dp(12), dp(8))
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -6449,7 +6491,6 @@ class LiveCameraOcrActivity : Activity() {
                 }
                 text = "Hiện: ${displayMode.label}"
                 overlayView.setMode(displayMode)
-                updateSubtitleFromLines(overlayView.currentLines())
             }
         }
         topRow.addView(btnMode)
@@ -6459,35 +6500,35 @@ class LiveCameraOcrActivity : Activity() {
         }
         topRow.addView(gapTop)
 
-        btnFlash = makeTopButton("⚡ Đèn", Color.parseColor("#AA0F172A")).apply {
+        btnFlash = makeTopButton("⚡ Đèn", Color.parseColor("#B30F172A")).apply {
             setOnClickListener { toggleFlash() }
         }
         topRow.addView(btnFlash)
         topContainer.addView(topRow)
 
         statusPill = TextView(this).apply {
-            text = "Đang quét trực tiếp chữ Thái Sơn La (Ngoại tuyến 100%)..."
-            setTextColor(Color.parseColor("#E2E8F0"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            text = "Đưa camera vào chữ Thái • Chụm 2 ngón để zoom"
+            setTextColor(Color.parseColor("#F1F5F9"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             gravity = Gravity.CENTER
-            setPadding(dp(12), dp(5), dp(12), dp(5))
-            background = pillBg(Color.parseColor("#990F172A"), Color.parseColor("#3338BDF8"), 16)
+            setPadding(dp(11), dp(4), dp(11), dp(4))
+            background = pillBg(Color.parseColor("#880F172A"), Color.parseColor("#33FFFFFF"), 14)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
-                topMargin = dp(8)
+                topMargin = dp(6)
             }
         }
         topContainer.addView(statusPill)
         root.addView(topContainer)
 
-        // Bottom HUD: Subtitle box + Pause / Capture controls
+        // Bottom HUD: compact Zoom bar + Pause / Capture controls (NO blocking subtitle box!)
         val bottomContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(10), dp(14), dp(26))
-            setBackgroundColor(Color.parseColor("#B80A1220"))
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(14), dp(8), dp(14), dp(26))
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -6495,22 +6536,80 @@ class LiveCameraOcrActivity : Activity() {
             )
         }
 
-        subtitleBox = TextView(this).apply {
-            text = "Hướng camera vào dòng chữ Thái • Bấm Tạm dừng để đọc chậm hoặc Chụp để đưa về app"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            maxLines = 4
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = pillBg(Color.parseColor("#CC111827"), Color.parseColor("#4438BDF8"), 12)
+        // Compact Zoom control pill
+        val zoomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+            background = pillBg(Color.parseColor("#AA0F172A"), Color.parseColor("#44FFFFFF"), 20)
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = dp(12)
+                bottomMargin = dp(10)
             }
         }
-        bottomContainer.addView(subtitleBox)
+
+        val btnZoomOut = TextView(this).apply {
+            text = "−"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(2), dp(10), dp(2))
+            setOnClickListener {
+                if (!isPaused) applyCameraZoom((currentZoom - 0.5f).coerceIn(minZoom, maxZoom))
+            }
+        }
+        zoomBar.addView(btnZoomOut)
+
+        zoomPresetButtons.clear()
+        for (preset in listOf(1.0f, 2.0f, 3.0f)) {
+            val tv = TextView(this).apply {
+                text = "${preset.toInt()}x"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    marginStart = dp(2)
+                    marginEnd = dp(2)
+                }
+                setOnClickListener {
+                    if (!isPaused) applyCameraZoom(preset.coerceIn(minZoom, maxZoom))
+                }
+            }
+            zoomPresetButtons.add(Pair(preset, tv))
+            zoomBar.addView(tv)
+        }
+
+        val btnZoomIn = TextView(this).apply {
+            text = "+"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(2), dp(10), dp(2))
+            setOnClickListener {
+                if (!isPaused) applyCameraZoom((currentZoom + 0.5f).coerceIn(minZoom, maxZoom))
+            }
+        }
+        zoomBar.addView(btnZoomIn)
+
+        zoomBadge = TextView(this).apply {
+            text = "1.0x"
+            setTextColor(Color.parseColor("#FDE68A"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(6), dp(2), dp(8), dp(2))
+        }
+        zoomBar.addView(zoomBadge)
+        bottomContainer.addView(zoomBar)
+        updateZoomUi()
 
         val controlsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -6527,8 +6626,8 @@ class LiveCameraOcrActivity : Activity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding(dp(18), dp(13), dp(18), dp(13))
-            background = pillBg(Color.parseColor("#E6334155"), Color.parseColor("#77CBD5E1"), 26)
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+            background = pillBg(Color.parseColor("#E61E293B"), Color.parseColor("#88CBD5E1"), 26)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(10)
             }
@@ -6539,10 +6638,10 @@ class LiveCameraOcrActivity : Activity() {
         btnCapture = TextView(this).apply {
             text = "📷  Chụp vào app"
             setTextColor(Color.parseColor("#0B1726"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding(dp(18), dp(13), dp(18), dp(13))
+            setPadding(dp(18), dp(12), dp(18), dp(12))
             background = pillBg(Color.parseColor("#F8FAFC"), Color.parseColor("#FF38BDF8"), 26)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f)
             setOnClickListener { captureAndReturnToApp() }
@@ -6553,6 +6652,40 @@ class LiveCameraOcrActivity : Activity() {
         root.addView(bottomContainer)
 
         setContentView(root)
+    }
+
+    private fun updateZoomUi() {
+        zoomBadge.text = String.format("%.1fx", currentZoom)
+        for ((preset, tv) in zoomPresetButtons) {
+            val active = abs(currentZoom - preset) < 0.25f
+            tv.background = if (active) {
+                pillBg(Color.parseColor("#EE38BDF8"), Color.TRANSPARENT, 14)
+            } else {
+                null
+            }
+            tv.setTextColor(if (active) Color.parseColor("#0B1726") else Color.WHITE)
+        }
+    }
+
+    private fun applyCameraZoom(targetZoom: Float) {
+        val clamped = targetZoom.coerceIn(minZoom, maxZoom)
+        currentZoom = clamped
+        mainHandler.post { updateZoomUi() }
+        try {
+            val builder = previewRequestBuilder ?: return
+            val session = captureSession ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, clamped)
+            } else {
+                val active = sensorActiveRect ?: return
+                val cropW = (active.width() / clamped).roundToInt().coerceAtLeast(1)
+                val cropH = (active.height() / clamped).roundToInt().coerceAtLeast(1)
+                val left = ((active.width() - cropW) / 2).coerceAtLeast(0)
+                val top = ((active.height() - cropH) / 2).coerceAtLeast(0)
+                builder.set(CaptureRequest.SCALER_CROP_REGION, Rect(left, top, left + cropW, top + cropH))
+            }
+            session.setRepeatingRequest(builder.build(), null, cameraHandler)
+        } catch (_: Exception) {}
     }
 
     private fun togglePause() {
@@ -6568,7 +6701,7 @@ class LiveCameraOcrActivity : Activity() {
             }
             btnPause.text = "▶  Tiếp tục"
             btnPause.background = pillBg(Color.parseColor("#E60E7C66"), Color.parseColor("#88A7F3D0"), 26)
-            statusPill.text = "Đã dừng hình — Bấm Tiếp tục để quét lại hoặc Chụp vào app"
+            statusPill.text = "Đã dừng hình — Bấm Tiếp tục hoặc Chụp vào app"
         } else {
             isPaused = false
             frozenImageView.setImageBitmap(null)
@@ -6576,8 +6709,8 @@ class LiveCameraOcrActivity : Activity() {
             frozenBitmap?.recycle()
             frozenBitmap = null
             btnPause.text = "⏸  Tạm dừng"
-            btnPause.background = pillBg(Color.parseColor("#E6334155"), Color.parseColor("#77CBD5E1"), 26)
-            statusPill.text = "Đang quét trực tiếp chữ Thái Sơn La (Ngoại tuyến 100%)..."
+            btnPause.background = pillBg(Color.parseColor("#E61E293B"), Color.parseColor("#88CBD5E1"), 26)
+            statusPill.text = "Đưa camera vào chữ Thái • Chụm 2 ngón để zoom"
             triggerOcrPass(forceSnapshot = false)
         }
     }
@@ -6621,8 +6754,8 @@ class LiveCameraOcrActivity : Activity() {
         flashOn = !flashOn
         btnFlash.text = if (flashOn) "⚡ Bật" else "⚡ Đèn"
         btnFlash.background = pillBg(
-            if (flashOn) Color.parseColor("#DDD97706") else Color.parseColor("#AA0F172A"),
-            Color.parseColor("#55FFFFFF"),
+            if (flashOn) Color.parseColor("#DDD97706") else Color.parseColor("#B30F172A"),
+            Color.parseColor("#44FFFFFF"),
             20
         )
         try {
@@ -6634,6 +6767,48 @@ class LiveCameraOcrActivity : Activity() {
             )
             session.setRepeatingRequest(builder.build(), null, cameraHandler)
         } catch (_: Exception) {}
+    }
+
+    private fun samplePaperColor(bmp: Bitmap, x0: Float, y0: Float, x1: Float, y1: Float): Pair<Int, Boolean> {
+        val w = bmp.width
+        val h = bmp.height
+        if (w <= 4 || h <= 4) return Pair(Color.argb(242, 245, 244, 240), true)
+
+        val px0 = (x0 * w).toInt().coerceIn(0, w - 1)
+        val px1 = (x1 * w).toInt().coerceIn(px0, w - 1)
+        val pyTop = ((y0 * h).toInt() - 2).coerceIn(0, h - 1)
+        val pyBot = ((y1 * h).toInt() + 2).coerceIn(0, h - 1)
+
+        val samples = ArrayList<Int>(24)
+        val steps = 8
+        for (i in 0..steps) {
+            val sx = px0 + ((px1 - px0) * i) / max(1, steps)
+            samples.add(bmp.getPixel(sx.coerceIn(0, w - 1), pyTop))
+            samples.add(bmp.getPixel(sx.coerceIn(0, w - 1), pyBot))
+        }
+        if (samples.isEmpty()) return Pair(Color.argb(242, 245, 244, 240), true)
+
+        // Pick top-half brightest pixels to avoid ink strokes and capture true paper/surface background
+        samples.sortBy { c ->
+            (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114)
+        }
+        val start = samples.size / 2
+        var rSum = 0
+        var gSum = 0
+        var bSum = 0
+        var cnt = 0
+        for (i in start until samples.size) {
+            val c = samples[i]
+            rSum += Color.red(c)
+            gSum += Color.green(c)
+            bSum += Color.blue(c)
+            cnt++
+        }
+        val r = (rSum / max(1, cnt)).coerceIn(0, 255)
+        val g = (gSum / max(1, cnt)).coerceIn(0, 255)
+        val b = (bSum / max(1, cnt)).coerceIn(0, 255)
+        val lum = (r * 299 + g * 587 + b * 114) / 1000
+        return Pair(Color.argb(242, r, g, b), lum >= 120)
     }
 
     private fun triggerOcrPass(forceSnapshot: Boolean, explicitBitmap: Bitmap? = null) {
@@ -6648,12 +6823,13 @@ class LiveCameraOcrActivity : Activity() {
         }
         val shouldRecycleSrc = (explicitBitmap == null)
         ocrExecutor.execute {
+            var workBmp: Bitmap? = null
             try {
                 LiveTaiTranslator.ensureLoaded(assets)
                 val maxSide = if (forceSnapshot) 1400 else 1080
                 val sw = srcBmp.width
                 val sh = srcBmp.height
-                val workBmp = if (sw > maxSide || sh > maxSide) {
+                workBmp = if (sw > maxSide || sh > maxSide) {
                     val sc = min(maxSide.toFloat() / sw, maxSide.toFloat() / sh)
                     Bitmap.createScaledBitmap(srcBmp, max(1, (sw * sc).toInt()), max(1, (sh * sc).toInt()), true)
                 } else {
@@ -6662,8 +6838,6 @@ class LiveCameraOcrActivity : Activity() {
                 val baos = ByteArrayOutputStream()
                 workBmp.compress(Bitmap.CompressFormat.JPEG, 86, baos)
                 val bytes = baos.toByteArray()
-                if (workBmp !== srcBmp) workBmp.recycle()
-                if (shouldRecycleSrc) srcBmp.recycle()
 
                 val res = OfflineTaiOcrEngine.recognize(assets, bytes, filesDir)
                 @Suppress("UNCHECKED_CAST")
@@ -6672,22 +6846,25 @@ class LiveCameraOcrActivity : Activity() {
                 for (box in rawBoxes) {
                     val txt = (box["text"] as? String)?.trim() ?: continue
                     if (txt.isEmpty()) continue
-                    val x0 = (box["x0"] as? Number)?.toFloat() ?: 0f
-                    val y0 = (box["y0"] as? Number)?.toFloat() ?: 0f
-                    val x1 = (box["x1"] as? Number)?.toFloat() ?: 1f
-                    val y1 = (box["y1"] as? Number)?.toFloat() ?: 1f
+                    val x0 = ((box["x0"] as? Number)?.toFloat() ?: 0f).coerceIn(0f, 1f)
+                    val y0 = ((box["y0"] as? Number)?.toFloat() ?: 0f).coerceIn(0f, 1f)
+                    val x1 = ((box["x1"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
+                    val y1 = ((box["y1"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
                     val isViet = (box["isViet"] as? Boolean) == true
                     val tr = if (isViet) Pair(txt, txt) else LiveTaiTranslator.translateLine(txt)
+                    val (bgCol, isLight) = samplePaperColor(workBmp, x0, y0, x1, y1)
                     parsed.add(
                         OverlayLine(
-                            x0 = x0.coerceIn(0f, 1f),
-                            y0 = y0.coerceIn(0f, 1f),
-                            x1 = x1.coerceIn(0f, 1f),
-                            y1 = y1.coerceIn(0f, 1f),
+                            x0 = x0,
+                            y0 = y0,
+                            x1 = x1,
+                            y1 = y1,
                             taiText = txt,
                             roman = tr.first,
                             viet = tr.second,
-                            isViet = isViet
+                            isViet = isViet,
+                            bgColor = bgCol,
+                            isLightBg = isLight
                         )
                     )
                 }
@@ -6695,44 +6872,25 @@ class LiveCameraOcrActivity : Activity() {
                     if (isDestroyedFlag) return@post
                     if (!forceSnapshot && isPaused) return@post
                     overlayView.setLines(parsed)
-                    updateSubtitleFromLines(parsed)
                     if (!isPaused) {
                         statusPill.text = if (parsed.isNotEmpty()) {
-                            "Đã nhận ${parsed.size} dòng • Chạm màn hình để quét ngay"
+                            "Đã dịch ${parsed.size} dòng • Chụm 2 ngón để zoom"
                         } else {
-                            "Đưa dòng chữ Thái vào khung hình..."
+                            "Đưa camera vào chữ Thái • Chụm 2 ngón để zoom"
                         }
                     }
                 }
             } catch (_: Exception) {
+            } finally {
+                if (workBmp != null && workBmp !== srcBmp && !workBmp.isRecycled) {
+                    try { workBmp.recycle() } catch (_: Exception) {}
+                }
                 if (shouldRecycleSrc && !srcBmp.isRecycled) {
                     try { srcBmp.recycle() } catch (_: Exception) {}
                 }
-            } finally {
                 isProcessing.set(false)
             }
         }
-    }
-
-    private fun updateSubtitleFromLines(lines: List<OverlayLine>) {
-        if (lines.isEmpty()) {
-            subtitleBox.text = "Hướng camera vào dòng chữ Thái • Bấm Tạm dừng để đọc chậm hoặc Chụp để đưa về app"
-            return
-        }
-        val sb = StringBuilder()
-        val take = lines.take(3)
-        for ((idx, ln) in take.withIndex()) {
-            if (idx > 0) sb.append("\n")
-            when (displayMode) {
-                DisplayMode.BOTH -> {
-                    if (ln.isViet) sb.append(ln.taiText)
-                    else sb.append("${ln.viet}  (${ln.roman})")
-                }
-                DisplayMode.VIET_ONLY -> sb.append(if (ln.isViet) ln.taiText else ln.viet)
-                DisplayMode.ROMAN_ONLY -> sb.append(if (ln.isViet) ln.taiText else ln.roman)
-            }
-        }
-        subtitleBox.text = sb.toString()
     }
 
     override fun onResume() {
@@ -6742,7 +6900,7 @@ class LiveCameraOcrActivity : Activity() {
             openCameraIfPermitted(textureView.width, textureView.height)
         }
         mainHandler.removeCallbacks(scanLoopRunnable)
-        mainHandler.postDelayed(scanLoopRunnable, 900L)
+        mainHandler.postDelayed(scanLoopRunnable, 850L)
     }
 
     override fun onPause() {
@@ -6810,6 +6968,16 @@ class LiveCameraOcrActivity : Activity() {
                 if (facing == CameraCharacteristics.LENS_FACING_BACK) {
                     chosenId = id
                     hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                    sensorActiveRect = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+                    val digitalMax = chars.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 1.0f
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        val range = chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+                        minZoom = max(1.0f, range?.lower ?: 1.0f)
+                        maxZoom = min(6.0f, max(digitalMax, range?.upper ?: digitalMax)).coerceAtLeast(1.0f)
+                    } else {
+                        minZoom = 1.0f
+                        maxZoom = min(6.0f, digitalMax).coerceAtLeast(1.0f)
+                    }
                     val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
                     val choices = map?.getOutputSizes(SurfaceTexture::class.java) ?: emptyArray()
                     previewSize = chooseOptimalSize(choices, viewW, viewH)
@@ -6877,6 +7045,19 @@ class LiveCameraOcrActivity : Activity() {
             if (flashOn && hasFlash) {
                 builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
             }
+            if (currentZoom > 1.01f) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, currentZoom)
+                } else {
+                    sensorActiveRect?.let { active ->
+                        val cropW = (active.width() / currentZoom).roundToInt().coerceAtLeast(1)
+                        val cropH = (active.height() / currentZoom).roundToInt().coerceAtLeast(1)
+                        val left = ((active.width() - cropW) / 2).coerceAtLeast(0)
+                        val top = ((active.height() - cropH) / 2).coerceAtLeast(0)
+                        builder.set(CaptureRequest.SCALER_CROP_REGION, Rect(left, top, left + cropW, top + cropH))
+                    }
+                }
+            }
             previewRequestBuilder = builder
             @Suppress("DEPRECATION")
             device.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
@@ -6899,39 +7080,29 @@ class LiveCameraOcrActivity : Activity() {
         cameraDevice = null
     }
 
+    /**
+     * Google Translate AR style overlay:
+     * Paints a paper-matched backdrop right over each original line's exact bounding box
+     * and fits translated/transliterated text directly inside the line height & width.
+     */
     private inner class LiveOverlayView(ctx: Context) : View(ctx) {
         private var lines: List<OverlayLine> = emptyList()
         private var mode: DisplayMode = DisplayMode.BOTH
 
-        private val boxFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#D60F172A")
+        private val paperPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
         }
-        private val boxStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#CC38BDF8")
-            style = Paint.Style.STROKE
-            strokeWidth = dp(1).toFloat()
-        }
-        private val vietStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#AA34D399")
-            style = Paint.Style.STROKE
-            strokeWidth = dp(1).toFloat()
-        }
         private val primaryTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
         private val secondaryTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FDE68A")
-            typeface = Typeface.DEFAULT
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         }
 
         fun setLines(newLines: List<OverlayLine>) {
             lines = newLines
             invalidate()
         }
-
-        fun currentLines(): List<OverlayLine> = lines
 
         fun setMode(newMode: DisplayMode) {
             mode = newMode
@@ -6943,55 +7114,97 @@ class LiveCameraOcrActivity : Activity() {
             if (lines.isEmpty() || width <= 0 || height <= 0) return
             val w = width.toFloat()
             val h = height.toFloat()
-            val padX = dp(8).toFloat()
-            val padY = dp(5).toFloat()
-            val corner = dp(8).toFloat()
-            var lastBottom = dp(96).toFloat()
-            val maxBottom = h - dp(155).toFloat()
+            val corner = dpF(3f)
+            val padX = dpF(3f)
+            val padY = dpF(1.5f)
+            val minY = dpF(88f)
+            val maxY = h - dpF(126f)
 
             for (ln in lines) {
+                // Skip Vietnamese lines so original Vietnamese text remains untouched & crisp
+                if (ln.isViet) continue
+
+                val rawTop = ln.y0 * h
+                val rawBot = ln.y1 * h
+                if (rawBot < minY || rawTop > maxY) continue
+
                 val mainStr = when (mode) {
-                    DisplayMode.BOTH -> if (ln.isViet) ln.taiText else ln.viet
-                    DisplayMode.VIET_ONLY -> if (ln.isViet) ln.taiText else ln.viet
-                    DisplayMode.ROMAN_ONLY -> if (ln.isViet) ln.taiText else ln.roman
+                    DisplayMode.BOTH -> ln.viet
+                    DisplayMode.VIET_ONLY -> ln.viet
+                    DisplayMode.ROMAN_ONLY -> ln.roman
+                }.trim()
+                if (mainStr.isEmpty()) continue
+
+                val subStr = if (mode == DisplayMode.BOTH && ln.roman.isNotEmpty() && ln.roman != mainStr) {
+                    ln.roman.trim()
+                } else ""
+
+                val rawLeft = (ln.x0 * w - padX).coerceAtLeast(dpF(4f))
+                val rawRight = (ln.x1 * w + padX).coerceAtMost(w - dpF(4f))
+                val boxW = max(dpF(40f), rawRight - rawLeft)
+                val boxH = max(dpF(18f), rawBot - rawTop)
+                val centerY = (rawTop + rawBot) * 0.5f
+
+                // Match paper color & contrasting ink color (Google Translate style)
+                paperPaint.color = ln.bgColor
+                primaryTextPaint.color = if (ln.isLightBg) Color.parseColor("#111827") else Color.WHITE
+                secondaryTextPaint.color = if (ln.isLightBg) Color.parseColor("#0B5394") else Color.parseColor("#FDE68A")
+
+                val availW = max(dpF(24f), boxW - padX * 2)
+
+                if (subStr.isEmpty()) {
+                    // Single line fit strictly inside original line band
+                    var textSize = (boxH * 0.72f).coerceIn(dpF(10f), dpF(24f))
+                    primaryTextPaint.textSize = textSize
+                    val measured = primaryTextPaint.measureText(mainStr)
+                    if (measured > availW && measured > 0f) {
+                        textSize = (textSize * (availW / measured)).coerceAtLeast(dpF(9f))
+                        primaryTextPaint.textSize = textSize
+                    }
+                    val drawText = ellipsizeToWidth(mainStr, primaryTextPaint, availW)
+                    val fm = primaryTextPaint.fontMetrics
+                    val textH = fm.descent - fm.ascent
+                    val halfH = max(boxH * 0.5f, textH * 0.5f + padY)
+                    val rect = RectF(rawLeft, centerY - halfH, rawRight, centerY + halfH)
+                    canvas.drawRoundRect(rect, corner, corner, paperPaint)
+
+                    val baseY = centerY - (fm.ascent + fm.descent) * 0.5f
+                    canvas.drawText(drawText, rawLeft + padX, baseY, primaryTextPaint)
+                } else {
+                    // Two compact stacked lines (Vietnamese + Phiên âm) tightly fitted over original line
+                    var pSize = (boxH * 0.48f).coerceIn(dpF(9.5f), dpF(16f))
+                    primaryTextPaint.textSize = pSize
+                    val m1 = primaryTextPaint.measureText(mainStr)
+                    if (m1 > availW && m1 > 0f) {
+                        pSize = (pSize * (availW / m1)).coerceAtLeast(dpF(8.5f))
+                        primaryTextPaint.textSize = pSize
+                    }
+
+                    var sSize = (pSize * 0.82f).coerceIn(dpF(8.5f), dpF(13f))
+                    secondaryTextPaint.textSize = sSize
+                    val m2 = secondaryTextPaint.measureText(subStr)
+                    if (m2 > availW && m2 > 0f) {
+                        sSize = (sSize * (availW / m2)).coerceAtLeast(dpF(8f))
+                        secondaryTextPaint.textSize = sSize
+                    }
+
+                    val drawMain = ellipsizeToWidth(mainStr, primaryTextPaint, availW)
+                    val drawSub = ellipsizeToWidth(subStr, secondaryTextPaint, availW)
+
+                    val fm1 = primaryTextPaint.fontMetrics
+                    val fm2 = secondaryTextPaint.fontMetrics
+                    val h1 = fm1.descent - fm1.ascent
+                    val h2 = fm2.descent - fm2.ascent
+                    val gap = dpF(1f)
+                    val totalTextH = h1 + gap + h2
+                    val halfH = max(boxH * 0.5f, totalTextH * 0.5f + padY)
+                    val rect = RectF(rawLeft, centerY - halfH, rawRight, centerY + halfH)
+                    canvas.drawRoundRect(rect, corner, corner, paperPaint)
+
+                    val topStart = centerY - totalTextH * 0.5f
+                    canvas.drawText(drawMain, rawLeft + padX, topStart - fm1.ascent, primaryTextPaint)
+                    canvas.drawText(drawSub, rawLeft + padX, topStart + h1 + gap - fm2.ascent, secondaryTextPaint)
                 }
-                val subStr = if (mode == DisplayMode.BOTH && !ln.isViet && ln.roman.isNotEmpty()) ln.roman else ""
-
-                val baseH = max(dp(26).toFloat(), (ln.y1 - ln.y0) * h)
-                val pSize = (baseH * 0.44f).coerceIn(dp(12).toFloat(), dp(18).toFloat())
-                val sSize = (pSize * 0.82f).coerceIn(dp(10).toFloat(), dp(14).toFloat())
-                primaryTextPaint.textSize = pSize
-                secondaryTextPaint.textSize = sSize
-
-                val maxCardW = w - dp(24).toFloat()
-                val textMain = ellipsizeToWidth(mainStr, primaryTextPaint, maxCardW - padX * 2)
-                val textSub = if (subStr.isNotEmpty()) ellipsizeToWidth(subStr, secondaryTextPaint, maxCardW - padX * 2) else ""
-
-                val needW = max(
-                    primaryTextPaint.measureText(textMain),
-                    if (textSub.isNotEmpty()) secondaryTextPaint.measureText(textSub) else 0f
-                ) + padX * 2
-                val boxW = max((ln.x1 - ln.x0) * w, needW).coerceAtMost(maxCardW)
-                val rawLeft = ln.x0 * w
-                val left = rawLeft.coerceIn(dp(12).toFloat(), max(dp(12).toFloat(), w - dp(12).toFloat() - boxW))
-
-                val lineH1 = primaryTextPaint.fontMetrics.let { it.descent - it.ascent }
-                val lineH2 = if (textSub.isNotEmpty()) secondaryTextPaint.fontMetrics.let { it.descent - it.ascent } + dp(2) else 0f
-                val cardH = lineH1 + lineH2 + padY * 2
-
-                var top = (ln.y0 * h).coerceAtLeast(lastBottom + dp(4))
-                if (top + cardH > maxBottom) continue
-                val rect = RectF(left, top, left + boxW, top + cardH)
-                canvas.drawRoundRect(rect, corner, corner, boxFillPaint)
-                canvas.drawRoundRect(rect, corner, corner, if (ln.isViet) vietStrokePaint else boxStrokePaint)
-
-                val y1Base = top + padY - primaryTextPaint.fontMetrics.ascent
-                canvas.drawText(textMain, left + padX, y1Base, primaryTextPaint)
-                if (textSub.isNotEmpty()) {
-                    val y2Base = top + padY + lineH1 + dp(2) - secondaryTextPaint.fontMetrics.ascent
-                    canvas.drawText(textSub, left + padX, y2Base, secondaryTextPaint)
-                }
-                lastBottom = rect.bottom
             }
         }
 
@@ -7103,8 +7316,7 @@ private object LiveTaiTranslator {
     private fun firstGloss(v: String): String {
         val clean = v.trim()
         if (clean.isEmpty()) return ""
-        val cut = clean.split(';', ',', '/').firstOrNull()?.trim() ?: clean
-        return cut
+        return clean.split(';', ',', '/').firstOrNull()?.trim() ?: clean
     }
 
     private fun fallbackRoman(token: String): String {
