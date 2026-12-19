@@ -6,23 +6,35 @@ on:
     tags: [ 'v*' ]
   workflow_dispatch:
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
 jobs:
   build-and-release:
-    name: Build & Publish Android (.apk)
+    name: Build & Publish Android 64-bit (.apk)
     runs-on: ubuntu-latest
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      DART_SUPPRESS_ANALYTICS: 'true'
+      PUB_ENVIRONMENT: 'ci'
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
-      - name: Extract version from lib/app_version.dart
+      - name: Extract version & decoupled dependency hash
         id: ver
         run: |
           VER=$(grep -oE "'[^']+'" lib/app_version.dart | head -n1 | tr -d "'")
+          DEPS_HASH=$(grep -v '^version:' pubspec.yaml | sha256sum | awk '{print $1}')
           echo "version=$VER" >> "$GITHUB_OUTPUT"
-          echo "Detected version: v$VER"
+          echo "deps_hash=$DEPS_HASH" >> "$GITHUB_OUTPUT"
+          echo "Detected version: v$VER (deps_hash=$DEPS_HASH)"
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -30,15 +42,18 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Cache Gradle packages
+      - name: Setup Gradle (smart caching)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Cache Pub packages (decoupled from version bumps)
         uses: actions/cache@v4
         with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('**/pubspec.lock', '**/pubspec.yaml') }}
+          path: ~/.pub-cache
+          key: ${{ runner.os }}-pub-${{ steps.ver.outputs.deps_hash }}
           restore-keys: |
-            ${{ runner.os }}-gradle-
+            ${{ runner.os }}-pub-
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -46,10 +61,17 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Generate platform files
+      - name: Generate Android project & tune Gradle
         run: |
           flutter create --org com.dnt.thaisonla --project-name chu_thai_son_la_dnt --platforms=android .
           rm -rf test
+          {
+            echo ""
+            echo "org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=1G -XX:+HeapDumpOnOutOfMemoryError"
+            echo "org.gradle.parallel=true"
+            echo "org.gradle.caching=true"
+            echo "org.gradle.configureondemand=true"
+          } >> android/gradle.properties
 
       - name: Install dependencies
         run: flutter pub get
@@ -80,7 +102,7 @@ jobs:
           make_latest: true
           body: |
             ### Tải trực tiếp file cài đặt (không nén ZIP):
-            - **Android:** `Chu-Thai-Son-La-DNT-v${{ steps.ver.outputs.version }}-Android.apk`
+            - **Android (64-bit):** `Chu-Thai-Son-La-DNT-v${{ steps.ver.outputs.version }}-Android.apk`
           files: Chu-Thai-Son-La-DNT-v${{ steps.ver.outputs.version }}-Android.apk
 
       - name: Print Direct Download Links to Actions Summary
@@ -89,5 +111,5 @@ jobs:
           BASE="${{ github.server_url }}/${{ github.repository }}/releases/download/v${VER}"
           {
             echo "## Tải trực tiếp file cài đặt v${VER} (KHÔNG nén ZIP)"
-            echo "- **Android (.apk):** [Chu-Thai-Son-La-DNT-v${VER}-Android.apk](${BASE}/Chu-Thai-Son-La-DNT-v${VER}-Android.apk)"
+            echo "- **Android 64-bit (.apk):** [Chu-Thai-Son-La-DNT-v${VER}-Android.apk](${BASE}/Chu-Thai-Son-La-DNT-v${VER}-Android.apk)"
           } >> "$GITHUB_STEP_SUMMARY"
