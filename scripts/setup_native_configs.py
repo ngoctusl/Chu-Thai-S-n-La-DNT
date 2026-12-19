@@ -139,6 +139,15 @@ def configure_android():
     </application>"""
         content = content.replace("</application>", components_xml.lstrip(), 1)
 
+    if "LiveCameraOcrActivity" not in content:
+        live_cam_xml = """        <activity
+            android:name=".LiveCameraOcrActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+    </application>"""
+        content = content.replace("</application>", live_cam_xml.lstrip(), 1)
+
     if "android.intent.action.TTS_SERVICE" not in content:
         tts_query = (
             '    <queries>\n'
@@ -157,6 +166,9 @@ def configure_android():
         speech_query = '''    <queries>
         <intent>
             <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
         </intent>
     </queries>
 '''
@@ -332,6 +344,7 @@ def configure_kotlin_sources():
     main_activity_kt = f"""package {pkg}
 
 import android.Manifest
+import android.media.MediaRecorder
 import android.app.Activity
 import android.content.ContentValues
 import android.content.pm.PackageManager
@@ -370,6 +383,14 @@ class MainActivity : FlutterActivity() {{
     private val reqVoiceFallback = 4103
     private val reqImportOnnxModel = 4104
     private var pendingImportOnnxResult: MethodChannel.Result? = null
+    private val reqLiveCameraOcr = 4105
+    private var pendingLiveCameraResult: MethodChannel.Result? = null
+    private val reqPickAudioFile = 4106
+    private val reqRecordAudioFallback = 4107
+    private var pendingPickAudioResult: MethodChannel.Result? = null
+    private var pendingStartRecordResult: MethodChannel.Result? = null
+    private var audioRecorder: MediaRecorder? = null
+    private var recordingFilePath: String? = null
     private var speechRecognizer: SpeechRecognizer? = null
     private var pendingVoiceResult: MethodChannel.Result? = null
     private var pendingVoiceLocale: String = "vi-VN"
@@ -389,6 +410,49 @@ class MainActivity : FlutterActivity() {{
                     "stopVoiceRecognition" -> {{
                         stopVoiceRecognition()
                         result.success(true)
+                    }}
+                    "pickAudioFile" -> {{
+                        if (pendingPickAudioResult != null) {{
+                            result.error("BUSY", "Đang mở trình chọn tệp âm thanh", null)
+                        }} else {{
+                            pendingPickAudioResult = result
+                            try {{
+                                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {{
+                                    addCategory(Intent.CATEGORY_OPENABLE)
+                                    type = "audio/*"
+                                    putExtra(
+                                        Intent.EXTRA_MIME_TYPES,
+                                        arrayOf(
+                                            "audio/mpeg", "audio/mp4", "audio/x-m4a", "audio/m4a",
+                                            "audio/wav", "audio/x-wav", "audio/ogg", "audio/aac",
+                                            "audio/amr", "audio/flac", "audio/webm", "audio/3gpp",
+                                            "application/ogg"
+                                        )
+                                    )
+                                }}
+                                @Suppress("DEPRECATION")
+                                startActivityForResult(intent, reqPickAudioFile)
+                            }} catch (e: Exception) {{
+                                pendingPickAudioResult = null
+                                result.success(mapOf("ok" to false, "message" to (e.message ?: "Không mở được trình chọn tệp âm thanh")))
+                            }}
+                        }}
+                    }}
+                    "startAudioRecording" -> {{
+                        startAudioRecording(result)
+                    }}
+                    "stopAudioRecording" -> {{
+                        stopAudioRecording(result)
+                    }}
+                    "openLiveCameraOcr" -> {{
+                        if (pendingLiveCameraResult != null) {{
+                            result.error("BUSY", "Camera dịch trực tiếp đang mở", null)
+                        }} else {{
+                            pendingLiveCameraResult = result
+                            val intent = Intent(this, LiveCameraOcrActivity::class.java)
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, reqLiveCameraOcr)
+                        }}
                     }}
                     "runOfflineOcr" -> {{
                         val imageBytes = call.argument<ByteArray>("imageBytes")
@@ -510,6 +574,22 @@ class MainActivity : FlutterActivity() {{
                                     runOnUiThread {{ result.success(outBytes) }}
                                 }} catch (_: Exception) {{
                                     runOnUiThread {{ result.success(imageBytes) }}
+                                }}
+                            }}.start()
+                        }}
+                    }}
+                    "rotateImageBytes" -> {{
+                        val imageBytes = call.argument<ByteArray>("imageBytes")
+                        val quarterTurns = call.argument<Int>("quarterTurns") ?: 1
+                        if (imageBytes == null || imageBytes.isEmpty()) {{
+                            result.error("ROTATE_ERR", "Thiếu dữ liệu ảnh", null)
+                        }} else {{
+                            Thread {{
+                                try {{
+                                    val outBytes = OfflineTaiOcrEngine.rotateImageBytes(imageBytes, quarterTurns)
+                                    runOnUiThread {{ result.success(outBytes) }}
+                                }} catch (e: Exception) {{
+                                    runOnUiThread {{ result.error("ROTATE_ERR", e.message ?: "Lỗi xoay ảnh", null) }}
                                 }}
                             }}.start()
                         }}
@@ -1061,7 +1141,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La chữ Thái Sơn La - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode = 90")
+            appendLine("versionCode = 94")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La chữ Thái Sơn La + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -1384,6 +1464,16 @@ class MainActivity : FlutterActivity() {{
             }} else {{
                 finishVoiceResult(mapOf("status" to "error", "message" to "Cần cấp quyền Micro để dùng Thoại 2 chiều"))
             }}
+        }} else if (requestCode == reqRecordAudioFallback) {{
+            val pending = pendingStartRecordResult
+            pendingStartRecordResult = null
+            if (pending != null) {{
+                if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {{
+                    actuallyStartAudioRecording(pending)
+                }} else {{
+                    pending.success(mapOf("ok" to false, "message" to "Cần cấp quyền Micro để ghi âm giọng nói"))
+                }}
+            }}
         }}
     }}
 
@@ -1427,6 +1517,29 @@ class MainActivity : FlutterActivity() {{
             }}
             Thread {{
                 val res = handleImportOnnxUri(uri)
+                runOnUiThread {{ pending.success(res) }}
+            }}.start()
+        }} else if (requestCode == reqLiveCameraOcr) {{
+            val pending = pendingLiveCameraResult
+            pendingLiveCameraResult = null
+            if (pending == null) return
+            val path = data?.getStringExtra("imagePath")
+            if (resultCode == Activity.RESULT_OK && !path.isNullOrEmpty()) {{
+                pending.success(mapOf("ok" to true, "path" to path))
+            }} else {{
+                pending.success(mapOf("ok" to false))
+            }}
+        }} else if (requestCode == reqPickAudioFile) {{
+            val pending = pendingPickAudioResult
+            pendingPickAudioResult = null
+            if (pending == null) return
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {{
+                pending.success(mapOf("ok" to false, "cancelled" to true))
+                return
+            }}
+            Thread {{
+                val res = readPickedAudioUri(uri)
                 runOnUiThread {{ pending.success(res) }}
             }}.start()
         }}
@@ -1566,7 +1679,7 @@ class MainActivity : FlutterActivity() {{
         try {{
             if (!SpeechRecognizer.isRecognitionAvailable(this)) {{
                 if (!launchVoiceIntentFallback(locale)) {{
-                    finishVoiceResult(mapOf("status" to "error", "message" to "Máy chưa bật Dịch vụ giọng nói Google (Speech Services)"))
+                    finishVoiceResult(mapOf("status" to "no_speech_service", "message" to "Máy chưa có Dịch vụ giọng nói Google"))
                 }}
                 return
             }}
@@ -1596,7 +1709,13 @@ class MainActivity : FlutterActivity() {{
                         finishVoiceResult(mapOf("status" to "ok", "text" to captured, "candidates" to listOf(captured)))
                         return
                     }}
-                    if (error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {{
+                    if (error == SpeechRecognizer.ERROR_CLIENT ||
+                        error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                        error == SpeechRecognizer.ERROR_SERVER ||
+                        error == SpeechRecognizer.ERROR_NETWORK ||
+                        error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+                        error == 12 || error == 13
+                    ) {{
                         if (launchVoiceIntentFallback(locale)) return
                     }}
                     val msg = when (error) {{
@@ -1629,7 +1748,6 @@ class MainActivity : FlutterActivity() {{
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, locale)
-                putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, locale)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
@@ -1655,6 +1773,146 @@ class MainActivity : FlutterActivity() {{
             }} else {{
                 finishVoiceResult(mapOf("status" to "cancelled", "message" to "Đã dừng nghe"))
             }}
+        }}
+    }}
+
+    private fun guessAudioMime(name: String, rawMime: String?): String {{
+        val lower = name.lowercase()
+        return when {{
+            lower.endsWith(".mp3") -> "audio/mpeg"
+            lower.endsWith(".m4a") || lower.endsWith(".mp4") -> "audio/mp4"
+            lower.endsWith(".wav") -> "audio/wav"
+            lower.endsWith(".ogg") || lower.endsWith(".opus") -> "audio/ogg"
+            lower.endsWith(".aac") -> "audio/aac"
+            lower.endsWith(".flac") -> "audio/flac"
+            lower.endsWith(".amr") -> "audio/amr"
+            lower.endsWith(".3gp") || lower.endsWith(".3gpp") -> "audio/3gpp"
+            lower.endsWith(".webm") -> "audio/webm"
+            !rawMime.isNullOrBlank() && rawMime.startsWith("audio/") -> rawMime
+            else -> "audio/mp4"
+        }}
+    }}
+
+    private fun readPickedAudioUri(uri: android.net.Uri): Map<String, Any> {{
+        return try {{
+            var displayName = "audio_input.m4a"
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {{ cursor ->
+                if (cursor.moveToFirst()) {{
+                    val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {{
+                        val n = cursor.getString(idx)
+                        if (!n.isNullOrBlank()) displayName = n
+                    }}
+                }}
+            }}
+            val rawMime = contentResolver.getType(uri)
+            val mime = guessAudioMime(displayName, rawMime)
+            val maxBytes = 18 * 1024 * 1024
+            val baos = java.io.ByteArrayOutputStream()
+            contentResolver.openInputStream(uri)?.use {{ ins ->
+                val buf = ByteArray(16384)
+                var total = 0
+                while (true) {{
+                    val r = ins.read(buf)
+                    if (r <= 0) break
+                    total += r
+                    if (total > maxBytes) {{
+                        return mapOf("ok" to false, "message" to "Tệp âm thanh vượt quá 18 MB, vui lòng chọn tệp ngắn hơn")
+                    }}
+                    baos.write(buf, 0, r)
+                }}
+            }} ?: return mapOf("ok" to false, "message" to "Không đọc được tệp âm thanh")
+            val bytes = baos.toByteArray()
+            if (bytes.isEmpty()) {{
+                return mapOf("ok" to false, "message" to "Tệp âm thanh trống")
+            }}
+            mapOf(
+                "ok" to true,
+                "name" to displayName,
+                "mime" to mime,
+                "bytes" to bytes
+            )
+        }} catch (e: Exception) {{
+            mapOf("ok" to false, "message" to (e.message ?: "Lỗi đọc tệp âm thanh"))
+        }}
+    }}
+
+    private fun startAudioRecording(result: MethodChannel.Result) {{
+        runOnUiThread {{
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {{
+                pendingStartRecordResult = result
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), reqRecordAudioFallback)
+                return@runOnUiThread
+            }}
+            actuallyStartAudioRecording(result)
+        }}
+    }}
+
+    private fun actuallyStartAudioRecording(result: MethodChannel.Result) {{
+        try {{
+            try {{
+                audioRecorder?.stop()
+            }} catch (_: Exception) {{}}
+            try {{
+                audioRecorder?.release()
+            }} catch (_: Exception) {{}}
+            audioRecorder = null
+
+            val outFile = File(cacheDir, "voice_rec_${{System.currentTimeMillis()}}.m4a")
+            recordingFilePath = outFile.absolutePath
+            @Suppress("DEPRECATION")
+            val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(this) else MediaRecorder()
+            rec.setAudioSource(MediaRecorder.AudioSource.MIC)
+            rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            rec.setAudioSamplingRate(16000)
+            rec.setAudioEncodingBitRate(64000)
+            rec.setOutputFile(outFile.absolutePath)
+            rec.prepare()
+            rec.start()
+            audioRecorder = rec
+            result.success(mapOf("ok" to true))
+        }} catch (e: Exception) {{
+            audioRecorder = null
+            recordingFilePath = null
+            result.success(mapOf("ok" to false, "message" to (e.message ?: "Không khởi động được ghi âm micro")))
+        }}
+    }}
+
+    private fun stopAudioRecording(result: MethodChannel.Result) {{
+        runOnUiThread {{
+            val rec = audioRecorder
+            val path = recordingFilePath
+            audioRecorder = null
+            recordingFilePath = null
+            if (rec == null || path == null) {{
+                result.success(mapOf("ok" to false, "message" to "Không có phiên ghi âm nào đang chạy"))
+                return@runOnUiThread
+            }}
+            try {{
+                rec.stop()
+            }} catch (_: Exception) {{}}
+            try {{
+                rec.release()
+            }} catch (_: Exception) {{}}
+            val f = File(path)
+            if (!f.exists() || f.length() < 512L) {{
+                result.success(mapOf("ok" to false, "message" to "Đoạn ghi âm quá ngắn, vui lòng nói rõ hơn"))
+                return@runOnUiThread
+            }}
+            Thread {{
+                try {{
+                    val bytes = f.readBytes()
+                    try {{ f.delete() }} catch (_: Exception) {{}}
+                    runOnUiThread {{
+                        result.success(mapOf("ok" to true, "name" to "ghi_am_micro.m4a", "mime" to "audio/mp4", "bytes" to bytes))
+                    }}
+                }} catch (e: Exception) {{
+                    runOnUiThread {{
+                        result.success(mapOf("ok" to false, "message" to (e.message ?: "Lỗi đọc tệp ghi âm")))
+                    }}
+                }}
+            }}.start()
         }}
     }}
 
@@ -3543,9 +3801,77 @@ object OfflineTaiOcrEngine {{
             warped.setPixels(px, 0, fw, 0, 0, fw, fh)
         }}
 
+        val upright = autoOrientHorizontal(warped)
+        if (upright !== warped) warped.recycle()
         val baos = ByteArrayOutputStream()
-        warped.compress(Bitmap.CompressFormat.PNG, 95, baos)
-        warped.recycle()
+        upright.compress(Bitmap.CompressFormat.PNG, 95, baos)
+        upright.recycle()
+        return baos.toByteArray()
+    }}
+
+    /**
+     * Tự động phát hiện trang chữ bị chụp ngang (dòng chữ chạy dọc) dựa trên phương sai hình chiếu ngang/dọc
+     * và tự xoay ngược 90° về nằm ngang trước khi nhận diện OCR.
+     */
+    private fun autoOrientHorizontal(src: Bitmap): Bitmap {{
+        val maxDim = 320
+        val scale = min(1f, maxDim.toFloat() / max(src.width, src.height).toFloat())
+        val sw = max(32, (src.width * scale).toInt())
+        val sh = max(32, (src.height * scale).toInt())
+        val small = if (sw < src.width || sh < src.height) {{
+            Bitmap.createScaledBitmap(src, sw, sh, true)
+        }} else src
+        val px = IntArray(sw * sh)
+        small.getPixels(px, 0, sw, 0, 0, sw, sh)
+        if (small !== src) small.recycle()
+
+        val hProj = FloatArray(sh)
+        val vProj = FloatArray(sw)
+        var totalInk = 0
+        for (y in 0 until sh) {{
+            val off = y * sw
+            for (x in 0 until sw) {{
+                val c = px[off + x]
+                val lum = (((c shr 16) and 0xFF) * 77 + ((c shr 8) and 0xFF) * 150 + (c and 0xFF) * 29) shr 8
+                if (lum < 175) {{
+                    hProj[y] += 1f
+                    vProj[x] += 1f
+                    totalInk++
+                }}
+            }}
+        }}
+        if (totalInk < 80) return src
+
+        fun profileScore(arr: FloatArray): Float {{
+            var sum = 0f
+            for (v in arr) sum += v
+            val mean = sum / max(1, arr.size)
+            if (mean <= 0.1f) return 0f
+            var varSum = 0f
+            for (v in arr) {{
+                val d = v - mean
+                varSum += d * d
+            }}
+            return (varSum / arr.size) / (mean * mean)
+        }}
+
+        val hScore = profileScore(hProj)
+        val vScore = profileScore(vProj)
+        // Khi ảnh xoay 90° (dòng chữ chạy dọc), phương sai hình chiếu dọc vượt trội rõ rệt so với ngang
+        return if (vScore > hScore * 1.45f) {{
+            rotateBitmap(src, 3)
+        }} else {{
+            src
+        }}
+    }}
+
+    fun rotateImageBytes(imageBytes: ByteArray, quarterTurns: Int): ByteArray {{
+        val raw = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size) ?: return imageBytes
+        val rot = rotateBitmap(raw, quarterTurns)
+        if (rot !== raw) raw.recycle()
+        val baos = ByteArrayOutputStream()
+        rot.compress(Bitmap.CompressFormat.PNG, 95, baos)
+        rot.recycle()
         return baos.toByteArray()
     }}
 
@@ -5930,7 +6256,934 @@ class TaiFontAutoInstallerService : AccessibilityService() {
 }
 """.replace("__PKG__", pkg)
     (pkg_dir / "TaiFontAutoInstallerService.kt").write_text(tai_font_auto_kt, encoding="utf-8")
-    print("[OK] Wrote MainActivity.kt, FontWatchdogReceiver.kt, TaiFontAutoInstallerService.kt, TaiSonLaInputMethodService.kt, and OfflineTaiOcrEngine.kt")
+    live_camera_kt = r"""package __PKG__
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.AssetManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.SurfaceTexture
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.text.TextUtils
+import android.util.Size
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.Surface
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONArray
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+class LiveCameraOcrActivity : Activity() {
+
+    private enum class DisplayMode(val label: String) {
+        BOTH("Cả 2"),
+        VIET_ONLY("Dịch Việt"),
+        ROMAN_ONLY("Phiên âm")
+    }
+
+    data class OverlayLine(
+        val x0: Float,
+        val y0: Float,
+        val x1: Float,
+        val y1: Float,
+        val taiText: String,
+        val roman: String,
+        val viet: String,
+        val isViet: Boolean
+    )
+
+    private val reqCameraPerm = 9101
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val ocrExecutor = Executors.newSingleThreadExecutor()
+    private val isProcessing = AtomicBoolean(false)
+
+    private lateinit var textureView: TextureView
+    private lateinit var frozenImageView: ImageView
+    private lateinit var overlayView: LiveOverlayView
+    private lateinit var statusPill: TextView
+    private lateinit var subtitleBox: TextView
+    private lateinit var btnMode: TextView
+    private lateinit var btnFlash: TextView
+    private lateinit var btnPause: TextView
+    private lateinit var btnCapture: TextView
+
+    private var cameraThread: HandlerThread? = null
+    private var cameraHandler: Handler? = null
+    private var cameraDevice: CameraDevice? = null
+    private var captureSession: CameraCaptureSession? = null
+    private var previewRequestBuilder: CaptureRequest.Builder? = null
+    private var previewSize: Size = Size(1280, 720)
+    private var cameraId: String? = null
+    private var hasFlash = false
+    private var flashOn = false
+
+    @Volatile private var isPaused = false
+    @Volatile private var isDestroyedFlag = false
+    private var frozenBitmap: Bitmap? = null
+    private var displayMode: DisplayMode = DisplayMode.BOTH
+
+    private val scanLoopRunnable = object : Runnable {
+        override fun run() {
+            if (isDestroyedFlag) return
+            if (!isPaused) {
+                triggerOcrPass(forceSnapshot = false)
+            }
+            mainHandler.postDelayed(this, 1050L)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        buildUi()
+        ocrExecutor.execute { LiveTaiTranslator.ensureLoaded(assets) }
+    }
+
+    private fun dp(v: Int): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+    private fun pillBg(fillColor: Int, strokeColor: Int = Color.TRANSPARENT, radiusDp: Int = 22): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(radiusDp).toFloat()
+            setColor(fillColor)
+            if (strokeColor != Color.TRANSPARENT) {
+                setStroke(dp(1), strokeColor)
+            }
+        }
+    }
+
+    private fun makeTopButton(text: String, bgColor: Int = Color.parseColor("#AA0F172A")): TextView {
+        return TextView(this).apply {
+            this.text = text
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = pillBg(bgColor, Color.parseColor("#55FFFFFF"), 20)
+        }
+    }
+
+    private fun buildUi() {
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        textureView = TextureView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                    openCameraIfPermitted(w, h)
+                }
+                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                    configureTransform(w, h)
+                }
+                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
+                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+            }
+            setOnClickListener {
+                if (!isPaused) {
+                    triggerOcrPass(forceSnapshot = false)
+                }
+            }
+        }
+        root.addView(textureView)
+
+        frozenImageView = ImageView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            scaleType = ImageView.ScaleType.FIT_XY
+            visibility = View.GONE
+        }
+        root.addView(frozenImageView)
+
+        overlayView = LiveOverlayView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            isClickable = false
+        }
+        root.addView(overlayView)
+
+        // Top HUD bar
+        val topContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(34), dp(12), dp(10))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP
+            )
+        }
+
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val btnClose = makeTopButton("✕  Đóng").apply {
+            setOnClickListener {
+                setResult(RESULT_CANCELED)
+                finish()
+            }
+        }
+        topRow.addView(btnClose)
+
+        val spacer1 = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        }
+        topRow.addView(spacer1)
+
+        btnMode = makeTopButton("Hiện: Cả 2", Color.parseColor("#CC1E3A5F")).apply {
+            setOnClickListener {
+                displayMode = when (displayMode) {
+                    DisplayMode.BOTH -> DisplayMode.VIET_ONLY
+                    DisplayMode.VIET_ONLY -> DisplayMode.ROMAN_ONLY
+                    DisplayMode.ROMAN_ONLY -> DisplayMode.BOTH
+                }
+                text = "Hiện: ${displayMode.label}"
+                overlayView.setMode(displayMode)
+                updateSubtitleFromLines(overlayView.currentLines())
+            }
+        }
+        topRow.addView(btnMode)
+
+        val gapTop = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(8), 1)
+        }
+        topRow.addView(gapTop)
+
+        btnFlash = makeTopButton("⚡ Đèn", Color.parseColor("#AA0F172A")).apply {
+            setOnClickListener { toggleFlash() }
+        }
+        topRow.addView(btnFlash)
+        topContainer.addView(topRow)
+
+        statusPill = TextView(this).apply {
+            text = "Đang quét trực tiếp chữ Thái Sơn La (Ngoại tuyến 100%)..."
+            setTextColor(Color.parseColor("#E2E8F0"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(5), dp(12), dp(5))
+            background = pillBg(Color.parseColor("#990F172A"), Color.parseColor("#3338BDF8"), 16)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = dp(8)
+            }
+        }
+        topContainer.addView(statusPill)
+        root.addView(topContainer)
+
+        // Bottom HUD: Subtitle box + Pause / Capture controls
+        val bottomContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(26))
+            setBackgroundColor(Color.parseColor("#B80A1220"))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            )
+        }
+
+        subtitleBox = TextView(this).apply {
+            text = "Hướng camera vào dòng chữ Thái • Bấm Tạm dừng để đọc chậm hoặc Chụp để đưa về app"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            maxLines = 4
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = pillBg(Color.parseColor("#CC111827"), Color.parseColor("#4438BDF8"), 12)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(12)
+            }
+        }
+        bottomContainer.addView(subtitleBox)
+
+        val controlsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        btnPause = TextView(this).apply {
+            text = "⏸  Tạm dừng"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(18), dp(13), dp(18), dp(13))
+            background = pillBg(Color.parseColor("#E6334155"), Color.parseColor("#77CBD5E1"), 26)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(10)
+            }
+            setOnClickListener { togglePause() }
+        }
+        controlsRow.addView(btnPause)
+
+        btnCapture = TextView(this).apply {
+            text = "📷  Chụp vào app"
+            setTextColor(Color.parseColor("#0B1726"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(18), dp(13), dp(18), dp(13))
+            background = pillBg(Color.parseColor("#F8FAFC"), Color.parseColor("#FF38BDF8"), 26)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f)
+            setOnClickListener { captureAndReturnToApp() }
+        }
+        controlsRow.addView(btnCapture)
+
+        bottomContainer.addView(controlsRow)
+        root.addView(bottomContainer)
+
+        setContentView(root)
+    }
+
+    private fun togglePause() {
+        if (!isPaused) {
+            isPaused = true
+            val snap = textureView.bitmap
+            if (snap != null) {
+                frozenBitmap?.recycle()
+                frozenBitmap = snap
+                frozenImageView.setImageBitmap(snap)
+                frozenImageView.visibility = View.VISIBLE
+                triggerOcrPass(forceSnapshot = true, explicitBitmap = snap)
+            }
+            btnPause.text = "▶  Tiếp tục"
+            btnPause.background = pillBg(Color.parseColor("#E60E7C66"), Color.parseColor("#88A7F3D0"), 26)
+            statusPill.text = "Đã dừng hình — Bấm Tiếp tục để quét lại hoặc Chụp vào app"
+        } else {
+            isPaused = false
+            frozenImageView.setImageBitmap(null)
+            frozenImageView.visibility = View.GONE
+            frozenBitmap?.recycle()
+            frozenBitmap = null
+            btnPause.text = "⏸  Tạm dừng"
+            btnPause.background = pillBg(Color.parseColor("#E6334155"), Color.parseColor("#77CBD5E1"), 26)
+            statusPill.text = "Đang quét trực tiếp chữ Thái Sơn La (Ngoại tuyến 100%)..."
+            triggerOcrPass(forceSnapshot = false)
+        }
+    }
+
+    private fun captureAndReturnToApp() {
+        val bmp = frozenBitmap ?: textureView.bitmap
+        if (bmp == null) {
+            Toast.makeText(this, "Camera chưa sẵn sàng, vui lòng thử lại", Toast.LENGTH_SHORT).show()
+            return
+        }
+        btnCapture.isEnabled = false
+        statusPill.text = "Đang lưu ảnh chụp..."
+        ocrExecutor.execute {
+            try {
+                val outFile = File(cacheDir, "live_cam_capture_${System.currentTimeMillis()}.png")
+                FileOutputStream(outFile).use { fos ->
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
+                }
+                if (bmp !== frozenBitmap) {
+                    bmp.recycle()
+                }
+                mainHandler.post {
+                    val data = Intent().putExtra("imagePath", outFile.absolutePath)
+                    setResult(RESULT_OK, data)
+                    finish()
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    btnCapture.isEnabled = true
+                    statusPill.text = "Lỗi lưu ảnh: ${e.message}"
+                }
+            }
+        }
+    }
+
+    private fun toggleFlash() {
+        if (!hasFlash) {
+            Toast.makeText(this, "Thiết bị không hỗ trợ đèn Flash", Toast.LENGTH_SHORT).show()
+            return
+        }
+        flashOn = !flashOn
+        btnFlash.text = if (flashOn) "⚡ Bật" else "⚡ Đèn"
+        btnFlash.background = pillBg(
+            if (flashOn) Color.parseColor("#DDD97706") else Color.parseColor("#AA0F172A"),
+            Color.parseColor("#55FFFFFF"),
+            20
+        )
+        try {
+            val builder = previewRequestBuilder ?: return
+            val session = captureSession ?: return
+            builder.set(
+                CaptureRequest.FLASH_MODE,
+                if (flashOn) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF
+            )
+            session.setRepeatingRequest(builder.build(), null, cameraHandler)
+        } catch (_: Exception) {}
+    }
+
+    private fun triggerOcrPass(forceSnapshot: Boolean, explicitBitmap: Bitmap? = null) {
+        if (isDestroyedFlag) return
+        if (!forceSnapshot && isPaused) return
+        if (!isProcessing.compareAndSet(false, true)) return
+
+        val srcBmp = explicitBitmap ?: textureView.bitmap
+        if (srcBmp == null) {
+            isProcessing.set(false)
+            return
+        }
+        val shouldRecycleSrc = (explicitBitmap == null)
+        ocrExecutor.execute {
+            try {
+                LiveTaiTranslator.ensureLoaded(assets)
+                val maxSide = if (forceSnapshot) 1400 else 1080
+                val sw = srcBmp.width
+                val sh = srcBmp.height
+                val workBmp = if (sw > maxSide || sh > maxSide) {
+                    val sc = min(maxSide.toFloat() / sw, maxSide.toFloat() / sh)
+                    Bitmap.createScaledBitmap(srcBmp, max(1, (sw * sc).toInt()), max(1, (sh * sc).toInt()), true)
+                } else {
+                    srcBmp
+                }
+                val baos = ByteArrayOutputStream()
+                workBmp.compress(Bitmap.CompressFormat.JPEG, 86, baos)
+                val bytes = baos.toByteArray()
+                if (workBmp !== srcBmp) workBmp.recycle()
+                if (shouldRecycleSrc) srcBmp.recycle()
+
+                val res = OfflineTaiOcrEngine.recognize(assets, bytes, filesDir)
+                @Suppress("UNCHECKED_CAST")
+                val rawBoxes = res["lineBoxes"] as? List<Map<String, Any>> ?: emptyList()
+                val parsed = ArrayList<OverlayLine>(rawBoxes.size)
+                for (box in rawBoxes) {
+                    val txt = (box["text"] as? String)?.trim() ?: continue
+                    if (txt.isEmpty()) continue
+                    val x0 = (box["x0"] as? Number)?.toFloat() ?: 0f
+                    val y0 = (box["y0"] as? Number)?.toFloat() ?: 0f
+                    val x1 = (box["x1"] as? Number)?.toFloat() ?: 1f
+                    val y1 = (box["y1"] as? Number)?.toFloat() ?: 1f
+                    val isViet = (box["isViet"] as? Boolean) == true
+                    val tr = if (isViet) Pair(txt, txt) else LiveTaiTranslator.translateLine(txt)
+                    parsed.add(
+                        OverlayLine(
+                            x0 = x0.coerceIn(0f, 1f),
+                            y0 = y0.coerceIn(0f, 1f),
+                            x1 = x1.coerceIn(0f, 1f),
+                            y1 = y1.coerceIn(0f, 1f),
+                            taiText = txt,
+                            roman = tr.first,
+                            viet = tr.second,
+                            isViet = isViet
+                        )
+                    )
+                }
+                mainHandler.post {
+                    if (isDestroyedFlag) return@post
+                    if (!forceSnapshot && isPaused) return@post
+                    overlayView.setLines(parsed)
+                    updateSubtitleFromLines(parsed)
+                    if (!isPaused) {
+                        statusPill.text = if (parsed.isNotEmpty()) {
+                            "Đã nhận ${parsed.size} dòng • Chạm màn hình để quét ngay"
+                        } else {
+                            "Đưa dòng chữ Thái vào khung hình..."
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                if (shouldRecycleSrc && !srcBmp.isRecycled) {
+                    try { srcBmp.recycle() } catch (_: Exception) {}
+                }
+            } finally {
+                isProcessing.set(false)
+            }
+        }
+    }
+
+    private fun updateSubtitleFromLines(lines: List<OverlayLine>) {
+        if (lines.isEmpty()) {
+            subtitleBox.text = "Hướng camera vào dòng chữ Thái • Bấm Tạm dừng để đọc chậm hoặc Chụp để đưa về app"
+            return
+        }
+        val sb = StringBuilder()
+        val take = lines.take(3)
+        for ((idx, ln) in take.withIndex()) {
+            if (idx > 0) sb.append("\n")
+            when (displayMode) {
+                DisplayMode.BOTH -> {
+                    if (ln.isViet) sb.append(ln.taiText)
+                    else sb.append("${ln.viet}  (${ln.roman})")
+                }
+                DisplayMode.VIET_ONLY -> sb.append(if (ln.isViet) ln.taiText else ln.viet)
+                DisplayMode.ROMAN_ONLY -> sb.append(if (ln.isViet) ln.taiText else ln.roman)
+            }
+        }
+        subtitleBox.text = sb.toString()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        startCameraThread()
+        if (textureView.isAvailable) {
+            openCameraIfPermitted(textureView.width, textureView.height)
+        }
+        mainHandler.removeCallbacks(scanLoopRunnable)
+        mainHandler.postDelayed(scanLoopRunnable, 900L)
+    }
+
+    override fun onPause() {
+        mainHandler.removeCallbacks(scanLoopRunnable)
+        closeCamera()
+        stopCameraThread()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        isDestroyedFlag = true
+        mainHandler.removeCallbacksAndMessages(null)
+        frozenBitmap?.recycle()
+        frozenBitmap = null
+        ocrExecutor.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun startCameraThread() {
+        if (cameraThread != null) return
+        cameraThread = HandlerThread("TaiLiveCamThread").also { it.start() }
+        cameraHandler = Handler(cameraThread!!.looper)
+    }
+
+    private fun stopCameraThread() {
+        try {
+            cameraThread?.quitSafely()
+            cameraThread?.join(500)
+        } catch (_: Exception) {}
+        cameraThread = null
+        cameraHandler = null
+    }
+
+    private fun openCameraIfPermitted(viewW: Int, viewH: Int) {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), reqCameraPerm)
+            return
+        }
+        openBackCamera(viewW, viewH)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == reqCameraPerm) {
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                if (textureView.isAvailable) {
+                    openBackCamera(textureView.width, textureView.height)
+                }
+            } else {
+                Toast.makeText(this, "Cần quyền Camera để quét dịch trực tiếp", Toast.LENGTH_LONG).show()
+                setResult(RESULT_CANCELED)
+                finish()
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun openBackCamera(viewW: Int, viewH: Int) {
+        try {
+            val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            var chosenId: String? = null
+            for (id in manager.cameraIdList) {
+                val chars = manager.getCameraCharacteristics(id)
+                val facing = chars.get(CameraCharacteristics.LENS_FACING)
+                if (facing == CameraCharacteristics.LENS_FACING_BACK) {
+                    chosenId = id
+                    hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                    val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                    val choices = map?.getOutputSizes(SurfaceTexture::class.java) ?: emptyArray()
+                    previewSize = chooseOptimalSize(choices, viewW, viewH)
+                    break
+                }
+            }
+            val cid = chosenId ?: manager.cameraIdList.firstOrNull() ?: return
+            cameraId = cid
+            configureTransform(viewW, viewH)
+            manager.openCamera(cid, object : CameraDevice.StateCallback() {
+                override fun onOpened(camera: CameraDevice) {
+                    cameraDevice = camera
+                    startPreviewSession()
+                }
+                override fun onDisconnected(camera: CameraDevice) {
+                    camera.close()
+                    cameraDevice = null
+                }
+                override fun onError(camera: CameraDevice, error: Int) {
+                    camera.close()
+                    cameraDevice = null
+                }
+            }, cameraHandler)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Không mở được camera: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun chooseOptimalSize(choices: Array<Size>, viewW: Int, viewH: Int): Size {
+        if (choices.isEmpty()) return Size(1280, 720)
+        val targetRatio = if (viewW > 0 && viewH > 0) max(viewW, viewH).toDouble() / min(viewW, viewH).toDouble() else 16.0 / 9.0
+        val filtered = choices.filter { it.width in 720..1920 && it.height in 480..1440 }
+        val pool = if (filtered.isNotEmpty()) filtered else choices.toList()
+        return pool.minByOrNull { sz ->
+            val r = max(sz.width, sz.height).toDouble() / max(1, min(sz.width, sz.height)).toDouble()
+            abs(r - targetRatio) * 1000.0 + abs(sz.width - 1280) * 0.05
+        } ?: Size(1280, 720)
+    }
+
+    private fun configureTransform(viewW: Int, viewH: Int) {
+        if (viewW <= 0 || viewH <= 0) return
+        val bufW = previewSize.height.toFloat()
+        val bufH = previewSize.width.toFloat()
+        if (bufW <= 0f || bufH <= 0f) return
+        val scaleX = viewW / bufW
+        val scaleY = viewH / bufH
+        val scale = max(scaleX, scaleY)
+        val scaledW = bufW * scale
+        val scaledH = bufH * scale
+        val matrix = Matrix()
+        matrix.setScale(scaledW / viewW, scaledH / viewH, viewW / 2f, viewH / 2f)
+        mainHandler.post { textureView.setTransform(matrix) }
+    }
+
+    private fun startPreviewSession() {
+        val device = cameraDevice ?: return
+        val st = textureView.surfaceTexture ?: return
+        st.setDefaultBufferSize(previewSize.width, previewSize.height)
+        val surface = Surface(st)
+        try {
+            val builder = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+            builder.addTarget(surface)
+            builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+            builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+            if (flashOn && hasFlash) {
+                builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
+            }
+            previewRequestBuilder = builder
+            @Suppress("DEPRECATION")
+            device.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
+                override fun onConfigured(session: CameraCaptureSession) {
+                    if (cameraDevice == null) return
+                    captureSession = session
+                    try {
+                        session.setRepeatingRequest(builder.build(), null, cameraHandler)
+                    } catch (_: Exception) {}
+                }
+                override fun onConfigureFailed(session: CameraCaptureSession) {}
+            }, cameraHandler)
+        } catch (_: Exception) {}
+    }
+
+    private fun closeCamera() {
+        try { captureSession?.close() } catch (_: Exception) {}
+        captureSession = null
+        try { cameraDevice?.close() } catch (_: Exception) {}
+        cameraDevice = null
+    }
+
+    private inner class LiveOverlayView(ctx: Context) : View(ctx) {
+        private var lines: List<OverlayLine> = emptyList()
+        private var mode: DisplayMode = DisplayMode.BOTH
+
+        private val boxFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#D60F172A")
+            style = Paint.Style.FILL
+        }
+        private val boxStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#CC38BDF8")
+            style = Paint.Style.STROKE
+            strokeWidth = dp(1).toFloat()
+        }
+        private val vietStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#AA34D399")
+            style = Paint.Style.STROKE
+            strokeWidth = dp(1).toFloat()
+        }
+        private val primaryTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        private val secondaryTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FDE68A")
+            typeface = Typeface.DEFAULT
+        }
+
+        fun setLines(newLines: List<OverlayLine>) {
+            lines = newLines
+            invalidate()
+        }
+
+        fun currentLines(): List<OverlayLine> = lines
+
+        fun setMode(newMode: DisplayMode) {
+            mode = newMode
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            if (lines.isEmpty() || width <= 0 || height <= 0) return
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val padX = dp(8).toFloat()
+            val padY = dp(5).toFloat()
+            val corner = dp(8).toFloat()
+            var lastBottom = dp(96).toFloat()
+            val maxBottom = h - dp(155).toFloat()
+
+            for (ln in lines) {
+                val mainStr = when (mode) {
+                    DisplayMode.BOTH -> if (ln.isViet) ln.taiText else ln.viet
+                    DisplayMode.VIET_ONLY -> if (ln.isViet) ln.taiText else ln.viet
+                    DisplayMode.ROMAN_ONLY -> if (ln.isViet) ln.taiText else ln.roman
+                }
+                val subStr = if (mode == DisplayMode.BOTH && !ln.isViet && ln.roman.isNotEmpty()) ln.roman else ""
+
+                val baseH = max(dp(26).toFloat(), (ln.y1 - ln.y0) * h)
+                val pSize = (baseH * 0.44f).coerceIn(dp(12).toFloat(), dp(18).toFloat())
+                val sSize = (pSize * 0.82f).coerceIn(dp(10).toFloat(), dp(14).toFloat())
+                primaryTextPaint.textSize = pSize
+                secondaryTextPaint.textSize = sSize
+
+                val maxCardW = w - dp(24).toFloat()
+                val textMain = ellipsizeToWidth(mainStr, primaryTextPaint, maxCardW - padX * 2)
+                val textSub = if (subStr.isNotEmpty()) ellipsizeToWidth(subStr, secondaryTextPaint, maxCardW - padX * 2) else ""
+
+                val needW = max(
+                    primaryTextPaint.measureText(textMain),
+                    if (textSub.isNotEmpty()) secondaryTextPaint.measureText(textSub) else 0f
+                ) + padX * 2
+                val boxW = max((ln.x1 - ln.x0) * w, needW).coerceAtMost(maxCardW)
+                val rawLeft = ln.x0 * w
+                val left = rawLeft.coerceIn(dp(12).toFloat(), max(dp(12).toFloat(), w - dp(12).toFloat() - boxW))
+
+                val lineH1 = primaryTextPaint.fontMetrics.let { it.descent - it.ascent }
+                val lineH2 = if (textSub.isNotEmpty()) secondaryTextPaint.fontMetrics.let { it.descent - it.ascent } + dp(2) else 0f
+                val cardH = lineH1 + lineH2 + padY * 2
+
+                var top = (ln.y0 * h).coerceAtLeast(lastBottom + dp(4))
+                if (top + cardH > maxBottom) continue
+                val rect = RectF(left, top, left + boxW, top + cardH)
+                canvas.drawRoundRect(rect, corner, corner, boxFillPaint)
+                canvas.drawRoundRect(rect, corner, corner, if (ln.isViet) vietStrokePaint else boxStrokePaint)
+
+                val y1Base = top + padY - primaryTextPaint.fontMetrics.ascent
+                canvas.drawText(textMain, left + padX, y1Base, primaryTextPaint)
+                if (textSub.isNotEmpty()) {
+                    val y2Base = top + padY + lineH1 + dp(2) - secondaryTextPaint.fontMetrics.ascent
+                    canvas.drawText(textSub, left + padX, y2Base, secondaryTextPaint)
+                }
+                lastBottom = rect.bottom
+            }
+        }
+
+        private fun ellipsizeToWidth(text: String, paint: Paint, maxW: Float): String {
+            if (paint.measureText(text) <= maxW) return text
+            var end = text.length
+            while (end > 1 && paint.measureText(text.substring(0, end) + "…") > maxW) {
+                end--
+            }
+            return text.substring(0, max(1, end)) + "…"
+        }
+    }
+}
+
+private object LiveTaiTranslator {
+    @Volatile private var loaded = false
+    private val dict = HashMap<String, Pair<String, String>>(16384)
+
+    private val initialMap = mapOf(
+        'ꪀ' to "c", 'ꪁ' to "c", 'ꪂ' to "kh", 'ꪃ' to "kh",
+        'ꪄ' to "kh", 'ꪅ' to "kh", 'ꪆ' to "g", 'ꪇ' to "g",
+        'ꪈ' to "ng", 'ꪉ' to "ng", 'ꪊ' to "ch", 'ꪋ' to "ch",
+        'ꪌ' to "ch", 'ꪍ' to "ch", 'ꪎ' to "x", 'ꪏ' to "x",
+        'ꪐ' to "nh", 'ꪑ' to "nh", 'ꪒ' to "đ", 'ꪓ' to "đ",
+        'ꪔ' to "t", 'ꪕ' to "t", 'ꪖ' to "th", 'ꪗ' to "th",
+        'ꪘ' to "n", 'ꪙ' to "n", 'ꪚ' to "b", 'ꪛ' to "b",
+        'ꪜ' to "p", 'ꪝ' to "p", 'ꪞ' to "ph", 'ꪟ' to "ph",
+        'ꪠ' to "ph", 'ꪡ' to "ph", 'ꪢ' to "m", 'ꪣ' to "m",
+        'ꪤ' to "d", 'ꪥ' to "d", 'ꪦ' to "l", 'ꪧ' to "l",
+        'ꪨ' to "l", 'ꪩ' to "l", 'ꪪ' to "v", 'ꪫ' to "v",
+        'ꪬ' to "h", 'ꪭ' to "h", 'ꪮ' to "", 'ꪯ' to ""
+    )
+
+    private val vowelMap = mapOf(
+        'ꪰ' to "ă", 'ꪱ' to "a", 'ꪲ' to "i", 'ꪳ' to "ư",
+        'ꪴ' to "u", 'ꪵ' to "e", 'ꪶ' to "ô", 'ꪷ' to "o",
+        'ꪸ' to "ia", 'ꪹ' to "ưa", 'ꪺ' to "ua", 'ꪻ' to "ơ",
+        'ꪼ' to "ay", 'ꪽ' to "an", 'ꪾ' to "ăm", '꪿' to "",
+        '꫁' to ""
+    )
+
+    private val finalMap = mapOf(
+        'ꪀ' to "c", 'ꪁ' to "c", 'ꪈ' to "ng", 'ꪉ' to "ng",
+        'ꪒ' to "t", 'ꪓ' to "t", 'ꪔ' to "t", 'ꪕ' to "t",
+        'ꪘ' to "n", 'ꪙ' to "n", 'ꪚ' to "p", 'ꪛ' to "p",
+        'ꪜ' to "p", 'ꪝ' to "p", 'ꪢ' to "m", 'ꪣ' to "m",
+        'ꪤ' to "y", 'ꪥ' to "y", 'ꪪ' to "o", 'ꪫ' to "o"
+    )
+
+    fun ensureLoaded(assets: AssetManager) {
+        if (loaded) return
+        synchronized(this) {
+            if (loaded) return
+            try {
+                val jsonText = assets.open("flutter_assets/assets/data/thai_sonla_dictionary.json")
+                    .bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val arr = JSONArray(jsonText)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val t = obj.optString("t").trim()
+                    if (t.isEmpty()) continue
+                    val r = obj.optString("r").trim()
+                    val v = obj.optString("v").trim()
+                    if (!dict.containsKey(t)) {
+                        dict[t] = Pair(r, v)
+                    }
+                }
+            } catch (_: Exception) {}
+            loaded = true
+        }
+    }
+
+    fun translateLine(line: String): Pair<String, String> {
+        val tokens = line.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return Pair("", "")
+        val romans = ArrayList<String>(tokens.size)
+        val viets = ArrayList<String>(tokens.size)
+        var i = 0
+        while (i < tokens.size) {
+            var matched = false
+            if (i + 1 < tokens.size) {
+                val two = "${tokens[i]} ${tokens[i + 1]}"
+                val hit2 = dict[two]
+                if (hit2 != null) {
+                    romans.add(hit2.first.ifEmpty { fallbackRoman(two) })
+                    viets.add(firstGloss(hit2.second).ifEmpty { hit2.first })
+                    i += 2
+                    matched = true
+                }
+            }
+            if (!matched) {
+                val tok = tokens[i]
+                val hit = dict[tok]
+                if (hit != null) {
+                    val rm = hit.first.ifEmpty { fallbackRoman(tok) }
+                    romans.add(rm)
+                    viets.add(firstGloss(hit.second).ifEmpty { rm })
+                } else {
+                    val rm = fallbackRoman(tok)
+                    romans.add(rm)
+                    viets.add(rm)
+                }
+                i++
+            }
+        }
+        return Pair(romans.joinToString(" "), viets.joinToString(" "))
+    }
+
+    private fun firstGloss(v: String): String {
+        val clean = v.trim()
+        if (clean.isEmpty()) return ""
+        val cut = clean.split(';', ',', '/').firstOrNull()?.trim() ?: clean
+        return cut
+    }
+
+    private fun fallbackRoman(token: String): String {
+        if (token.none { it in '\uAA80'..'\uAADF' }) return token
+        var preVowel = ""
+        var initCons = ""
+        var postVowel = ""
+        var finalCons = ""
+        var seenInit = false
+        for (ch in token) {
+            when {
+                ch == 'ꪵ' || ch == 'ꪶ' || ch == 'ꪹ' || ch == 'ꪻ' || ch == 'ꪼ' -> {
+                    preVowel += vowelMap[ch] ?: ""
+                }
+                ch in '\uAA80'..'\uAAAF' -> {
+                    if (!seenInit) {
+                        initCons = initialMap[ch] ?: ""
+                        seenInit = true
+                    } else {
+                        finalCons = finalMap[ch] ?: ""
+                    }
+                }
+                ch in '\uAAB0'..'\uAAC2' -> {
+                    postVowel += vowelMap[ch] ?: ""
+                }
+                else -> {}
+            }
+        }
+        val vowel = if (preVowel.isNotEmpty() || postVowel.isNotEmpty()) preVowel + postVowel else "o"
+        val res = initCons + vowel + finalCons
+        return res.ifEmpty { token }
+    }
+}
+""".replace("__PKG__", pkg)
+    (pkg_dir / "LiveCameraOcrActivity.kt").write_text(live_camera_kt, encoding="utf-8")
+    print("[OK] Wrote MainActivity.kt, FontWatchdogReceiver.kt, TaiFontAutoInstallerService.kt, TaiSonLaInputMethodService.kt, OfflineTaiOcrEngine.kt, and LiveCameraOcrActivity.kt")
 
 
 def configure_app_icons():

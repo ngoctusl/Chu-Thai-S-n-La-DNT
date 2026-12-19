@@ -298,6 +298,92 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
     return text.toString();
   }
 
+  /// Chép lời & dịch trực tiếp từ tệp âm thanh (.mp3, .m4a, .wav, .ogg...) bằng Gemini Multimodal
+  static Future<Map<String, dynamic>> transcribeAudio({
+    required Uint8List audioBytes,
+    required String mimeType,
+    required AppSettings settings,
+    required bool isVietToTai,
+  }) async {
+    final b64 = base64Encode(audioBytes);
+    final prompt = isVietToTai
+        ? 'Hãy nghe kỹ đoạn âm thanh này (tiếng Việt hoặc xen tiếng Thái). '
+            'Chép chính xác toàn bộ lời nói thành văn bản tiếng Việt trong trường "transcript", '
+            'đồng thời dịch sang chữ Thái Sơn La chuẩn (tai_script), phiên âm (transliteration) và nghĩa tiếng Việt (vietnamese_translation). '
+            'CHỈ TRẢ VỀ JSON HỢP LỆ: {"transcript": "...", "tai_script": "...", "transliteration": "...", "vietnamese_translation": "...", "notes": "..."}'
+        : 'Hãy nghe kỹ đoạn âm thanh này (giọng nói tiếng Thái Sơn La hoặc tiếng Việt). '
+            'Chép chính xác lời nói thành chữ Thái Sơn La trong trường "tai_script", phiên âm tiếng Thái sang chữ quốc ngữ trong "transliteration" và "transcript", '
+            'cùng bản dịch tiếng Việt tự nhiên trong "vietnamese_translation". '
+            'CHỈ TRẢ VỀ JSON HỢP LỆ: {"transcript": "...", "tai_script": "...", "transliteration": "...", "vietnamese_translation": "...", "notes": "..."}';
+
+    final rawJson = await _runWithKeyRotation(
+      settings: settings,
+      runner: (key) => _callGeminiAudio(
+        apiKey: key,
+        model: settings.modelName.trim().isEmpty ? 'gemini-2.5-flash' : settings.modelName.trim(),
+        base64Audio: b64,
+        mimeType: mimeType,
+        prompt: prompt,
+      ),
+    );
+    final clean = _extractJson(rawJson);
+    final decoded = jsonDecode(clean);
+    if (decoded is Map) {
+      return Map<String, dynamic>.from(decoded);
+    }
+    throw Exception('Không phân tích được kết quả chép lời âm thanh.');
+  }
+
+  static Future<String> _callGeminiAudio({
+    required String apiKey,
+    required String model,
+    required String base64Audio,
+    required String mimeType,
+    required String prompt,
+  }) async {
+    final uri = Uri.parse(
+      'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${Uri.encodeComponent(apiKey)}',
+    );
+    final res = await http.post(
+      uri,
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'system_instruction': {
+          'parts': [
+            {'text': _sonLaSystemPrompt}
+          ]
+        },
+        'contents': [
+          {
+            'parts': [
+              {'text': prompt},
+              {
+                'inline_data': {
+                  'mime_type': mimeType,
+                  'data': base64Audio,
+                }
+              }
+            ]
+          }
+        ],
+        'generationConfig': {
+          'temperature': 0.15,
+          'responseMimeType': 'application/json',
+        },
+      }),
+    ).timeout(const Duration(seconds: 75));
+
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception('Lỗi Gemini Audio (${res.statusCode}): ${_extractError(res.body)}');
+    }
+    final data = jsonDecode(res.body);
+    final text = data['candidates']?[0]?['content']?['parts']?[0]?['text'];
+    if (text == null || text.toString().trim().isEmpty) {
+      throw Exception('AI không nghe thấy lời nói rõ ràng trong tệp âm thanh.');
+    }
+    return text.toString();
+  }
+
   static Future<String> _callGeminiText({
     required String apiKey,
     required String model,

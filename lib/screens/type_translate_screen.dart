@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../data/tai_sonla_dictionary.dart';
@@ -35,6 +36,9 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
   bool _showTaiKeyboard = false; // CHỈ hiện lên khi người dùng chạm vào ô gõ chữ Thái
   bool _isTranslatingAi = false;
   bool _isListeningVoice = false;
+  bool _isRecordingFallback = false;
+  bool _isProcessingAudio = false;
+  String? _audioStatusLabel;
   OcrResult? _aiResult;
   String? _aiError;
 
@@ -85,22 +89,77 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
   }
 
   Future<void> _listenVoiceInput() async {
-    if (_isListeningVoice) {
-      await NativeBridgeService.stopVoiceRecognition();
-      if (mounted) setState(() => _isListeningVoice = false);
+    if (_isProcessingAudio) return;
+
+    // Nếu đang ghi âm micro dự phòng -> bấm lần 2 để dừng & chép lời
+    if (_isRecordingFallback) {
+      setState(() {
+        _isRecordingFallback = false;
+        _isListeningVoice = false;
+        _audioStatusLabel = 'Đang xử lý đoạn ghi âm...';
+      });
+      final recRes = await NativeBridgeService.stopAudioRecording();
+      if (!mounted) return;
+      if (recRes['ok'] == true && recRes['bytes'] is Uint8List) {
+        await _processAudioBytes(
+          bytes: recRes['bytes'] as Uint8List,
+          mime: (recRes['mime'] ?? 'audio/mp4').toString(),
+          fileName: (recRes['name'] ?? 'ghi_am_micro.m4a').toString(),
+        );
+      } else {
+        setState(() => _audioStatusLabel = null);
+        final msg = (recRes['message'] ?? 'Không thu được giọng nói').toString();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg), duration: const Duration(seconds: 3)),
+        );
+      }
       return;
     }
+
+    if (_isListeningVoice) {
+      await NativeBridgeService.stopVoiceRecognition();
+      if (mounted) {
+        setState(() {
+          _isListeningVoice = false;
+          _audioStatusLabel = null;
+        });
+      }
+      return;
+    }
+
     await TaiSpeechService.stop();
     setState(() {
       _isListeningVoice = true;
       _showTaiKeyboard = false;
+      _audioStatusLabel = _isVietToTai ? 'Đang nghe Tiếng Việt...' : 'Đang nghe Tiếng Thái...';
     });
+
     final res = await NativeBridgeService.startVoiceRecognition(locale: 'vi-VN');
     if (!mounted) return;
-    setState(() => _isListeningVoice = false);
+    setState(() {
+      _isListeningVoice = false;
+      _audioStatusLabel = null;
+    });
 
     final status = (res['status'] ?? '').toString();
     if (status == 'cancelled') return;
+
+    // Nếu máy không có Dịch vụ giọng nói Google (ví dụ máy nội địa) -> tự động chuyển sang ghi âm Micro trực tiếp nếu có API Key
+    if (status == 'no_speech_service' || (status != 'ok' && widget.settings.apiKeysList.isNotEmpty && (res['message'] ?? '').toString().contains('mã'))) {
+      if (widget.settings.apiKeysList.isNotEmpty) {
+        final recStart = await NativeBridgeService.startAudioRecording();
+        if (!mounted) return;
+        if (recStart['ok'] == true) {
+          setState(() {
+            _isRecordingFallback = true;
+            _isListeningVoice = true;
+            _audioStatusLabel = 'Đang ghi âm trực tiếp... Bấm nút Đỏ để dừng & dịch';
+          });
+          return;
+        }
+      }
+    }
+
     if (status != 'ok') {
       final err = (res['message'] ?? 'Không nghe rõ giọng nói').toString();
       ScaffoldMessenger.of(context).showSnackBar(
@@ -108,6 +167,7 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
       );
       return;
     }
+
     final text = (res['text'] ?? '').toString().trim();
     if (text.isEmpty) return;
 
@@ -133,9 +193,144 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
     });
   }
 
+  Future<void> _pickAndTranscribeAudio() async {
+    if (_isProcessingAudio) return;
+    await TaiSpeechService.stop();
+    final picked = await NativeBridgeService.pickAudioFile();
+    if (!mounted) return;
+    if (picked['cancelled'] == true) return;
+    if (picked['ok'] != true || picked['bytes'] is! Uint8List) {
+      final msg = (picked['message'] ?? 'Không đọc được tệp âm thanh').toString();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(msg), duration: const Duration(seconds: 3)),
+      );
+      return;
+    }
+    await _processAudioBytes(
+      bytes: picked['bytes'] as Uint8List,
+      mime: (picked['mime'] ?? 'audio/mp4').toString(),
+      fileName: (picked['name'] ?? 'audio.m4a').toString(),
+    );
+  }
+
+  Future<void> _processAudioBytes({
+    required Uint8List bytes,
+    required String mime,
+    required String fileName,
+  }) async {
+    if (widget.settings.apiKeysList.isEmpty) {
+      setState(() => _audioStatusLabel = null);
+      if (!mounted) return;
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Cần Gemini API Key để chép lời âm thanh', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          content: Text(
+            'Đã chọn tệp "$fileName". Để tự động nghe & chuyển tệp âm thanh (.mp3, .m4a, .wav...) thành văn bản và dịch Chữ Thái Sơn La, vui lòng nhập Gemini API Key miễn phí trong Cài đặt.',
+            style: const TextStyle(fontSize: 13.5),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Đóng')),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                widget.onOpenSettings();
+              },
+              child: const Text('Mở Cài đặt'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _isProcessingAudio = true;
+      _audioStatusLabel = 'Đang nghe & chép lời "$fileName"...';
+      _aiError = null;
+    });
+
+    try {
+      final data = await AiOcrService.transcribeAudio(
+        audioBytes: bytes,
+        mimeType: mime,
+        settings: widget.settings,
+        isVietToTai: _isVietToTai,
+      );
+      if (!mounted) return;
+      final transcript = (data['transcript'] ?? '').toString().trim();
+      final taiScript = (data['tai_script'] ?? '').toString().trim();
+      final translit = (data['transliteration'] ?? '').toString().trim();
+      final viet = (data['vietnamese_translation'] ?? '').toString().trim();
+      final notes = (data['notes'] ?? '').toString().trim();
+
+      if (_isVietToTai) {
+        _controller.text = transcript.isNotEmpty ? transcript : viet;
+      } else {
+        if (taiScript.isNotEmpty) {
+          _controller.text = taiScript;
+        } else if (transcript.isNotEmpty) {
+          _controller.text = TaiTransliterator.romanToTai(transcript);
+        }
+      }
+
+      if (taiScript.isNotEmpty || viet.isNotEmpty) {
+        final fallback = TaiTransliterator.translateOffline(
+          taiScript.isNotEmpty ? taiScript : _controller.text,
+        );
+        _aiResult = OcrResult(
+          id: DateTime.now().millisecondsSinceEpoch.toString(),
+          createdAt: DateTime.now(),
+          taiScript: taiScript.isNotEmpty ? taiScript : fallback.taiScript,
+          transliteration: translit.isNotEmpty ? translit : fallback.transliteration,
+          ruleTransliteration: fallback.transliteration,
+          vietnameseTranslation: viet.isNotEmpty ? viet : fallback.vietnamese,
+          breakdown: fallback.breakdown
+              .map((s) => WordGloss(
+                    tai: s.tai,
+                    transliteration: s.roman,
+                    vietnamese: s.vietGloss,
+                    note: s.series,
+                  ))
+              .toList(),
+          notes: notes.isNotEmpty ? notes : 'Chép lời từ tệp âm thanh "$fileName"',
+          sourceLabel: 'Âm thanh: $fileName',
+        );
+      }
+
+      setState(() {
+        _isProcessingAudio = false;
+        _audioStatusLabel = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Đã chép lời & dịch xong tệp "$fileName"!'),
+          backgroundColor: const Color(0xFF0E7C66),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isProcessingAudio = false;
+        _audioStatusLabel = null;
+        _aiError = e.toString().replaceFirst('Exception: ', '');
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Lỗi xử lý âm thanh: ${_aiError ?? e}'),
+          backgroundColor: Colors.red.shade700,
+          duration: const Duration(seconds: 4),
+        ),
+      );
+    }
+  }
+
   @override
   void dispose() {
-    if (_isListeningVoice) {
+    if (_isRecordingFallback) {
+      NativeBridgeService.stopAudioRecording();
+    } else if (_isListeningVoice) {
       NativeBridgeService.stopVoiceRecognition();
     }
     _inputFocusNode.dispose();
@@ -449,6 +644,48 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
                             hintStyle: const TextStyle(fontFamily: null, fontSize: 13.5, color: AppTheme.textMuted),
                           ),
                         ),
+                        if (_audioStatusLabel != null)
+                          Container(
+                            margin: const EdgeInsets.only(top: 4, bottom: 4),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: (_isListeningVoice || _isRecordingFallback)
+                                  ? Colors.red.withValues(alpha: 0.08)
+                                  : AppTheme.softIndigo,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Row(
+                              children: [
+                                if (_isProcessingAudio)
+                                  const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                else
+                                  Icon(
+                                    Icons.graphic_eq_rounded,
+                                    size: 16,
+                                    color: (_isListeningVoice || _isRecordingFallback)
+                                        ? Colors.red.shade700
+                                        : AppTheme.primaryIndigo,
+                                  ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    _audioStatusLabel!,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: (_isListeningVoice || _isRecordingFallback)
+                                          ? Colors.red.shade800
+                                          : AppTheme.primaryIndigo,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         const Divider(height: 8),
                         Row(
                           children: [
@@ -460,9 +697,19 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
                               icon: Icon(
                                 _isListeningVoice ? Icons.stop_circle_rounded : Icons.mic_rounded,
                                 color: _isListeningVoice ? Colors.red : AppTheme.primaryIndigo,
+                                size: 21,
+                              ),
+                              onPressed: _isProcessingAudio ? null : _listenVoiceInput,
+                            ),
+                            IconButton(
+                              tooltip: 'Đưa file âm thanh lên (.mp3, .m4a, .wav...)',
+                              visualDensity: VisualDensity.compact,
+                              icon: Icon(
+                                Icons.audio_file_rounded,
+                                color: _isProcessingAudio ? AppTheme.textMuted : AppTheme.primaryIndigo,
                                 size: 20,
                               ),
-                              onPressed: _listenVoiceInput,
+                              onPressed: _isProcessingAudio ? null : _pickAndTranscribeAudio,
                             ),
                             if (!_isVietToTai && _useTaiKeyboardMode)
                               IconButton(

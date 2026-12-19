@@ -62,6 +62,65 @@ class NativeBridgeService {
     return imageBytes;
   }
 
+  /// Chọn file âm thanh từ máy (.mp3, .m4a, .wav, .ogg, .aac...) để chép lời & dịch
+  static Future<Map<String, dynamic>> pickAudioFile() async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('pickAudioFile');
+      if (res is Map) {
+        return Map<String, dynamic>.from(res);
+      }
+    } catch (e) {
+      return {'ok': false, 'message': 'Không thể chọn tệp âm thanh: $e'};
+    }
+    return const {'ok': false, 'cancelled': true};
+  }
+
+  /// Bắt đầu ghi âm Micro trực tiếp (dự phòng khi máy không có Dịch vụ giọng nói Google)
+  static Future<Map<String, dynamic>> startAudioRecording() async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('startAudioRecording');
+      if (res is Map) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'message': 'Lỗi ghi âm: $e'};
+    }
+    return const {'ok': false, 'message': 'Không khởi động được ghi âm'};
+  }
+
+  /// Dừng ghi âm Micro trực tiếp và trả về bytes âm thanh (.m4a)
+  static Future<Map<String, dynamic>> stopAudioRecording() async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('stopAudioRecording');
+      if (res is Map) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'message': 'Lỗi dừng ghi âm: $e'};
+    }
+    return const {'ok': false, 'message': 'Không dừng được ghi âm'};
+  }
+
+  /// Mở Camera dịch trực tiếp Chữ Thái Sơn La (AR overlay + nút Tạm dừng & Chụp vào app)
+  static Future<String?> openLiveCameraOcr() async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('openLiveCameraOcr');
+      if (res is Map && res['ok'] == true && res['path'] is String) {
+        final p = (res['path'] as String).trim();
+        if (p.isNotEmpty) return p;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Xoay nhanh ảnh đang quét theo góc 90° (quarterTurns = 1: xoay phải 90°)
+  static Future<Uint8List> rotateImageBytes(Uint8List imageBytes, {int quarterTurns = 1}) async {
+    try {
+      final res = await _channel.invokeMethod<Uint8List>('rotateImageBytes', {
+        'imageBytes': imageBytes,
+        'quarterTurns': quarterTurns,
+      });
+      if (res != null && res.isNotEmpty) return res;
+    } catch (_) {}
+    return imageBytes;
+  }
+
   /// Lấy thông tin hãng máy và trạng thái cài đặt Chủ đề / zFont 3
   static Future<Map<String, dynamic>> getDeviceBrandInfo() async {
     try {

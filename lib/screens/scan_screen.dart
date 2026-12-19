@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -50,6 +52,7 @@ class _ScanScreenState extends State<ScanScreen> {
   bool _showLineByLineMode = true;
   final TextEditingController _lineEditCtrl = TextEditingController();
   double? _imageAspectRatio;
+  ui.Image? _decodedUiImage;
   bool _savingLineSample = false;
 
   @override
@@ -60,6 +63,8 @@ class _ScanScreenState extends State<ScanScreen> {
 
   @override
   void dispose() {
+    _decodedUiImage?.dispose();
+    _decodedUiImage = null;
     _inlineEditCtrl.dispose();
     _lineEditCtrl.dispose();
     super.dispose();
@@ -68,12 +73,20 @@ class _ScanScreenState extends State<ScanScreen> {
   Future<void> _computeImageAspect(Uint8List bytes) async {
     try {
       final decoded = await decodeImageFromList(bytes);
-      if (mounted && decoded.height > 0) {
+      if (!mounted) {
+        decoded.dispose();
+        return;
+      }
+      if (decoded.height > 0) {
+        final prev = _decodedUiImage;
         setState(() {
           _imageAspectRatio = decoded.width / decoded.height;
+          _decodedUiImage = decoded;
         });
+        prev?.dispose();
+      } else {
+        decoded.dispose();
       }
-      decoded.dispose();
     } catch (_) {}
   }
 
@@ -381,6 +394,43 @@ class _ScanScreenState extends State<ScanScreen> {
     }
   }
 
+  Future<void> _openLiveCamera({bool appendPage = false}) async {
+    setState(() {
+      _errorMsg = null;
+    });
+    try {
+      final capturedPath = await NativeBridgeService.openLiveCameraOcr();
+      if (capturedPath == null || !mounted) return;
+      final file = File(capturedPath);
+      if (!await file.exists()) return;
+      final rawBytes = await file.readAsBytes();
+      if (!mounted) return;
+
+      final cropped = await ImageCropRotateDialog.show(context, rawBytes);
+      if (cropped == null || !mounted) return;
+
+      setState(() {
+        _selectedImageBytes = cropped;
+        _selectedMime = 'image/png';
+        _selectedLineIndex = null;
+        _imageAspectRatio = null;
+      });
+      _computeImageAspect(cropped);
+
+      await _runOcr(
+        cropped,
+        'image/png',
+        'Camera trực tiếp',
+        appendPage: appendPage,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMsg = 'Không thể mở camera trực tiếp: $e';
+      });
+    }
+  }
+
   Future<void> _pickAndScan(ImageSource source, {bool appendPage = false}) async {
     setState(() {
       _errorMsg = null;
@@ -510,7 +560,7 @@ class _ScanScreenState extends State<ScanScreen> {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Nhận diện ngoại tuyến chữ Thái chữ Thái Sơn La cùng chữ số (0–9), tự phân biệt văn bản tiếng Việt nếu có trong ảnh, phiên âm sang cách đọc tiếng Việt, đánh vần, đọc phát âm và tra nghĩa.',
+                  'Nhận diện ngoại tuyến chữ Thái Sơn La cùng chữ số (0–9), tự phân biệt văn bản tiếng Việt nếu có trong ảnh, phiên âm sang cách đọc tiếng Việt, đánh vần, đọc phát âm và tra nghĩa.',
                   style: TextStyle(fontSize: 12.5, color: AppTheme.textDark),
                 ),
                 const SizedBox(height: 10),
@@ -611,7 +661,7 @@ class _ScanScreenState extends State<ScanScreen> {
           children: [
             Expanded(
               child: ElevatedButton.icon(
-                onPressed: _isScanning ? null : () => _pickAndScan(ImageSource.camera),
+                onPressed: _isScanning ? null : () => _openLiveCamera(),
                 icon: const Icon(Icons.camera_alt_rounded),
                 label: const Text('Chụp Camera'),
                 style: ElevatedButton.styleFrom(
@@ -739,9 +789,39 @@ class _ScanScreenState extends State<ScanScreen> {
                       TextButton.icon(
                         onPressed: _isScanning
                             ? null
+                            : () async {
+                                final cur = _selectedImageBytes;
+                                if (cur == null) return;
+                                final rotated = await NativeBridgeService.rotateImageBytes(cur, quarterTurns: 1);
+                                if (!mounted) return;
+                                setState(() {
+                                  _selectedImageBytes = rotated;
+                                  _selectedLineIndex = null;
+                                  _imageAspectRatio = null;
+                                });
+                                _computeImageAspect(rotated);
+                                await _runOcr(rotated, 'image/png', 'Xoay 90° & Quét lại');
+                              },
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(Icons.rotate_right_rounded, size: 17),
+                        label: const Text('Xoay 90°', style: TextStyle(fontSize: 12)),
+                      ),
+                      const SizedBox(width: 4),
+                      TextButton.icon(
+                        onPressed: _isScanning
+                            ? null
                             : () => _runOcr(_selectedImageBytes!, _selectedMime, 'Quét lại ảnh'),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
                         icon: const Icon(Icons.refresh, size: 17),
-                        label: const Text('Quét lại'),
+                        label: const Text('Quét lại', style: TextStyle(fontSize: 12)),
                       ),
                     ],
                   ),
@@ -794,7 +874,14 @@ class _ScanScreenState extends State<ScanScreen> {
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 6),
+                            if (_decodedUiImage != null) ...[
+                              const SizedBox(height: 8),
+                              _LineCropZoomBox(
+                                image: _decodedUiImage!,
+                                box: selBox,
+                              ),
+                            ],
+                            const SizedBox(height: 8),
                             TextField(
                               controller: _lineEditCtrl,
                               maxLines: 2,
@@ -1475,5 +1562,230 @@ class _ScanScreenState extends State<ScanScreen> {
         ),
       ],
     );
+  }
+}
+
+
+class _LineCropZoomBox extends StatefulWidget {
+  final ui.Image image;
+  final OcrLineBox box;
+
+  const _LineCropZoomBox({
+    required this.image,
+    required this.box,
+  });
+
+  @override
+  State<_LineCropZoomBox> createState() => _LineCropZoomBoxState();
+}
+
+class _LineCropZoomBoxState extends State<_LineCropZoomBox> {
+  final TransformationController _transformCtrl = TransformationController();
+
+  @override
+  void didUpdateWidget(covariant _LineCropZoomBox oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.box.index != widget.box.index || oldWidget.image != widget.image) {
+      _transformCtrl.value = Matrix4.identity();
+    }
+  }
+
+  @override
+  void dispose() {
+    _transformCtrl.dispose();
+    super.dispose();
+  }
+
+  void _openFullZoomDialog() {
+    final fullCtrl = TransformationController();
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        insetPadding: const EdgeInsets.all(12),
+        backgroundColor: const Color(0xFF0F172A),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 8, 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Ảnh gốc Dòng #${widget.box.index + 1} (Zoom tay 2 ngón)',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.refresh_rounded, color: Colors.white70, size: 20),
+                    tooltip: 'Đặt lại zoom',
+                    onPressed: () => fullCtrl.value = Matrix4.identity(),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded, color: Colors.white, size: 22),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(
+              height: 280,
+              width: double.infinity,
+              child: ClipRRect(
+                borderRadius: const BorderRadius.vertical(bottom: Radius.circular(14)),
+                child: Container(
+                  color: Colors.white,
+                  child: InteractiveViewer(
+                    transformationController: fullCtrl,
+                    minScale: 1.0,
+                    maxScale: 8.0,
+                    boundaryMargin: const EdgeInsets.all(100),
+                    child: CustomPaint(
+                      painter: _LineCropPainter(image: widget.image, box: widget.box),
+                      size: const Size(double.infinity, 280),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ).then((_) => fullCtrl.dispose());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.65), width: 1.1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: const BoxDecoration(
+              color: Color(0xFFFEF3C7),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(7)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.zoom_in_rounded, size: 14, color: Color(0xFFB45309)),
+                const SizedBox(width: 4),
+                const Expanded(
+                  child: Text(
+                    'Ảnh gốc dòng này • Kéo & phóng to 2 ngón',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF92400E),
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                InkWell(
+                  onTap: () => _transformCtrl.value = Matrix4.identity(),
+                  borderRadius: BorderRadius.circular(4),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                    child: Icon(Icons.refresh_rounded, size: 15, color: Color(0xFF92400E)),
+                  ),
+                ),
+                InkWell(
+                  onTap: _openFullZoomDialog,
+                  borderRadius: BorderRadius.circular(4),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                    child: Icon(Icons.fullscreen_rounded, size: 16, color: Color(0xFF92400E)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(
+            height: 118,
+            width: double.infinity,
+            child: ClipRRect(
+              borderRadius: const BorderRadius.vertical(bottom: Radius.circular(7)),
+              child: InteractiveViewer(
+                transformationController: _transformCtrl,
+                minScale: 1.0,
+                maxScale: 6.0,
+                panEnabled: true,
+                scaleEnabled: true,
+                boundaryMargin: const EdgeInsets.all(80),
+                child: CustomPaint(
+                  painter: _LineCropPainter(image: widget.image, box: widget.box),
+                  size: const Size(double.infinity, 118),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LineCropPainter extends CustomPainter {
+  final ui.Image image;
+  final OcrLineBox box;
+
+  const _LineCropPainter({
+    required this.image,
+    required this.box,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final iw = image.width.toDouble();
+    final ih = image.height.toDouble();
+    if (iw <= 0 || ih <= 0 || size.width <= 0 || size.height <= 0) return;
+
+    final rawW = (box.x1 - box.x0).clamp(0.05, 1.0);
+    final rawH = (box.y1 - box.y0).clamp(0.02, 1.0);
+    final padX = (rawW * 0.06).clamp(0.02, 0.06);
+    final padY = (rawH * 0.32).clamp(0.012, 0.045);
+
+    final sx0 = ((box.x0 - padX) * iw).clamp(0.0, iw - 1);
+    final sy0 = ((box.y0 - padY) * ih).clamp(0.0, ih - 1);
+    final sx1 = ((box.x1 + padX) * iw).clamp(sx0 + 1, iw);
+    final sy1 = ((box.y1 + padY) * ih).clamp(sy0 + 1, ih);
+
+    final srcRect = Rect.fromLTRB(sx0, sy0, sx1, sy1);
+    final srcAspect = srcRect.width / srcRect.height;
+    final dstAspect = size.width / size.height;
+
+    late Rect dstRect;
+    if (srcAspect > dstAspect) {
+      final h = size.width / srcAspect;
+      final top = (size.height - h) / 2.0;
+      dstRect = Rect.fromLTWH(0, top, size.width, h);
+    } else {
+      final w = size.height * srcAspect;
+      final left = (size.width - w) / 2.0;
+      dstRect = Rect.fromLTWH(left, 0, w, size.height);
+    }
+
+    final paint = Paint()..filterQuality = FilterQuality.high;
+    canvas.drawImageRect(image, srcRect, dstRect, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _LineCropPainter oldDelegate) {
+    return oldDelegate.image != image ||
+        oldDelegate.box.index != box.index ||
+        oldDelegate.box.x0 != box.x0 ||
+        oldDelegate.box.y0 != box.y0 ||
+        oldDelegate.box.x1 != box.x1 ||
+        oldDelegate.box.y1 != box.y1;
   }
 }
