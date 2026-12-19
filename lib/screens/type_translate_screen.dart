@@ -226,17 +226,13 @@ class _TypeTranslateScreenState extends State<TypeTranslateScreen> {
         builder: (ctx) => AlertDialog(
           title: const Text('Cần Gemini API Key để chép lời âm thanh', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
           content: Text(
-            'Đã chọn tệp "$fileName". Để tự động nghe & chuyển tệp âm thanh (.mp3, .m4a, .wav...) thành văn bản và dịch Chữ Thái Sơn La, vui lòng nhập Gemini API Key miễn phí trong Cài đặt.',
+            'Đã chọn tệp "$fileName". Để tự động nghe & chuyển tệp âm thanh (.mp3, .m4a, .wav...) thành văn bản và dịch Chữ Thái Sơn La, vui lòng bấm biểu tượng Cài đặt (góc trên bên phải) để nhập Gemini API Key miễn phí.',
             style: const TextStyle(fontSize: 13.5),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Đóng')),
             ElevatedButton(
-              onPressed: () {
-                Navigator.pop(ctx);
-                widget.onOpenSettings();
-              },
-              child: const Text('Mở Cài đặt'),
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Đã hiểu'),
             ),
           ],
         ),

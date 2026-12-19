@@ -1141,7 +1141,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La chữ Thái Sơn La - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode = 94")
+            appendLine("versionCode = 95")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La chữ Thái Sơn La + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -3935,49 +3935,6 @@ object OfflineTaiOcrEngine {{
      * bằng phương sai hình chiếu ngang (Horizontal Projection Variance) trên ảnh thu nhỏ (<20ms).
      * Chỉ xoay khi cải thiện phương sai >= 12% để tuyệt đối không làm lệch ảnh thẳng.
      */
-    /// Tự động phát hiện ảnh chụp ngang 90 độ (chữ chạy dọc như trang sách xoay ngang) bằng phương sai hình chiếu.
-    private fun autoOrientHorizontal(src: Bitmap): Bitmap {{
-        val sw = src.width
-        val sh = src.height
-        if (sw < 160 || sh < 160) return src
-        val scale = 200f / max(sw, sh).toFloat()
-        val tw = max(32, (sw * scale).toInt())
-        val th = max(32, (sh * scale).toInt())
-        val thumb = Bitmap.createScaledBitmap(src, tw, th, true)
-        val px = IntArray(tw * th)
-        thumb.getPixels(px, 0, tw, 0, 0, tw, th)
-        thumb.recycle()
-        val rowSum = DoubleArray(th)
-        val colSum = DoubleArray(tw)
-        for (y in 0 until th) {{
-            val off = y * tw
-            for (x in 0 until tw) {{
-                val p = px[off + x]
-                val lum = (0.299 * ((p shr 16) and 0xFF) + 0.587 * ((p shr 8) and 0xFF) + 0.114 * (p and 0xFF))
-                if (lum < 155.0) {{
-                    rowSum[y] += 1.0
-                    colSum[x] += 1.0
-                }}
-            }}
-        }}
-        val rowMean = rowSum.average()
-        val colMean = colSum.average()
-        var rowVar = 0.0
-        for (v in rowSum) rowVar += (v - rowMean) * (v - rowMean)
-        rowVar /= max(1, th)
-        var colVar = 0.0
-        for (v in colSum) colVar += (v - colMean) * (v - colMean)
-        colVar /= max(1, tw)
-        // Chuẩn hóa theo kích thước để so sánh công bằng khi ảnh hình chữ nhật
-        val normRow = rowVar / max(1.0, (tw * tw).toDouble())
-        val normCol = colVar / max(1.0, (th * th).toDouble())
-        return if (normCol > normRow * 2.35 && colMean > 1.5) {{
-            rotateBitmap(src, 3) // Xoay 270 độ (ngược chiều kim đồng hồ 90 độ) đưa dòng dọc về ngang
-        }} else {{
-            src
-        }}
-    }}
-
     private fun autoDeskewBitmap(src: Bitmap): Bitmap {{
         if (src.width < 160 || src.height < 100) return src
         val previewMax = 420

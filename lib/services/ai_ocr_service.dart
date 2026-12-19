@@ -326,7 +326,16 @@ CHỈ TRẢ VỀ JSON HỢP LỆ (không kèm markdown thừa) theo cấu trúc:
         prompt: prompt,
       ),
     );
-    final clean = _extractJson(rawJson);
+    String clean = rawJson.trim();
+    if (clean.startsWith('```')) {
+      clean = clean.replaceFirst(RegExp(r'^```[a-zA-Z]*\s*'), '');
+      clean = clean.replaceFirst(RegExp(r'\s*```$'), '');
+    }
+    final sIdx = clean.indexOf('{');
+    final eIdx = clean.lastIndexOf('}');
+    if (sIdx >= 0 && eIdx > sIdx) {
+      clean = clean.substring(sIdx, eIdx + 1);
+    }
     final decoded = jsonDecode(clean);
     if (decoded is Map) {
       return Map<String, dynamic>.from(decoded);
