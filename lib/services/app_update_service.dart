@@ -205,7 +205,7 @@ class AppUpdateService {
     if (!context.mounted) return;
     await showDialog<void>(
       context: context,
-      barrierDismissible: false,
+      barrierDismissible: true,
       builder: (_) => _AppUpdateDialog(info: info, initiallyDownloaded: ready),
     );
   }
@@ -300,6 +300,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
       final msg = await NativeBridgeService.downloadAndInstallApk(
         url: widget.info.apkDownloadUrl,
         fileName: widget.info.apkFileName,
+        version: 'v${widget.info.version}',
       );
       if (!mounted) return;
       setState(() {
@@ -455,7 +456,15 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
         ],
       ),
       actions: [
-        if (!_downloading)
+        if (_downloading)
+          TextButton.icon(
+            onPressed: () {
+              if (context.mounted) Navigator.of(context).pop();
+            },
+            icon: const Icon(Icons.open_in_new_off_rounded, size: 16),
+            label: const Text('Ẩn chạy ngầm'),
+          )
+        else
           TextButton(
             onPressed: () async {
               await AppUpdateService.setSkippedVersion(widget.info.version);

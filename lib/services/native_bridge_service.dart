@@ -573,11 +573,13 @@ class NativeBridgeService {
   static Future<String> downloadAndInstallApk({
     required String url,
     required String fileName,
+    String version = '',
   }) async {
     try {
       final res = await _channel.invokeMethod<String>('downloadAndInstallApk', {
         'url': url,
         'fileName': fileName,
+        'version': version,
       });
       return res ?? 'Đã mở trình cài đặt bản cập nhật';
     } on PlatformException catch (e) {
