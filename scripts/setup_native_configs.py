@@ -344,6 +344,10 @@ def configure_kotlin_sources():
     main_activity_kt = f"""package {pkg}
 
 import android.Manifest
+import android.app.PendingIntent
+import android.app.NotificationManager
+import android.app.NotificationChannel
+import android.app.Notification
 import android.media.MediaRecorder
 import android.app.Activity
 import android.content.ContentValues
@@ -848,10 +852,23 @@ class MainActivity : FlutterActivity() {{
                     "downloadApkOnly" -> {{
                         val urlStr = call.argument<String>("url") ?: ""
                         val fileName = call.argument<String>("fileName") ?: "update.apk"
+                        val versionLabel = call.argument<String>("version") ?: ""
                         if (urlStr.isBlank()) {{
                             result.error("UPDATE_URL", "Thiếu thông tin gói cập nhật", null)
                         }} else {{
-                            downloadApkInternal(urlStr, fileName, installAfter = false, result = result)
+                            downloadApkInternal(urlStr, fileName, installAfter = false, versionLabel = versionLabel, result = result)
+                        }}
+                    }}
+                    "showUpdateReadyNotification" -> {{
+                        val fileName = call.argument<String>("fileName") ?: "update.apk"
+                        val versionLabel = call.argument<String>("version") ?: ""
+                        val safeName = if (fileName.endsWith(".apk", ignoreCase = true)) fileName else "$fileName.apk"
+                        val apkFile = File(File(cacheDir, "updates"), safeName)
+                        if (apkFile.exists() && apkFile.length() > 0L) {{
+                            showUpdateReadyNotification(apkFile, versionLabel)
+                            result.success(true)
+                        }} else {{
+                            result.success(false)
                         }}
                     }}
                     "installDownloadedApk" -> {{
@@ -895,6 +912,7 @@ class MainActivity : FlutterActivity() {{
         urlStr: String,
         fileName: String,
         installAfter: Boolean,
+        versionLabel: String = "",
         result: MethodChannel.Result
     ) {{
         Thread {{
@@ -985,6 +1003,7 @@ class MainActivity : FlutterActivity() {{
                             result.error("INSTALL_ERR", e.message ?: "Không thể mở trình cài đặt", null)
                         }}
                     }} else {{
+                        showUpdateReadyNotification(outFile, versionLabel)
                         result.success(safeName)
                     }}
                 }}
@@ -1020,6 +1039,84 @@ class MainActivity : FlutterActivity() {{
         }}
         startActivity(installIntent)
         return "Đã tải xong — vui lòng xác nhận Cài đặt trên màn hình."
+    }}
+
+    override fun onResume() {{
+        super.onResume()
+        handleInstallIntentIfPresent(intent)
+    }}
+
+    override fun onNewIntent(intent: Intent) {{
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleInstallIntentIfPresent(intent)
+    }}
+
+    private fun handleInstallIntentIfPresent(inIntent: Intent?) {{
+        val pendingApk = inIntent?.getStringExtra("install_apk_file") ?: return
+        if (pendingApk.isBlank()) return
+        inIntent.removeExtra("install_apk_file")
+        val apkFile = File(File(cacheDir, "updates"), pendingApk)
+        if (apkFile.exists() && apkFile.length() > 0L) {{
+            window?.decorView?.post {{
+                runCatching {{ installApkFile(apkFile) }}
+            }}
+        }}
+    }}
+
+    private fun showUpdateReadyNotification(apkFile: File, versionLabel: String) {{
+        try {{
+            if (Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {{
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4108)
+                return
+            }}
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val channelId = "dnt_app_update_ready"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+                val ch = NotificationChannel(
+                    channelId,
+                    "Cập nhật ứng dụng",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {{
+                    description = "Thông báo khi đã tải xong bản cập nhật để chạm cài đặt ngay"
+                    enableVibration(true)
+                }}
+                nm.createNotificationChannel(ch)
+            }}
+
+            val tapIntent = Intent(this, MainActivity::class.java).apply {{
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra("install_apk_file", apkFile.name)
+            }}
+
+            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+            val contentPi = PendingIntent.getActivity(this, 7701, tapIntent, piFlags)
+
+            val verPart = if (versionLabel.isNotBlank()) " $versionLabel" else ""
+            val title = "Đã tải xong Chữ Thái Sơn La$verPart"
+            val body = "Chạm vào đây để cài đặt bản cập nhật ngay"
+
+            @Suppress("DEPRECATION")
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+                Notification.Builder(this, channelId)
+            }} else {{
+                Notification.Builder(this)
+                    .setPriority(Notification.PRIORITY_HIGH)
+                    .setDefaults(Notification.DEFAULT_ALL)
+            }}
+            builder
+                .setSmallIcon(applicationInfo.icon)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setAutoCancel(true)
+                .setContentIntent(contentPi)
+                .addAction(0, "Cài đặt ngay", contentPi)
+
+            nm.notify(7701, builder.build())
+        }} catch (_: Exception) {{}}
     }}
 
     private fun isPackageInstalled(pkgName: String): Boolean {{
@@ -1141,7 +1238,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La chữ Thái Sơn La - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode = 96")
+            appendLine("versionCode = 98")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La chữ Thái Sơn La + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)

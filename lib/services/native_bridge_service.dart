@@ -554,6 +554,22 @@ class NativeBridgeService {
   }
 
   /// Tải trực tiếp file APK cập nhật và mở trình cài đặt Android (không hiện đường dẫn)
+  /// Hiển thị thông báo hệ thống để người dùng chạm vào là cài đặt bản cập nhật ngay
+  static Future<bool> showUpdateReadyNotification({
+    required String fileName,
+    String version = '',
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<bool>('showUpdateReadyNotification', {
+        'fileName': fileName,
+        'version': version,
+      });
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<String> downloadAndInstallApk({
     required String url,
     required String fileName,
@@ -589,11 +605,13 @@ class NativeBridgeService {
   static Future<String> downloadApkOnly({
     required String url,
     required String fileName,
+    String version = '',
   }) async {
     try {
       final res = await _channel.invokeMethod<String>('downloadApkOnly', {
         'url': url,
         'fileName': fileName,
+        'version': version,
       });
       return res ?? fileName;
     } on PlatformException catch (e) {

@@ -57,11 +57,11 @@ jobs:
       - name: Configure Android, IME Keyboard & patch pub-cache
         run: python3 scripts/setup_native_configs.py
 
-      - name: Build Android Release APK
+      - name: Build Android Release APK (64-bit arm64-v8a)
         run: |
           for attempt in 1 2 3; do
             echo "Build attempt $attempt/3..."
-            if flutter build apk --release; then
+            if flutter build apk --release --target-platform android-arm64; then
               exit 0
             fi
             echo "Build failed, waiting 15s before retry..."

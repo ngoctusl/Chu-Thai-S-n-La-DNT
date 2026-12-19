@@ -169,10 +169,18 @@ class AppUpdateService {
         fileName: info.apkFileName,
         expectedSize: info.apkSizeBytes,
       );
-      if (alreadyReady) return true;
+      final verTag = 'v${info.version}';
+      if (alreadyReady) {
+        await NativeBridgeService.showUpdateReadyNotification(
+          fileName: info.apkFileName,
+          version: verTag,
+        );
+        return true;
+      }
       await NativeBridgeService.downloadApkOnly(
         url: info.apkDownloadUrl,
         fileName: info.apkFileName,
+        version: verTag,
       );
       return true;
     } catch (_) {
