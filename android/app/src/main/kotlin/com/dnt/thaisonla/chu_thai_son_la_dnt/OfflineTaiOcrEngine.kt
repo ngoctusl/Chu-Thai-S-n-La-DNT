@@ -2716,7 +2716,7 @@ object OfflineTaiOcrEngine {
                                 mw.text.trim().any { ch -> ch in 'A'..'Z' || ch in 'a'..'z' || ch.code in 0x00C0..0x1EF9 }
                         }
                         val txt = words.joinToString(" ") { it.text.trim() }.trim()
-                        val toks = txt.split(Regex("\s+")).map { it.trim('.', ',', ':', ';', '!', '?', '(', ')') }.filter { it.isNotEmpty() }
+                        val toks = txt.split(Regex("\\s+")).map { it.trim('.', ',', ':', ';', '!', '?', '(', ')') }.filter { it.isNotEmpty() }
                         val validCnt = toks.count { isValidVietLatinToken(it) }
                         val ratio = if (toks.isNotEmpty()) validCnt.toFloat() / toks.size else 0f
                         if (hasVietnameseDiacritic(txt) && validCnt >= 1 && ratio >= 0.65f) {
@@ -2741,7 +2741,7 @@ object OfflineTaiOcrEngine {
                         mw.text.trim().any { ch -> ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' || ch.code in 0x00C0..0x1EF9 }
                 }.sortedBy { it.box.left }
                 val vietLineText = lineViet.joinToString(" ") { it.text.trim() }.trim()
-                val vietToks = vietLineText.split(Regex("\s+")).map { it.trim('.', ',', ':', ';', '!', '?', '(', ')') }.filter { it.isNotEmpty() }
+                val vietToks = vietLineText.split(Regex("\\s+")).map { it.trim('.', ',', ':', ';', '!', '?', '(', ')') }.filter { it.isNotEmpty() }
                 val validVietCount = vietToks.count { isValidVietLatinToken(it) }
                 val vietTokenRatio = if (vietToks.isNotEmpty()) validVietCount.toFloat() / vietToks.size else 0f
                 val vietCovRatio = if (vietLineText.isNotEmpty()) {
@@ -2750,7 +2750,7 @@ object OfflineTaiOcrEngine {
                     vietCovW.toFloat() / lineSpanW.toFloat()
                 } else 0f
                 val noisyPunctCnt = vietLineText.count { it == '(' || it == ')' || it == ';' || it == '|' || it == '[' || it == ']' }
-                val numCellRe = Regex("^(?:\d+(?:[.,:/-]\d+)*|[IVX]{1,4})[.):%]?$")
+                val numCellRe = Regex("^(?:\\d+(?:[.,:/-]\\d+)*|[IVX]{1,4})[.):%]?$")
                 val tableHeaderSet = setOf("TT", "STT", "NO", "NO.")
                 val isPureNumericOrHeader = vietLineText.isNotEmpty() &&
                     vietToks.isNotEmpty() &&
@@ -2791,7 +2791,7 @@ object OfflineTaiOcrEngine {
                     continue
                 }
                 // Nhận diện số thứ tự ở đầu dòng trước bằng ML Kit (VD: 1., 2., ..., 10.) rồi mới cắt phần chữ Thái bên phải cho ONNX
-                val numLeadRe = Regex("^(?:\d{1,4}|[IVX]{1,4})[.):]?$")
+                val numLeadRe = Regex("^(?:\\d{1,4}|[IVX]{1,4})[.):]?$")
                 val leadNumWord = mlWords.filter { mw ->
                     val b = mw.box
                     b.centerY() >= ly0 - lineLh * 0.25f &&
@@ -2807,8 +2807,8 @@ object OfflineTaiOcrEngine {
 
                 val (rawOnnxTxt, lineConf) = runOnnxLine(bw, w, h, ly0, ly1, cropMinX, sb.x1)
                 val cleanedOnnxTxt = rawOnnxTxt
-                    .replace(Regex("[.·•_\-]{3,}"), " ")
-                    .replace(Regex("\s+"), " ")
+                    .replace(Regex("[.·•_\\-]{3,}"), " ")
+                    .replace(Regex("\\s+"), " ")
                     .trim()
                 val lineTxt = (leadNumPrefix + cleanedOnnxTxt).trim()
                 val baseCharCnt = cleanedOnnxTxt.count { ch ->
@@ -2839,12 +2839,9 @@ object OfflineTaiOcrEngine {
             if (onnxLines.isNotEmpty() || onnxViet.isNotEmpty()) {
                 val avgOnnx = if (onnxLines.isNotEmpty()) ((onnxConfSum / onnxLines.size) * 100f).toInt().coerceIn(50, 99) else 85
                 return mapOf(
-                    "taiScript" to onnxLines.joinToString("
-"),
-                    "vietnameseDetected" to onnxViet.joinToString("
-"),
-                    "bilingualScript" to onnxBilingual.joinToString("
-"),
+                    "taiScript" to onnxLines.joinToString("\n"),
+                    "vietnameseDetected" to onnxViet.joinToString("\n"),
+                    "bilingualScript" to onnxBilingual.joinToString("\n"),
                     "numbersDetected" to "",
                     "glyphCount" to onnxGlyphs,
                     "lineCount" to max(onnxLines.size, onnxBilingual.size),
