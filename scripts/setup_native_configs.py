@@ -1296,7 +1296,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La chữ Thái Sơn La - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode = 100")
+            appendLine("versionCode = 101")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La chữ Thái Sơn La + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -6387,6 +6387,10 @@ import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
@@ -6423,7 +6427,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-class LiveCameraOcrActivity : Activity() {
+class LiveCameraOcrActivity : Activity(), SensorEventListener {
 
     private enum class DisplayMode(val label: String) {
         BOTH("Cả 2"),
@@ -6447,7 +6451,9 @@ class LiveCameraOcrActivity : Activity() {
     private val reqCameraPerm = 9101
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ocrExecutor = Executors.newSingleThreadExecutor()
+    private val trackExecutor = Executors.newSingleThreadExecutor()
     private val isProcessing = AtomicBoolean(false)
+    private val isTrackingFrame = AtomicBoolean(false)
 
     private lateinit var textureView: TextureView
     private lateinit var frozenImageView: ImageView
@@ -6477,6 +6483,19 @@ class LiveCameraOcrActivity : Activity() {
     private lateinit var scaleDetector: ScaleGestureDetector
     private var isScalingGesture = false
 
+    // Real-time AR Motion Tracking (60Hz Gyroscope + Optical Block Translation)
+    private var sensorManager: SensorManager? = null
+    private var gyroSensor: Sensor? = null
+    private var lastGyroNs: Long = 0L
+    private val motionLock = Any()
+    private var trackDx: Float = 0f
+    private var trackDy: Float = 0f
+    private var trackDeg: Float = 0f
+    private var prevLuma: IntArray? = null
+    private var lastOpticalMs: Long = 0L
+    private var emptyOcrStreak: Int = 0
+    private var stableLines: List<OverlayLine> = emptyList()
+
     @Volatile private var isPaused = false
     @Volatile private var isDestroyedFlag = false
     private var frozenBitmap: Bitmap? = null
@@ -6488,13 +6507,16 @@ class LiveCameraOcrActivity : Activity() {
             if (!isPaused) {
                 triggerOcrPass(forceSnapshot = false)
             }
-            mainHandler.postDelayed(this, 1000L)
+            mainHandler.postDelayed(this, 900L)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        gyroSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+
         scaleDetector = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
                 isScalingGesture = true
@@ -6511,6 +6533,138 @@ class LiveCameraOcrActivity : Activity() {
         })
         buildUi()
         ocrExecutor.execute { LiveTaiTranslator.ensureLoaded(assets) }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (event == null || isPaused || isDestroyedFlag) return
+        if (event.sensor.type != Sensor.TYPE_GYROSCOPE) return
+        val ts = event.timestamp
+        if (lastGyroNs == 0L) {
+            lastGyroNs = ts
+            return
+        }
+        val dt = ((ts - lastGyroNs) * 1e-9).toFloat()
+        lastGyroNs = ts
+        if (dt <= 0f || dt > 0.12f) return
+
+        val wx = event.values[0] // pitch (tilt up/down)
+        val wy = event.values[1] // yaw (pan left/right)
+        val wz = event.values[2] // roll (rotate screen plane)
+        if (abs(wx) < 0.004f && abs(wy) < 0.004f && abs(wz) < 0.004f) return
+
+        val vh = max(1, textureView.height).toFloat()
+        val focalPx = vh * 0.92f * currentZoom
+        val dDx = wy * dt * focalPx
+        val dDy = wx * dt * focalPx
+        val dDeg = Math.toDegrees((wz * dt).toDouble()).toFloat()
+
+        val nx: Float
+        val ny: Float
+        val nd: Float
+        synchronized(motionLock) {
+            trackDx = (trackDx + dDx).coerceIn(-vh * 0.55f, vh * 0.55f)
+            trackDy = (trackDy + dDy).coerceIn(-vh * 0.55f, vh * 0.55f)
+            trackDeg = (trackDeg + dDeg).coerceIn(-20f, 20f)
+            nx = trackDx
+            ny = trackDy
+            nd = trackDeg
+        }
+        overlayView.setMotionTransform(nx, ny, nd)
+    }
+
+    private fun scheduleOpticalTrack() {
+        if (isPaused || isDestroyedFlag || stableLines.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (now - lastOpticalMs < 85L) return
+        if (!isTrackingFrame.compareAndSet(false, true)) return
+        lastOpticalMs = now
+
+        val tw = 64
+        val th = 80
+        val tiny = try {
+            textureView.getBitmap(tw, th)
+        } catch (_: Exception) {
+            null
+        }
+        if (tiny == null) {
+            isTrackingFrame.set(false)
+            return
+        }
+        val vw = max(1, textureView.width).toFloat()
+        val vh = max(1, textureView.height).toFloat()
+
+        trackExecutor.execute {
+            try {
+                val px = IntArray(tw * th)
+                tiny.getPixels(px, 0, tw, 0, 0, tw, th)
+                tiny.recycle()
+                val cur = IntArray(tw * th)
+                for (i in px.indices) {
+                    val c = px[i]
+                    cur[i] = (((c shr 16) and 0xFF) * 77 + ((c shr 8) and 0xFF) * 150 + (c and 0xFF) * 29) shr 8
+                }
+                val prev = prevLuma
+                prevLuma = cur
+                if (prev != null && prev.size == cur.size) {
+                    // Search central crop for pure translation (handles parallel hand shift where gyro is 0)
+                    val margin = 8
+                    val maxShift = 5
+                    var bestSad = Long.MAX_VALUE
+                    var zeroSad = 0L
+                    var bestDx = 0
+                    var bestDy = 0
+
+                    for (sy in -maxShift..maxShift) {
+                        for (sx in -maxShift..maxShift) {
+                            var sad = 0L
+                            var y = margin
+                            while (y < th - margin) {
+                                val rowCur = y * tw
+                                val rowPrev = (y - sy) * tw
+                                var x = margin
+                                while (x < tw - margin) {
+                                    sad += abs(cur[rowCur + x] - prev[rowPrev + x - sx])
+                                    x += 2
+                                }
+                                y += 2
+                            }
+                            if (sx == 0 && sy == 0) zeroSad = sad
+                            if (sad < bestSad) {
+                                bestSad = sad
+                                bestDx = sx
+                                bestDy = sy
+                            }
+                        }
+                    }
+
+                    // Apply optical correction only when clearly better than zero shift and not huge jump
+                    if ((bestDx != 0 || bestDy != 0) && bestSad * 100L < zeroSad * 88L) {
+                        val shiftPxX = bestDx * (vw / tw) * 0.45f
+                        val shiftPxY = bestDy * (vh / th) * 0.45f
+                        val nx: Float
+                        val ny: Float
+                        val nd: Float
+                        synchronized(motionLock) {
+                            trackDx = (trackDx + shiftPxX).coerceIn(-vh * 0.55f, vh * 0.55f)
+                            trackDy = (trackDy + shiftPxY).coerceIn(-vh * 0.55f, vh * 0.55f)
+                            nx = trackDx
+                            ny = trackDy
+                            nd = trackDeg
+                        }
+                        mainHandler.post {
+                            if (!isDestroyedFlag && !isPaused) {
+                                overlayView.setMotionTransform(nx, ny, nd)
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                isTrackingFrame.set(false)
+            }
+        }
     }
 
     private fun dp(v: Int): Int =
@@ -6565,7 +6719,9 @@ class LiveCameraOcrActivity : Activity() {
                     configureTransform(w, h)
                 }
                 override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
-                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
+                    scheduleOpticalTrack()
+                }
             }
             setOnTouchListener { _, event ->
                 scaleDetector.onTouchEvent(event)
@@ -6604,7 +6760,7 @@ class LiveCameraOcrActivity : Activity() {
         }
         root.addView(overlayView)
 
-        // Top HUD bar (compact, non-intrusive)
+        // Top HUD bar
         val topContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(34), dp(12), dp(8))
@@ -6679,7 +6835,7 @@ class LiveCameraOcrActivity : Activity() {
         topContainer.addView(statusPill)
         root.addView(topContainer)
 
-        // Bottom HUD: compact Zoom bar + Pause / Capture controls (NO blocking subtitle box!)
+        // Bottom HUD: compact Zoom bar + Pause / Capture controls
         val bottomContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -6691,7 +6847,6 @@ class LiveCameraOcrActivity : Activity() {
             )
         }
 
-        // Compact Zoom control pill
         val zoomBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -6843,9 +6998,20 @@ class LiveCameraOcrActivity : Activity() {
         } catch (_: Exception) {}
     }
 
+    private fun resetMotionTracking() {
+        synchronized(motionLock) {
+            trackDx = 0f
+            trackDy = 0f
+            trackDeg = 0f
+        }
+        prevLuma = null
+        overlayView.setMotionTransform(0f, 0f, 0f)
+    }
+
     private fun togglePause() {
         if (!isPaused) {
             isPaused = true
+            resetMotionTracking()
             val snap = textureView.bitmap
             if (snap != null) {
                 frozenBitmap?.recycle()
@@ -6859,6 +7025,7 @@ class LiveCameraOcrActivity : Activity() {
             statusPill.text = "Đã dừng hình — Bấm Tiếp tục hoặc Chụp vào app"
         } else {
             isPaused = false
+            resetMotionTracking()
             frozenImageView.setImageBitmap(null)
             frozenImageView.visibility = View.GONE
             frozenBitmap?.recycle()
@@ -6927,7 +7094,7 @@ class LiveCameraOcrActivity : Activity() {
     private fun samplePaperColor(bmp: Bitmap, x0: Float, y0: Float, x1: Float, y1: Float): Pair<Int, Boolean> {
         val w = bmp.width
         val h = bmp.height
-        if (w <= 4 || h <= 4) return Pair(Color.argb(242, 245, 244, 240), true)
+        if (w <= 4 || h <= 4) return Pair(Color.argb(244, 245, 244, 240), true)
 
         val px0 = (x0 * w).toInt().coerceIn(0, w - 1)
         val px1 = (x1 * w).toInt().coerceIn(px0, w - 1)
@@ -6941,9 +7108,8 @@ class LiveCameraOcrActivity : Activity() {
             samples.add(bmp.getPixel(sx.coerceIn(0, w - 1), pyTop))
             samples.add(bmp.getPixel(sx.coerceIn(0, w - 1), pyBot))
         }
-        if (samples.isEmpty()) return Pair(Color.argb(242, 245, 244, 240), true)
+        if (samples.isEmpty()) return Pair(Color.argb(244, 245, 244, 240), true)
 
-        // Pick top-half brightest pixels to avoid ink strokes and capture true paper/surface background
         samples.sortBy { c ->
             (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114)
         }
@@ -6963,7 +7129,57 @@ class LiveCameraOcrActivity : Activity() {
         val g = (gSum / max(1, cnt)).coerceIn(0, 255)
         val b = (bSum / max(1, cnt)).coerceIn(0, 255)
         val lum = (r * 299 + g * 587 + b * 114) / 1000
-        return Pair(Color.argb(242, r, g, b), lum >= 120)
+        return Pair(Color.argb(244, r, g, b), lum >= 120)
+    }
+
+    private fun isNoisyLine(text: String): Boolean {
+        val clean = text.replace(" ", "")
+        if (clean.length < 2) return true
+        // Filter repeated single-char OCR artifacts like "eeeeeeee" on page edges
+        if (clean.length >= 5) {
+            val maxRepeat = clean.groupingBy { it }.eachCount().values.maxOrNull() ?: 0
+            if (maxRepeat.toFloat() / clean.length.toFloat() > 0.72f) return true
+        }
+        return false
+    }
+
+    private fun stabilizeLines(
+        incoming: List<OverlayLine>,
+        prev: List<OverlayLine>,
+        shiftNormX: Float,
+        shiftNormY: Float
+    ): List<OverlayLine> {
+        if (prev.isEmpty() || abs(shiftNormX) > 0.14f || abs(shiftNormY) > 0.14f) return incoming
+        val out = ArrayList<OverlayLine>(incoming.size)
+        for (ln in incoming) {
+            var bestOld: OverlayLine? = null
+            var bestOverlap = 0f
+            for (old in prev) {
+                val oy0 = old.y0 + shiftNormY
+                val oy1 = old.y1 + shiftNormY
+                val inter = min(ln.y1, oy1) - max(ln.y0, oy0)
+                val union = max(ln.y1, oy1) - min(ln.y0, oy0)
+                val iou = if (union > 0.001f) inter / union else 0f
+                if (iou > bestOverlap) {
+                    bestOverlap = iou
+                    bestOld = old
+                }
+            }
+            if (bestOld != null && bestOverlap >= 0.45f) {
+                val alpha = 0.68f
+                out.add(
+                    ln.copy(
+                        x0 = ln.x0 * alpha + (bestOld.x0 + shiftNormX) * (1f - alpha),
+                        y0 = ln.y0 * alpha + (bestOld.y0 + shiftNormY) * (1f - alpha),
+                        x1 = ln.x1 * alpha + (bestOld.x1 + shiftNormX) * (1f - alpha),
+                        y1 = ln.y1 * alpha + (bestOld.y1 + shiftNormY) * (1f - alpha)
+                    )
+                )
+            } else {
+                out.add(ln)
+            }
+        }
+        return out
     }
 
     private fun triggerOcrPass(forceSnapshot: Boolean, explicitBitmap: Bitmap? = null) {
@@ -6971,17 +7187,30 @@ class LiveCameraOcrActivity : Activity() {
         if (!forceSnapshot && isPaused) return
         if (!isProcessing.compareAndSet(false, true)) return
 
+        // Anchor motion snapshot at the EXACT instant the frame is grabbed
+        val anchorDx: Float
+        val anchorDy: Float
+        val anchorDeg: Float
+        synchronized(motionLock) {
+            anchorDx = trackDx
+            anchorDy = trackDy
+            anchorDeg = trackDeg
+        }
+
         val srcBmp = explicitBitmap ?: textureView.bitmap
         if (srcBmp == null) {
             isProcessing.set(false)
             return
         }
+        val vw = max(1, textureView.width).toFloat()
+        val vh = max(1, textureView.height).toFloat()
         val shouldRecycleSrc = (explicitBitmap == null)
+
         ocrExecutor.execute {
             var workBmp: Bitmap? = null
             try {
                 LiveTaiTranslator.ensureLoaded(assets)
-                val maxSide = if (forceSnapshot) 1400 else 1080
+                val maxSide = if (forceSnapshot) 1400 else 1024
                 val sw = srcBmp.width
                 val sh = srcBmp.height
                 workBmp = if (sw > maxSide || sh > maxSide) {
@@ -6991,7 +7220,7 @@ class LiveCameraOcrActivity : Activity() {
                     srcBmp
                 }
                 val baos = ByteArrayOutputStream()
-                workBmp.compress(Bitmap.CompressFormat.JPEG, 86, baos)
+                workBmp.compress(Bitmap.CompressFormat.JPEG, 85, baos)
                 val bytes = baos.toByteArray()
 
                 val res = OfflineTaiOcrEngine.recognize(assets, bytes, filesDir)
@@ -7005,8 +7234,10 @@ class LiveCameraOcrActivity : Activity() {
                     val y0 = ((box["y0"] as? Number)?.toFloat() ?: 0f).coerceIn(0f, 1f)
                     val x1 = ((box["x1"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
                     val y1 = ((box["y1"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
+                    if ((y1 - y0) < 0.010f) continue
                     val isViet = (box["isViet"] as? Boolean) == true
                     val tr = if (isViet) Pair(txt, txt) else LiveTaiTranslator.translateLine(txt)
+                    if (!isViet && isNoisyLine(tr.first) && isNoisyLine(tr.second)) continue
                     val (bgCol, isLight) = samplePaperColor(workBmp, x0, y0, x1, y1)
                     parsed.add(
                         OverlayLine(
@@ -7026,10 +7257,43 @@ class LiveCameraOcrActivity : Activity() {
                 mainHandler.post {
                     if (isDestroyedFlag) return@post
                     if (!forceSnapshot && isPaused) return@post
-                    overlayView.setLines(parsed)
+
+                    // Preserve any hand motion that occurred WHILE OCR was running so text stays glued to paper!
+                    val remDx: Float
+                    val remDy: Float
+                    val remDeg: Float
+                    synchronized(motionLock) {
+                        if (forceSnapshot) {
+                            trackDx = 0f
+                            trackDy = 0f
+                            trackDeg = 0f
+                        } else {
+                            trackDx -= anchorDx
+                            trackDy -= anchorDy
+                            trackDeg -= anchorDeg
+                        }
+                        remDx = trackDx
+                        remDy = trackDy
+                        remDeg = trackDeg
+                    }
+
+                    if (parsed.isEmpty() && !forceSnapshot && stableLines.isNotEmpty() && emptyOcrStreak < 1) {
+                        emptyOcrStreak++
+                        overlayView.setMotionTransform(remDx, remDy, remDeg)
+                    } else {
+                        emptyOcrStreak = 0
+                        val smoothed = if (forceSnapshot) {
+                            parsed
+                        } else {
+                            stabilizeLines(parsed, stableLines, anchorDx / vw, anchorDy / vh)
+                        }
+                        stableLines = smoothed
+                        overlayView.setLinesAndMotion(smoothed, remDx, remDy, remDeg)
+                    }
+
                     if (!isPaused) {
-                        statusPill.text = if (parsed.isNotEmpty()) {
-                            "Đã dịch ${parsed.size} dòng • Chụm 2 ngón để zoom"
+                        statusPill.text = if (stableLines.isNotEmpty()) {
+                            "Đang bám ${stableLines.size} dòng • Chụm 2 ngón để zoom"
                         } else {
                             "Đưa camera vào chữ Thái • Chụm 2 ngón để zoom"
                         }
@@ -7050,15 +7314,20 @@ class LiveCameraOcrActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        lastGyroNs = 0L
+        gyroSensor?.let {
+            sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+        }
         startCameraThread()
         if (textureView.isAvailable) {
             openCameraIfPermitted(textureView.width, textureView.height)
         }
         mainHandler.removeCallbacks(scanLoopRunnable)
-        mainHandler.postDelayed(scanLoopRunnable, 850L)
+        mainHandler.postDelayed(scanLoopRunnable, 750L)
     }
 
     override fun onPause() {
+        sensorManager?.unregisterListener(this)
         mainHandler.removeCallbacks(scanLoopRunnable)
         closeCamera()
         stopCameraThread()
@@ -7067,10 +7336,12 @@ class LiveCameraOcrActivity : Activity() {
 
     override fun onDestroy() {
         isDestroyedFlag = true
+        sensorManager?.unregisterListener(this)
         mainHandler.removeCallbacksAndMessages(null)
         frozenBitmap?.recycle()
         frozenBitmap = null
         ocrExecutor.shutdownNow()
+        trackExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -7236,13 +7507,14 @@ class LiveCameraOcrActivity : Activity() {
     }
 
     /**
-     * Google Translate AR style overlay:
-     * Paints a paper-matched backdrop right over each original line's exact bounding box
-     * and fits translated/transliterated text directly inside the line height & width.
+     * Google Translate AR style overlay with 60Hz real-time motion tracking & HUD safe-area clipping.
      */
     private inner class LiveOverlayView(ctx: Context) : View(ctx) {
         private var lines: List<OverlayLine> = emptyList()
         private var mode: DisplayMode = DisplayMode.BOTH
+        private var motionDx: Float = 0f
+        private var motionDy: Float = 0f
+        private var motionDeg: Float = 0f
 
         private val paperPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
@@ -7254,8 +7526,18 @@ class LiveCameraOcrActivity : Activity() {
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         }
 
-        fun setLines(newLines: List<OverlayLine>) {
+        fun setLinesAndMotion(newLines: List<OverlayLine>, dx: Float, dy: Float, deg: Float) {
             lines = newLines
+            motionDx = dx
+            motionDy = dy
+            motionDeg = deg
+            invalidate()
+        }
+
+        fun setMotionTransform(dx: Float, dy: Float, deg: Float) {
+            motionDx = dx
+            motionDy = dy
+            motionDeg = deg
             invalidate()
         }
 
@@ -7269,19 +7551,27 @@ class LiveCameraOcrActivity : Activity() {
             if (lines.isEmpty() || width <= 0 || height <= 0) return
             val w = width.toFloat()
             val h = height.toFloat()
+            val safeTop = dpF(108f)
+            val safeBot = h - dpF(132f)
+            if (safeBot <= safeTop) return
+
             val corner = dpF(3f)
             val padX = dpF(3f)
             val padY = dpF(1.5f)
-            val minY = dpF(88f)
-            val maxY = h - dpF(126f)
+
+            canvas.save()
+            // Strictly clip inside safe reading viewport so text NEVER draws over top/bottom HUD buttons
+            canvas.clipRect(0f, safeTop, w, safeBot)
+            // Apply real-time 60Hz AR motion transform so translated lines stay glued to the paper
+            canvas.translate(motionDx, motionDy)
+            canvas.rotate(motionDeg, w * 0.5f, h * 0.5f)
 
             for (ln in lines) {
-                // Skip Vietnamese lines so original Vietnamese text remains untouched & crisp
                 if (ln.isViet) continue
 
                 val rawTop = ln.y0 * h
                 val rawBot = ln.y1 * h
-                if (rawBot < minY || rawTop > maxY) continue
+                if (rawBot + motionDy < safeTop || rawTop + motionDy > safeBot) continue
 
                 val mainStr = when (mode) {
                     DisplayMode.BOTH -> ln.viet
@@ -7300,7 +7590,6 @@ class LiveCameraOcrActivity : Activity() {
                 val boxH = max(dpF(18f), rawBot - rawTop)
                 val centerY = (rawTop + rawBot) * 0.5f
 
-                // Match paper color & contrasting ink color (Google Translate style)
                 paperPaint.color = ln.bgColor
                 primaryTextPaint.color = if (ln.isLightBg) Color.parseColor("#111827") else Color.WHITE
                 secondaryTextPaint.color = if (ln.isLightBg) Color.parseColor("#0B5394") else Color.parseColor("#FDE68A")
@@ -7308,7 +7597,6 @@ class LiveCameraOcrActivity : Activity() {
                 val availW = max(dpF(24f), boxW - padX * 2)
 
                 if (subStr.isEmpty()) {
-                    // Single line fit strictly inside original line band
                     var textSize = (boxH * 0.72f).coerceIn(dpF(10f), dpF(24f))
                     primaryTextPaint.textSize = textSize
                     val measured = primaryTextPaint.measureText(mainStr)
@@ -7326,7 +7614,6 @@ class LiveCameraOcrActivity : Activity() {
                     val baseY = centerY - (fm.ascent + fm.descent) * 0.5f
                     canvas.drawText(drawText, rawLeft + padX, baseY, primaryTextPaint)
                 } else {
-                    // Two compact stacked lines (Vietnamese + Phiên âm) tightly fitted over original line
                     var pSize = (boxH * 0.48f).coerceIn(dpF(9.5f), dpF(16f))
                     primaryTextPaint.textSize = pSize
                     val m1 = primaryTextPaint.measureText(mainStr)
@@ -7361,6 +7648,7 @@ class LiveCameraOcrActivity : Activity() {
                     canvas.drawText(drawSub, rawLeft + padX, topStart + h1 + gap - fm2.ascent, secondaryTextPaint)
                 }
             }
+            canvas.restore()
         }
 
         private fun ellipsizeToWidth(text: String, paint: Paint, maxW: Float): String {
