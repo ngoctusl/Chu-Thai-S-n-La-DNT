@@ -569,6 +569,12 @@ class MainActivity : FlutterActivity() {{
                             runOnUiThread {{ result.success(mapOf("ok" to true, "count" to cnt)) }}
                         }}.start()
                     }}
+                    "deduplicateOcrTrainingSamples" -> {{
+                        Thread {{
+                            val resMap = deduplicateOcrTrainingSamples()
+                            runOnUiThread {{ result.success(resMap) }}
+                        }}.start()
+                    }}
                     "importOcrTrainingSamplesZip" -> {{
                         pendingImportOcrSamplesResult?.success(mapOf("ok" to false, "message" to "Đã mở phiên chọn mới"))
                         pendingImportOcrSamplesResult = result
@@ -1331,7 +1337,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La chữ Thái Sơn La - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode = 107")
+            appendLine("versionCode = 109")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La chữ Thái Sơn La + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -1777,8 +1783,8 @@ class MainActivity : FlutterActivity() {{
         try {{
             val w = bmp.width
             val h = bmp.height
-            val padX = (w * 0.015).toInt().coerceAtLeast(4)
-            val padY = (h * 0.012).toInt().coerceAtLeast(4)
+            val padX = (w * 0.008).toInt().coerceIn(3, 10)
+            val padY = (h * 0.003).toInt().coerceIn(2, 5)
             val left = ((x0 * w).toInt() - padX).coerceIn(0, (w - 2).coerceAtLeast(0))
             val top = ((y0 * h).toInt() - padY).coerceIn(0, (h - 2).coerceAtLeast(0))
             val right = ((x1 * w).toInt() + padX).coerceIn(left + 1, w)
@@ -1870,6 +1876,38 @@ class MainActivity : FlutterActivity() {{
         return getOcrTrainingSampleCount()
     }}
 
+    private fun sha256Hex(bytes: ByteArray): String {{
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+        val sb = StringBuilder(digest.size * 2)
+        for (b in digest) {{
+            val v = b.toInt() and 0xFF
+            sb.append("0123456789abcdef"[v ushr 4])
+            sb.append("0123456789abcdef"[v and 0x0F])
+        }}
+        return sb.toString()
+    }}
+
+    private fun deduplicateOcrTrainingSamples(): Map<String, Any> {{
+        val root = File(filesDir, "ocr_training_samples")
+        if (!root.exists()) return mapOf("ok" to true, "removed" to 0, "count" to 0)
+        val dirs = root.listFiles()
+            ?.filter {{ it.isDirectory && File(it, "image.png").exists() && File(it, "label.txt").exists() }}
+            ?.sortedByDescending {{ it.lastModified() }}
+            ?: return mapOf("ok" to true, "removed" to 0, "count" to 0)
+        val seenHashes = HashSet<String>()
+        var removed = 0
+        for (d in dirs) {{
+            val imgBytes = try {{ File(d, "image.png").readBytes() }} catch (_: Exception) {{ continue }}
+            val h = sha256Hex(imgBytes)
+            if (!seenHashes.add(h)) {{
+                d.deleteRecursively()
+                removed++
+            }}
+        }}
+        val total = getOcrTrainingSampleCount()
+        return mapOf("ok" to true, "removed" to removed, "count" to total)
+    }}
+
     private fun handleImportOcrSamplesUri(uri: Uri): Map<String, Any> {{
         return try {{
             val bytes = contentResolver.openInputStream(uri)?.use {{ it.readBytes() }}
@@ -1899,22 +1937,68 @@ class MainActivity : FlutterActivity() {{
             }}
             val root = File(filesDir, "ocr_training_samples")
             if (!root.exists()) root.mkdirs()
+
+            // Lập chỉ mục SHA-256 các mẫu đang có sẵn để tự động lọc trùng & cập nhật nhãn mới
+            val existingByHash = HashMap<String, Pair<File, String>>()
+            root.listFiles()?.forEach {{ d ->
+                if (d.isDirectory) {{
+                    val imgF = File(d, "image.png")
+                    val lblF = File(d, "label.txt")
+                    if (imgF.exists() && lblF.exists()) {{
+                        try {{
+                            val h = sha256Hex(imgF.readBytes())
+                            val l = lblF.readText(Charsets.UTF_8).trim()
+                            existingByHash[h] = Pair(d, l)
+                        }} catch (_: Exception) {{}}
+                    }}
+                }}
+            }}
+
             val now = System.currentTimeMillis()
+            var validPairs = 0
             var imported = 0
+            var updatedLabels = 0
+            var skippedDup = 0
             for ((k, imgBytes) in imagesByKey) {{
                 val lbl = labelsByKey[k] ?: continue
                 if (imgBytes.isEmpty() || lbl.isBlank()) continue
-                imported++
-                val sampleDir = File(root, "imp_${{now}}_$imported")
-                sampleDir.mkdirs()
-                File(sampleDir, "image.png").writeBytes(imgBytes)
-                File(sampleDir, "label.txt").writeText(lbl, Charsets.UTF_8)
+                validPairs++
+                val h = sha256Hex(imgBytes)
+                val existing = existingByHash[h]
+                if (existing != null) {{
+                    if (existing.second == lbl) {{
+                        skippedDup++
+                    }} else {{
+                        File(existing.first, "label.txt").writeText(lbl, Charsets.UTF_8)
+                        existingByHash[h] = Pair(existing.first, lbl)
+                        updatedLabels++
+                    }}
+                }} else {{
+                    imported++
+                    val sampleDir = File(root, "imp_${{now}}_$imported")
+                    sampleDir.mkdirs()
+                    File(sampleDir, "image.png").writeBytes(imgBytes)
+                    File(sampleDir, "label.txt").writeText(lbl, Charsets.UTF_8)
+                    existingByHash[h] = Pair(sampleDir, lbl)
+                }}
             }}
             val total = getOcrTrainingSampleCount()
-            if (imported == 0) {{
-                mapOf("ok" to false, "imported" to 0, "count" to total, "message" to "Không tìm thấy cặp mẫu (image.png + label.txt) trong file .zip")
+            if (validPairs == 0) {{
+                mapOf("ok" to false, "imported" to 0, "skipped" to 0, "updated" to 0, "count" to total, "message" to "Không tìm thấy cặp mẫu (image.png + label.txt) trong file .zip")
             }} else {{
-                mapOf("ok" to true, "imported" to imported, "count" to total, "message" to "Đã nhập thêm $imported mẫu học (tổng $total mẫu)!")
+                val parts = ArrayList<String>()
+                if (imported > 0) parts.add("thêm $imported mẫu mới")
+                if (updatedLabels > 0) parts.add("cập nhật $updatedLabels nhãn mới")
+                if (skippedDup > 0) parts.add("bỏ qua $skippedDup mẫu trùng")
+                val summary = if (parts.isEmpty()) "Không có thay đổi" else "Đã " + parts.joinToString(", ")
+                mapOf(
+                    "ok" to true,
+                    "imported" to imported,
+                    "updated" to updatedLabels,
+                    "skipped" to skippedDup,
+                    "count" to total,
+                    "message" to "$summary (tổng $total mẫu)!"
+                )
             }}
         }} catch (e: Exception) {{
             mapOf("ok" to false, "message" to "Lỗi nhập mẫu: ${{e.message}}")
@@ -4909,13 +4993,89 @@ object OfflineTaiOcrEngine {{
             }}
         }}
         if (x1 <= x0) return Pair("", 0f)
-        val pad = 6
-        val cx0 = max(0, x0 - pad)
-        val cx1 = min(imgW - 1, x1 + pad)
-        val cy0 = max(0, ly0 - pad)
-        val cy1 = min(imgH - 1, ly1 + pad)
-        val cw = cx1 - cx0 + 1
-        val ch = cy1 - cy0 + 1
+        // Cắt đúng vùng mực của dòng hiện tại + chèn lề trắng sạch (không đọc lấn sang dòng trên/dưới)
+        val cropW = x1 - x0 + 1
+        val cropH = ly1 - ly0 + 1
+        val cropBw = ByteArray(cropW * cropH)
+        for (yy in 0 until cropH) {{
+            val srcOff = (ly0 + yy) * imgW + x0
+            val dstOff = yy * cropW
+            System.arraycopy(bw, srcOff, cropBw, dstOff, cropW)
+        }}
+
+        // Khử mẩu nét đuôi/dấu bị cắt ngang lấn từ dòng trên (chạm y=0 và nối tiếp lên ly0-1) hoặc dòng dưới (chạm y=cropH-1 và nối xuống ly1+1)
+        if (cropH >= 14) {{
+            val visited = BooleanArray(cropW * cropH)
+            val qx = IntArray(cropW * cropH)
+            val qy = IntArray(cropW * cropH)
+            val topLimit = max(3, (cropH * 0.30f).toInt())
+            val botLimit = min(cropH - 4, (cropH * 0.70f).toInt())
+            fun cleanBoundaryBleed(isTop: Boolean) {{
+                val edgeY = if (isTop) 0 else cropH - 1
+                val outsideY = if (isTop) ly0 - 1 else ly1 + 1
+                if (outsideY < 0 || outsideY >= imgH) return
+                val outOff = outsideY * imgW
+                for (sx in 0 until cropW) {{
+                    val idx = edgeY * cropW + sx
+                    if (cropBw[idx].toInt() != 1 || visited[idx]) continue
+                    val gx = x0 + sx
+                    val hasOutside = bw[outOff + gx].toInt() == 1 ||
+                        (gx > 0 && bw[outOff + gx - 1].toInt() == 1) ||
+                        (gx + 1 < imgW && bw[outOff + gx + 1].toInt() == 1)
+                    if (!hasOutside) continue
+                    var head = 0
+                    var tail = 0
+                    qx[tail] = sx
+                    qy[tail] = edgeY
+                    tail++
+                    visited[idx] = true
+                    var minY = edgeY
+                    var maxY = edgeY
+                    while (head < tail) {{
+                        val cx = qx[head]
+                        val cy = qy[head]
+                        head++
+                        if (cy < minY) minY = cy
+                        if (cy > maxY) maxY = cy
+                        for (dy in -1..1) {{
+                            val ny = cy + dy
+                            if (ny < 0 || ny >= cropH) continue
+                            val nOff = ny * cropW
+                            for (dx in -1..1) {{
+                                if (dx == 0 && dy == 0) continue
+                                val nx = cx + dx
+                                if (nx < 0 || nx >= cropW) continue
+                                val nIdx = nOff + nx
+                                if (cropBw[nIdx].toInt() == 1 && !visited[nIdx]) {{
+                                    visited[nIdx] = true
+                                    qx[tail] = nx
+                                    qy[tail] = ny
+                                    tail++
+                                }}
+                            }}
+                        }}
+                    }}
+                    val isBleedTip = if (isTop) (maxY <= topLimit) else (minY >= botLimit)
+                    if (isBleedTip) {{
+                        for (k in 0 until tail) {{
+                            cropBw[qy[k] * cropW + qx[k]] = 0
+                        }}
+                    }}
+                }}
+            }}
+            cleanBoundaryBleed(true)
+            cleanBoundaryBleed(false)
+        }}
+
+        val padX = 6
+        val padY = 5
+        val cw = cropW + padX * 2
+        val ch = cropH + padY * 2
+        val paddedBw = ByteArray(cw * ch)
+        for (yy in 0 until cropH) {{
+            System.arraycopy(cropBw, yy * cropW, paddedBw, (yy + padY) * cw + padX, cropW)
+        }}
+
         val inputName = sess.inputNames.firstOrNull() ?: "input"
         val inShape = (sess.inputInfo[inputName]?.info as? ai.onnxruntime.TensorInfo)?.shape
         val inChannels = if (inShape != null && inShape.size >= 4 && inShape[1] == 3L) 3 else 1
@@ -4932,24 +5092,24 @@ object OfflineTaiOcrEngine {{
         val scaleX = cw.toFloat() / rawW.toFloat()
         var pi = 0
         for (y in 0 until targetH) {{
-            val fy = cy0 + (y + 0.5f) * scaleY - 0.5f
-            val y0i = fy.toInt().coerceIn(cy0, cy1)
-            val y1i = (y0i + 1).coerceIn(cy0, cy1)
+            val fy = (y + 0.5f) * scaleY - 0.5f
+            val y0i = fy.toInt().coerceIn(0, ch - 1)
+            val y1i = (y0i + 1).coerceIn(0, ch - 1)
             val wy = (fy - y0i).coerceIn(0f, 1f)
-            val off0 = y0i * imgW
-            val off1 = y1i * imgW
+            val off0 = y0i * cw
+            val off1 = y1i * cw
             for (x in 0 until targetW) {{
                 if (x >= rawW) {{
                     plane[pi++] = 0.95f
                 }} else {{
-                    val fx = cx0 + (x + 0.5f) * scaleX - 0.5f
-                    val x0i = fx.toInt().coerceIn(cx0, cx1)
-                    val x1i = (x0i + 1).coerceIn(cx0, cx1)
+                    val fx = (x + 0.5f) * scaleX - 0.5f
+                    val x0i = fx.toInt().coerceIn(0, cw - 1)
+                    val x1i = (x0i + 1).coerceIn(0, cw - 1)
                     val wx = (fx - x0i).coerceIn(0f, 1f)
-                    val v00 = if (bw[off0 + x0i].toInt() == 1) -0.85f else 0.95f
-                    val v01 = if (bw[off0 + x1i].toInt() == 1) -0.85f else 0.95f
-                    val v10 = if (bw[off1 + x0i].toInt() == 1) -0.85f else 0.95f
-                    val v11 = if (bw[off1 + x1i].toInt() == 1) -0.85f else 0.95f
+                    val v00 = if (paddedBw[off0 + x0i].toInt() == 1) -0.85f else 0.95f
+                    val v01 = if (paddedBw[off0 + x1i].toInt() == 1) -0.85f else 0.95f
+                    val v10 = if (paddedBw[off1 + x0i].toInt() == 1) -0.85f else 0.95f
+                    val v11 = if (paddedBw[off1 + x1i].toInt() == 1) -0.85f else 0.95f
                     val top = v00 + (v01 - v00) * wx
                     val bot = v10 + (v11 - v10) * wx
                     plane[pi++] = top + (bot - top) * wy
@@ -5393,6 +5553,80 @@ object OfflineTaiOcrEngine {{
             segBoxes.sortWith(compareBy<SegBox>({{ (it.y0 + it.y1) / (2 * bucketH) }}, {{ it.colIdx }}, {{ it.y0 }}))
         }} else {{
             segBoxes.sortWith(compareBy<SegBox>({{ it.rowIdx }}, {{ it.colIdx }}, {{ it.y0 }}))
+        }}
+
+        // Gộp tự động các dải dấu mũ/dấu thanh mỏng bị tách riêng vào dòng chữ Thái chính ngay sát dưới/trên
+        if (segBoxes.size >= 2) {{
+            val hs = segBoxes.map {{ it.y1 - it.y0 + 1 }}.sorted()
+            val refMainH = hs[(hs.size * 65 / 100).coerceIn(0, hs.size - 1)].coerceAtLeast(16)
+            val thinMaxH = max(12, (refMainH * 0.48f).toInt())
+            val maxGapBelow = max(10, (refMainH * 0.44f).toInt())
+            val maxGapAbove = max(8, (refMainH * 0.30f).toInt())
+            val maxMergedH = (refMainH * 1.68f).toInt()
+            val consumed = BooleanArray(segBoxes.size)
+            val mergedSegs = ArrayList<SegBox>()
+            for (i in segBoxes.indices) {{
+                if (consumed[i]) continue
+                var cur = segBoxes[i]
+                val curH = cur.y1 - cur.y0 + 1
+                if (curH <= thinMaxH) {{
+                    // Ưu tiên gộp xuống dòng chính bên dưới (dấu thanh/mũ chữ Thái nằm phía trên thân chữ)
+                    var targetIdx = -1
+                    for (j in (i + 1) until segBoxes.size) {{
+                        if (consumed[j]) continue
+                        val cand = segBoxes[j]
+                        if (cand.rowIdx != cur.rowIdx || cand.colIdx != cur.colIdx) continue
+                        val gap = cand.y0 - cur.y1
+                        if (gap > maxGapBelow) break
+                        val xOverlap = min(cur.x1, cand.x1) - max(cur.x0, cand.x0)
+                        val candH = cand.y1 - cand.y0 + 1
+                        val newH = max(cur.y1, cand.y1) - min(cur.y0, cand.y0) + 1
+                        if (gap >= -8 && xOverlap >= -16 && candH > thinMaxH && newH <= maxMergedH) {{
+                            targetIdx = j
+                            break
+                        }}
+                    }}
+                    if (targetIdx >= 0) {{
+                        val cand = segBoxes[targetIdx]
+                        segBoxes[targetIdx] = SegBox(
+                            min(cur.x0, cand.x0),
+                            min(cur.y0, cand.y0),
+                            max(cur.x1, cand.x1),
+                            max(cur.y1, cand.y1),
+                            cand.colIdx,
+                            cand.rowIdx
+                        )
+                        consumed[i] = true
+                        continue
+                    }}
+                    // Dự phòng: gộp lên dòng chính ngay phía trên nếu là mẩu đuôi chữ rơi xuống dưới
+                    if (mergedSegs.isNotEmpty()) {{
+                        val prev = mergedSegs.last()
+                        val gap = cur.y0 - prev.y1
+                        val xOverlap = min(cur.x1, prev.x1) - max(cur.x0, prev.x0)
+                        val newH = max(cur.y1, prev.y1) - min(cur.y0, prev.y0) + 1
+                        if (prev.rowIdx == cur.rowIdx && prev.colIdx == cur.colIdx &&
+                            gap in -8..maxGapAbove && xOverlap >= -16 && newH <= maxMergedH
+                        ) {{
+                            mergedSegs[mergedSegs.size - 1] = SegBox(
+                                min(cur.x0, prev.x0),
+                                min(cur.y0, prev.y0),
+                                max(cur.x1, prev.x1),
+                                max(cur.y1, prev.y1),
+                                prev.colIdx,
+                                prev.rowIdx
+                            )
+                            consumed[i] = true
+                            continue
+                        }}
+                    }}
+                }}
+                mergedSegs.add(cur)
+            }}
+            if (mergedSegs.size != segBoxes.size) {{
+                segBoxes.clear()
+                segBoxes.addAll(mergedSegs)
+            }}
         }}
 
         if (ensureOnnxLoaded(assets, filesDir) && segBoxes.isNotEmpty()) {{

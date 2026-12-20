@@ -1933,8 +1933,8 @@ class _LineCropPainter extends CustomPainter {
 
     final rawW = (box.x1 - box.x0).clamp(0.05, 1.0);
     final rawH = (box.y1 - box.y0).clamp(0.02, 1.0);
-    final padX = (rawW * 0.06).clamp(0.02, 0.06);
-    final padY = (rawH * 0.32).clamp(0.012, 0.045);
+    final padX = (rawW * 0.03).clamp(0.008, 0.025);
+    final padY = (rawH * 0.06).clamp(0.002, 0.008);
 
     final sx0 = ((box.x0 - padX) * iw).clamp(0.0, iw - 1);
     final sy0 = ((box.y0 - padY) * ih).clamp(0.0, ih - 1);

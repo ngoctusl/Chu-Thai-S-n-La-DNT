@@ -216,6 +216,30 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     }
   }
 
+  Future<void> _deduplicateOcrSamples() async {
+    if (_busyOcrSamples) return;
+    setState(() => _busyOcrSamples = true);
+    try {
+      final res = await NativeBridgeService.deduplicateOcrTrainingSamples();
+      await _refreshOcrSamples();
+      if (!mounted) return;
+      final removed = (res['removed'] is num) ? (res['removed'] as num).toInt() : 0;
+      final cnt = (res['count'] is num) ? (res['count'] as num).toInt() : _ocrSamples.length;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            removed > 0
+                ? 'Đã dọn $removed mẫu bị trùng (còn $cnt mẫu duy nhất)!'
+                : 'Kho mẫu đang sạch, không có bản trùng lặp nào!',
+          ),
+          backgroundColor: const Color(0xFF0E7C66),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busyOcrSamples = false);
+    }
+  }
+
   Future<void> _confirmClearAllOcrSamples() async {
     final confirm = await showDialog<bool>(
       context: context,
@@ -1364,6 +1388,12 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                       icon: const Icon(Icons.memory_rounded, size: 17),
                       label: const Text('Nạp model ONNX', style: const TextStyle(fontSize: 12.5)),
                     ),
+                    if (_ocrSamples.length >= 2)
+                      OutlinedButton.icon(
+                        onPressed: _busyOcrSamples ? null : _deduplicateOcrSamples,
+                        icon: const Icon(Icons.cleaning_services_outlined, size: 17),
+                        label: const Text('Lọc trùng', style: TextStyle(fontSize: 12.5)),
+                      ),
                     if (_ocrSamples.isNotEmpty)
                       OutlinedButton.icon(
                         onPressed: _busyOcrSamples ? null : _confirmClearAllOcrSamples,

@@ -556,6 +556,17 @@ class NativeBridgeService {
     return 0;
   }
 
+  /// Tự động quét và xóa các mẫu OCR bị trùng ảnh (giữ bản mới nhất)
+  static Future<Map<String, dynamic>> deduplicateOcrTrainingSamples() async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('deduplicateOcrTrainingSamples');
+      if (res is Map) {
+        return Map<String, dynamic>.from(res);
+      }
+    } catch (_) {}
+    return {'ok': false, 'removed': 0, 'count': 0};
+  }
+
   /// Xóa toàn bộ mẫu OCR đã học trên máy
   static Future<int> clearOcrTrainingSamples() async {
     try {

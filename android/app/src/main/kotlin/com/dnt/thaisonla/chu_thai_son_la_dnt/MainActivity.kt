@@ -218,6 +218,12 @@ class MainActivity : FlutterActivity() {
                             runOnUiThread { result.success(mapOf("ok" to true, "count" to cnt)) }
                         }.start()
                     }
+                    "deduplicateOcrTrainingSamples" -> {
+                        Thread {
+                            val resMap = deduplicateOcrTrainingSamples()
+                            runOnUiThread { result.success(resMap) }
+                        }.start()
+                    }
                     "importOcrTrainingSamplesZip" -> {
                         pendingImportOcrSamplesResult?.success(mapOf("ok" to false, "message" to "Đã mở phiên chọn mới"))
                         pendingImportOcrSamplesResult = result
@@ -980,7 +986,7 @@ class MainActivity : FlutterActivity() {
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La chữ Thái Sơn La - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode = 107")
+            appendLine("versionCode = 109")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La chữ Thái Sơn La + Tieng Viet + So 0-9 toan he thong")
         }.toByteArray(Charsets.UTF_8)
@@ -1426,8 +1432,8 @@ class MainActivity : FlutterActivity() {
         try {
             val w = bmp.width
             val h = bmp.height
-            val padX = (w * 0.015).toInt().coerceAtLeast(4)
-            val padY = (h * 0.012).toInt().coerceAtLeast(4)
+            val padX = (w * 0.008).toInt().coerceIn(3, 10)
+            val padY = (h * 0.003).toInt().coerceIn(2, 5)
             val left = ((x0 * w).toInt() - padX).coerceIn(0, (w - 2).coerceAtLeast(0))
             val top = ((y0 * h).toInt() - padY).coerceIn(0, (h - 2).coerceAtLeast(0))
             val right = ((x1 * w).toInt() + padX).coerceIn(left + 1, w)
@@ -1519,6 +1525,38 @@ class MainActivity : FlutterActivity() {
         return getOcrTrainingSampleCount()
     }
 
+    private fun sha256Hex(bytes: ByteArray): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+        val sb = StringBuilder(digest.size * 2)
+        for (b in digest) {
+            val v = b.toInt() and 0xFF
+            sb.append("0123456789abcdef"[v ushr 4])
+            sb.append("0123456789abcdef"[v and 0x0F])
+        }
+        return sb.toString()
+    }
+
+    private fun deduplicateOcrTrainingSamples(): Map<String, Any> {
+        val root = File(filesDir, "ocr_training_samples")
+        if (!root.exists()) return mapOf("ok" to true, "removed" to 0, "count" to 0)
+        val dirs = root.listFiles()
+            ?.filter { it.isDirectory && File(it, "image.png").exists() && File(it, "label.txt").exists() }
+            ?.sortedByDescending { it.lastModified() }
+            ?: return mapOf("ok" to true, "removed" to 0, "count" to 0)
+        val seenHashes = HashSet<String>()
+        var removed = 0
+        for (d in dirs) {
+            val imgBytes = try { File(d, "image.png").readBytes() } catch (_: Exception) { continue }
+            val h = sha256Hex(imgBytes)
+            if (!seenHashes.add(h)) {
+                d.deleteRecursively()
+                removed++
+            }
+        }
+        val total = getOcrTrainingSampleCount()
+        return mapOf("ok" to true, "removed" to removed, "count" to total)
+    }
+
     private fun handleImportOcrSamplesUri(uri: Uri): Map<String, Any> {
         return try {
             val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
@@ -1548,22 +1586,68 @@ class MainActivity : FlutterActivity() {
             }
             val root = File(filesDir, "ocr_training_samples")
             if (!root.exists()) root.mkdirs()
+
+            // Lập chỉ mục SHA-256 các mẫu đang có sẵn để tự động lọc trùng & cập nhật nhãn mới
+            val existingByHash = HashMap<String, Pair<File, String>>()
+            root.listFiles()?.forEach { d ->
+                if (d.isDirectory) {
+                    val imgF = File(d, "image.png")
+                    val lblF = File(d, "label.txt")
+                    if (imgF.exists() && lblF.exists()) {
+                        try {
+                            val h = sha256Hex(imgF.readBytes())
+                            val l = lblF.readText(Charsets.UTF_8).trim()
+                            existingByHash[h] = Pair(d, l)
+                        } catch (_: Exception) {}
+                    }
+                }
+            }
+
             val now = System.currentTimeMillis()
+            var validPairs = 0
             var imported = 0
+            var updatedLabels = 0
+            var skippedDup = 0
             for ((k, imgBytes) in imagesByKey) {
                 val lbl = labelsByKey[k] ?: continue
                 if (imgBytes.isEmpty() || lbl.isBlank()) continue
-                imported++
-                val sampleDir = File(root, "imp_${now}_$imported")
-                sampleDir.mkdirs()
-                File(sampleDir, "image.png").writeBytes(imgBytes)
-                File(sampleDir, "label.txt").writeText(lbl, Charsets.UTF_8)
+                validPairs++
+                val h = sha256Hex(imgBytes)
+                val existing = existingByHash[h]
+                if (existing != null) {
+                    if (existing.second == lbl) {
+                        skippedDup++
+                    } else {
+                        File(existing.first, "label.txt").writeText(lbl, Charsets.UTF_8)
+                        existingByHash[h] = Pair(existing.first, lbl)
+                        updatedLabels++
+                    }
+                } else {
+                    imported++
+                    val sampleDir = File(root, "imp_${now}_$imported")
+                    sampleDir.mkdirs()
+                    File(sampleDir, "image.png").writeBytes(imgBytes)
+                    File(sampleDir, "label.txt").writeText(lbl, Charsets.UTF_8)
+                    existingByHash[h] = Pair(sampleDir, lbl)
+                }
             }
             val total = getOcrTrainingSampleCount()
-            if (imported == 0) {
-                mapOf("ok" to false, "imported" to 0, "count" to total, "message" to "Không tìm thấy cặp mẫu (image.png + label.txt) trong file .zip")
+            if (validPairs == 0) {
+                mapOf("ok" to false, "imported" to 0, "skipped" to 0, "updated" to 0, "count" to total, "message" to "Không tìm thấy cặp mẫu (image.png + label.txt) trong file .zip")
             } else {
-                mapOf("ok" to true, "imported" to imported, "count" to total, "message" to "Đã nhập thêm $imported mẫu học (tổng $total mẫu)!")
+                val parts = ArrayList<String>()
+                if (imported > 0) parts.add("thêm $imported mẫu mới")
+                if (updatedLabels > 0) parts.add("cập nhật $updatedLabels nhãn mới")
+                if (skippedDup > 0) parts.add("bỏ qua $skippedDup mẫu trùng")
+                val summary = if (parts.isEmpty()) "Không có thay đổi" else "Đã " + parts.joinToString(", ")
+                mapOf(
+                    "ok" to true,
+                    "imported" to imported,
+                    "updated" to updatedLabels,
+                    "skipped" to skippedDup,
+                    "count" to total,
+                    "message" to "$summary (tổng $total mẫu)!"
+                )
             }
         } catch (e: Exception) {
             mapOf("ok" to false, "message" to "Lỗi nhập mẫu: ${e.message}")
