@@ -1296,7 +1296,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La chữ Thái Sơn La - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode = 101")
+            appendLine("versionCode = 103")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La chữ Thái Sơn La + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -2859,7 +2859,9 @@ object OfflineTaiOcrEngine {{
         val bg: FloatArray,
         val bw: ByteArray,
         val floorT: Float,
-        val paperBg: Float
+        val paperBg: Float,
+        val vDividers: List<Int> = emptyList(),
+        val hRules: List<Int> = emptyList()
     )
 
     // O(1)/pixel 1D sliding-window min/max using monotonic deque (for fast morphological grid removal)
@@ -3059,16 +3061,19 @@ object OfflineTaiOcrEngine {{
         // (B) Đường kẻ ô ly nét đứt mờ (vở học sinh): CHỈ nối 27px trên pixel xám mờ (inv <= faintGridCeiling) -> chữ in đen 100% miễn nhiễm
         val hGrid: FloatArray
         val vGrid: FloatArray
+        val detectedVDividers = ArrayList<Int>()
+        val detectedHRules = ArrayList<Int>()
+        val kThin = (min(w, h) / 220).coerceIn(5, 9) or 1
         if (w >= 180 && h >= 180) {{
-            val erodeV5 = morphV(inv, w, h, 5, false)
-            val erodeH5 = morphH(inv, w, h, 5, false)
+            val erodeV = morphV(inv, w, h, kThin, false)
+            val erodeH = morphH(inv, w, h, kThin, false)
             val thinH = FloatArray(n)
             val thinV = FloatArray(n)
             val faintH = FloatArray(n)
             val faintV = FloatArray(n)
             for (i in 0 until n) {{
-                val th = max(0f, inv[i] - erodeV5[i])
-                val tv = max(0f, inv[i] - erodeH5[i])
+                val th = max(0f, inv[i] - erodeV[i])
+                val tv = max(0f, inv[i] - erodeH[i])
                 thinH[i] = th
                 thinV[i] = tv
                 if (inv[i] <= faintGridCeiling) {{
@@ -3078,8 +3083,9 @@ object OfflineTaiOcrEngine {{
             }}
             val lhSolid = max(52, w / 6)
             val lvSolid = max(52, h / 6)
-            val solidH = morphH(morphH(morphV(thinH, w, h, 3, true), w, h, lhSolid, false), w, h, lhSolid, true)
-            val solidV = morphV(morphV(morphH(thinV, w, h, 3, true), w, h, lvSolid, false), w, h, lvSolid, true)
+            // Nới giãn 5px theo chiều vuông góc để bắt chuẩn đường kẻ bảng hơi nghiêng 1–2°
+            val solidH = morphH(morphH(morphV(thinH, w, h, 5, true), w, h, lhSolid, false), w, h, lhSolid, true)
+            val solidV = morphV(morphV(morphH(thinV, w, h, 5, true), w, h, lvSolid, false), w, h, lvSolid, true)
 
             val lhDash = max(60, w / 6)
             val lvDash = max(60, h / 6)
@@ -3087,6 +3093,81 @@ object OfflineTaiOcrEngine {{
             val bridgedV = morphV(morphH(faintV, w, h, 5, true), w, h, 27, true)
             val dashH = morphH(morphH(bridgedH, w, h, lhDash, false), w, h, lhDash, true)
             val dashV = morphV(morphV(bridgedV, w, h, lvDash, false), w, h, lvDash, true)
+
+            // Ghi nhận tọa độ đường kẻ bảng dọc (vDividers) và đường kẻ bảng ngang (hRules) trước khi xóa
+            val ruleSignalThr = max(22f, rawP90 * 0.14f)
+            val vMinX = (w * 0.05f).toInt()
+            val vMaxX = (w * 0.94f).toInt()
+            val vScore = IntArray(w)
+            val vMinSpan = (h * 0.22f).toInt()
+            for (x in vMinX..vMaxX) {{
+                var cnt = 0
+                for (y in 0 until h) {{
+                    if (solidV[y * w + x] >= ruleSignalThr) cnt++
+                }}
+                vScore[x] = cnt
+            }}
+            val vMergeGap = max(10, w / 55)
+            var vx = vMinX
+            while (vx <= vMaxX) {{
+                if (vScore[vx] >= vMinSpan) {{
+                    var vEnd = vx
+                    var sumW = 0L
+                    var sumPos = 0L
+                    var cur = vx
+                    while (cur <= vMaxX && cur <= vEnd + vMergeGap) {{
+                        if (vScore[cur] >= vMinSpan) {{
+                            vEnd = cur
+                            sumW += vScore[cur].toLong()
+                            sumPos += cur.toLong() * vScore[cur].toLong()
+                        }}
+                        cur++
+                    }}
+                    if (sumW > 0L) {{
+                        detectedVDividers.add((sumPos / sumW).toInt())
+                    }}
+                    vx = vEnd + vMergeGap + 1
+                }} else {{
+                    vx++
+                }}
+            }}
+
+            val hMinY = (h * 0.015f).toInt()
+            val hMaxY = (h * 0.985f).toInt()
+            val hScore = IntArray(h)
+            val hMinSpan = (w * 0.26f).toInt()
+            for (y in hMinY..hMaxY) {{
+                val off = y * w
+                var cnt = 0
+                for (x in 0 until w) {{
+                    if (solidH[off + x] >= ruleSignalThr) cnt++
+                }}
+                hScore[y] = cnt
+            }}
+            val hMergeGap = max(8, h / 110)
+            var hy = hMinY
+            while (hy <= hMaxY) {{
+                if (hScore[hy] >= hMinSpan) {{
+                    var hEnd = hy
+                    var sumW = 0L
+                    var sumPos = 0L
+                    var cur = hy
+                    while (cur <= hMaxY && cur <= hEnd + hMergeGap) {{
+                        if (hScore[cur] >= hMinSpan) {{
+                            hEnd = cur
+                            sumW += hScore[cur].toLong()
+                            sumPos += cur.toLong() * hScore[cur].toLong()
+                        }}
+                        cur++
+                    }}
+                    if (sumW > 0L) {{
+                        detectedHRules.add((sumPos / sumW).toInt())
+                    }}
+                    hy = hEnd + hMergeGap + 1
+                }} else {{
+                    hy++
+                }}
+            }}
 
             hGrid = FloatArray(n) {{ i -> min(max(solidH[i], dashH[i]), thinH[i]) }}
             vGrid = FloatArray(n) {{ i -> min(max(solidV[i], dashV[i]), thinV[i]) }}
@@ -3265,7 +3346,66 @@ object OfflineTaiOcrEngine {{
                 }}
             }}
         }}
-        return CleanedPaper(cleanInv, bg, bw, floorT, paperBg)
+        // Xóa sạch phần dư đường kẻ bảng ngang/dọc đã phát hiện (chỉ xóa nét mảnh <= kThin+2, giữ nguyên nét chữ cắt ngang)
+        val maxRuleThick = max(5, kThin + 2)
+        for (yRule in detectedHRules) {{
+            val yA0 = max(0, yRule - 4)
+            val yB0 = min(h - 1, yRule + 4)
+            for (x in 0 until w) {{
+                var anyInk = false
+                for (yy in yA0..yB0) {{
+                    if (bw[yy * w + x].toInt() == 1) {{
+                        anyInk = true
+                        break
+                    }}
+                }}
+                if (!anyInk) continue
+                // Đo bề dày nét mực theo phương dọc tại vị trí yRule
+                var topY = yRule.coerceIn(0, h - 1)
+                while (topY > 0 && bw[topY * w + x].toInt() == 0 && topY > yA0) topY--
+                if (bw[topY * w + x].toInt() == 0) {{
+                    topY = yA0
+                    while (topY <= yB0 && bw[topY * w + x].toInt() == 0) topY++
+                }}
+                if (topY > yB0) continue
+                var rUp = topY
+                while (rUp > 0 && bw[(rUp - 1) * w + x].toInt() == 1 && (topY - rUp) <= maxRuleThick + 2) rUp--
+                var rDn = topY
+                while (rDn < h - 1 && bw[(rDn + 1) * w + x].toInt() == 1 && (rDn - topY) <= maxRuleThick + 2) rDn++
+                if (rDn - rUp + 1 <= maxRuleThick) {{
+                    for (yy in rUp..rDn) {{
+                        bw[yy * w + x] = 0
+                        cleanInv[yy * w + x] = 0f
+                    }}
+                }}
+            }}
+        }}
+        for (xDiv in detectedVDividers) {{
+            val xA0 = max(0, xDiv - 4)
+            val xB0 = min(w - 1, xDiv + 4)
+            for (y in 0 until h) {{
+                val off = y * w
+                var hitX = -1
+                for (xx in xA0..xB0) {{
+                    if (bw[off + xx].toInt() == 1) {{
+                        hitX = xx
+                        break
+                    }}
+                }}
+                if (hitX < 0) continue
+                var rL = hitX
+                while (rL > 0 && bw[off + rL - 1].toInt() == 1 && (hitX - rL) <= maxRuleThick + 2) rL--
+                var rR = hitX
+                while (rR < w - 1 && bw[off + rR + 1].toInt() == 1 && (rR - hitX) <= maxRuleThick + 2) rR++
+                if (rR - rL + 1 <= maxRuleThick) {{
+                    for (xx in rL..rR) {{
+                        bw[off + xx] = 0
+                        cleanInv[off + xx] = 0f
+                    }}
+                }}
+            }}
+        }}
+        return CleanedPaper(cleanInv, bg, bw, floorT, paperBg, detectedVDividers, detectedHRules)
     }}
 
     /**
@@ -4013,7 +4153,7 @@ object OfflineTaiOcrEngine {{
         val hScore = profileScore(hProj)
         val vScore = profileScore(vProj)
         // Khi ảnh xoay 90° (dòng chữ chạy dọc), phương sai hình chiếu dọc vượt trội rõ rệt so với ngang
-        return if (vScore > hScore * 1.45f) {{
+        return if (vScore > hScore * 1.32f) {{
             rotateBitmap(src, 3)
         }} else {{
             src
@@ -4612,17 +4752,19 @@ object OfflineTaiOcrEngine {{
         imgH: Int,
         ly0: Int,
         ly1: Int,
-        minX: Int = 0
+        minX: Int = 0,
+        maxX: Int = imgW - 1
     ): Pair<String, Float> {{
         val sess = ortSession ?: return Pair("", 0f)
         val env = ortEnv ?: return Pair("", 0f)
         val vocab = onnxVocab ?: return Pair("", 0f)
         val startX = minX.coerceIn(0, max(0, imgW - 1))
-        var x0 = imgW - 1
-        var x1 = 0
+        val endX = maxX.coerceIn(startX, max(0, imgW - 1))
+        var x0 = endX
+        var x1 = startX - 1
         for (y in ly0..ly1) {{
             val off = y * imgW
-            for (x in startX until imgW) {{
+            for (x in startX..endX) {{
                 if (bw[off + x].toInt() == 1) {{
                     if (x < x0) x0 = x
                     if (x > x1) x1 = x
@@ -4768,7 +4910,7 @@ object OfflineTaiOcrEngine {{
         return Pair(text, if (text.isNotEmpty()) 0.92f else 0f)
     }}
 
-    fun recognize(assets: AssetManager, imageBytes: ByteArray, filesDir: File? = null): Map<String, Any> {{
+    fun recognize(assets: AssetManager, imageBytes: ByteArray, filesDir: File? = null, autoOrient: Boolean = true): Map<String, Any> {{
         val templates = loadTemplates(assets)
         val hwNn = loadHwNn(assets)
         val rawBmp = decodeExifAwareBitmap(imageBytes)
@@ -4785,7 +4927,8 @@ object OfflineTaiOcrEngine {{
         }} else {{
             rawBmp
         }}
-        val orientedBmp = autoOrientHorizontal(scaledBmp)
+        val orientedBmp = if (autoOrient) autoOrientHorizontal(scaledBmp) else scaledBmp
+        val autoRotatedTurns = if (orientedBmp !== scaledBmp) 3 else 0
         val bmp = autoDeskewBitmap(orientedBmp)
 
         val w = bmp.width
@@ -4817,50 +4960,7 @@ object OfflineTaiOcrEngine {{
         }}
         System.arraycopy(bridged, 0, bw, 0, bw.size)
 
-        // 3. Tách dòng văn bản theo hình chiếu ngang + tự tách dòng dính nhau theo thung lũng
-        val rowInk = IntArray(h)
-        for (y in 0 until h) {{
-            var ink = 0
-            val off = y * w
-            for (x in 0 until w) if (bw[off + x].toInt() == 1) ink++
-            rowInk[y] = ink
-        }}
-        val rawRanges = ArrayList<Pair<Int, Int>>()
-        var inLine = false
-        var lineStart = 0
-        var emptyStreak = 0
-        val lineInkMin = max(3, w / 220)
-        for (y in 0 until h) {{
-            val hasInk = rowInk[y] >= lineInkMin
-            if (hasInk) {{
-                if (!inLine) {{
-                    inLine = true
-                    lineStart = y
-                }}
-                emptyStreak = 0
-            }} else if (inLine) {{
-                emptyStreak++
-                if (emptyStreak >= 4) {{
-                    val lineEnd = y - emptyStreak
-                    if (lineEnd - lineStart >= 4) {{
-                        rawRanges.add(Pair(lineStart, lineEnd))
-                    }}
-                    inLine = false
-                    emptyStreak = 0
-                }}
-            }}
-        }}
-        if (inLine && (h - 1 - lineStart) >= 4) {{
-            rawRanges.add(Pair(lineStart, h - 1))
-        }}
-
-        // Làm mượt mật độ ngang + ước lượng chiều cao ký tự thực (p75 của thành phần liên thông)
-        val smoothInk = FloatArray(h)
-        for (y in 0 until h) {{
-            val up = if (y > 0) rowInk[y - 1] else rowInk[y]
-            val dn = if (y + 1 < h) rowInk[y + 1] else rowInk[y]
-            smoothInk[y] = 0.25f * up + 0.50f * rowInk[y] + 0.25f * dn
-        }}
+        // 3. Ước lượng chiều cao ký tự thực (p75 thành phần liên thông) và phát hiện bố cục bảng / 2 cột
         val charHeights = ArrayList<Int>()
         run {{
             val vis = ByteArray(w * h)
@@ -4901,146 +5001,351 @@ object OfflineTaiOcrEngine {{
         }}
         charHeights.sort()
         val estCharH = if (charHeights.size >= 5) charHeights[(charHeights.size * 3) / 4].toFloat() else 34f
-        val smallRangeHs = rawRanges.map {{ it.second - it.first + 1 }}.filter {{ it in 22..95 }}.sorted()
-        val expectedLH = if (smallRangeHs.size >= 2) {{
-            max(28f, smallRangeHs[smallRangeHs.size / 2].toFloat())
-        }} else {{
-            max(28f, estCharH * 1.55f)
-        }}
 
-        // Tách khối dòng dính nhau theo thung lũng mật độ (nới ngưỡng 0.64 để tách sạch văn bản in dày & có chú thích mờ)
-        val lineRanges = ArrayList<Pair<Int, Int>>()
-        for ((y0, y1) in rawRanges) {{
-            val lh = y1 - y0 + 1
-            if (lh > (expectedLH * 1.75f).toInt()) {{
-                var curStart = y0
-                while (y1 - curStart + 1 > (expectedLH * 1.55f).toInt()) {{
-                    val searchA = curStart + (expectedLH * 0.60f).toInt()
-                    val searchB = min(y1 - (expectedLH * 0.45f).toInt(), curStart + (expectedLH * 1.45f).toInt())
-                    if (searchB <= searchA) break
-                    var bestY = -1
-                    var minV = Float.MAX_VALUE
-                    for (yy in searchA..searchB) {{
-                        if (smoothInk[yy] < minV) {{
-                            minV = smoothInk[yy]
-                            bestY = yy
+        // 3a. Xác định các cột (colRanges) từ đường kẻ dọc bảng hoặc rãnh trắng bảng song ngữ 2 cột
+        val minColW = max(22, (w * 0.045f).toInt())
+        val validVDivs = ArrayList<Int>()
+        for (xDiv in cleaned.vDividers) {{
+            var leftInk = 0
+            var rightInk = 0
+            val l0 = max(0, xDiv - (w / 3))
+            val l1 = max(0, xDiv - 5)
+            val r0 = min(w - 1, xDiv + 5)
+            val r1 = min(w - 1, xDiv + (w / 3))
+            for (y in 0 until h step 2) {{
+                val off = y * w
+                for (x in l0..l1) if (bw[off + x].toInt() == 1) leftInk++
+                for (x in r0..r1) if (bw[off + x].toInt() == 1) rightInk++
+            }}
+            if (leftInk >= 20 && rightInk >= 20) {{
+                validVDivs.add(xDiv)
+            }}
+        }}
+        val colRanges = ArrayList<Pair<Int, Int>>()
+        if (validVDivs.isNotEmpty()) {{
+            var curX = 0
+            for (xd in validVDivs) {{
+                val cEnd = max(curX, xd - 4)
+                if (cEnd - curX + 1 >= minColW) colRanges.add(Pair(curX, cEnd))
+                curX = min(w - 1, xd + 4)
+            }}
+            if (w - 1 - curX + 1 >= minColW) colRanges.add(Pair(curX, w - 1))
+        }}
+        // Dự phòng: bảng song ngữ 2 cột KHÔNG có đường kẻ dọc nhưng có rãnh trắng tách cột Việt bên phải
+        if (colRanges.size <= 1 && mlWords.size >= 4) {{
+            val vietAnchorWords = mlWords.filter {{ mw ->
+                hasVietnameseDiacritic(mw.text) && isValidVietLatinToken(mw.text.trim('.', ',', ':', ';', '!', '?', '(', ')'))
+            }}
+            val rightViet = vietAnchorWords.filter {{ it.box.left >= (w * 0.36f).toInt() }}
+            if (rightViet.size >= 3 && rightViet.size >= (vietAnchorWords.size * 0.72f).toInt()) {{
+                val leftEdge = rightViet.minOf {{ it.box.left }}
+                val gSearchA = max((w * 0.25f).toInt(), leftEdge - (w * 0.10f).toInt())
+                val gSearchB = min((w * 0.78f).toInt(), leftEdge - 2)
+                if (gSearchB > gSearchA + 6) {{
+                    var bestGutterX = -1
+                    var bestGutterInk = Int.MAX_VALUE
+                    for (gx in gSearchA..gSearchB) {{
+                        var gInk = 0
+                        for (y in 0 until h step 2) {{
+                            val off = y * w
+                            for (dx in -3..3) {{
+                                val xx = (gx + dx).coerceIn(0, w - 1)
+                                if (bw[off + xx].toInt() == 1) gInk++
+                            }}
+                        }}
+                        if (gInk < bestGutterInk) {{
+                            bestGutterInk = gInk
+                            bestGutterX = gx
                         }}
                     }}
-                    var peakAbove = 1f
-                    for (yy in curStart until bestY) {{
-                        if (smoothInk[yy] > peakAbove) peakAbove = smoothInk[yy]
+                    if (bestGutterX > 0 && bestGutterInk <= max(10, h / 30)) {{
+                        var lInk = 0
+                        for (y in 0 until h step 2) {{
+                            val off = y * w
+                            for (x in 0 until bestGutterX - 4) if (bw[off + x].toInt() == 1) lInk++
+                        }}
+                        if (lInk >= 120) {{
+                            colRanges.clear()
+                            colRanges.add(Pair(0, bestGutterX - 3))
+                            colRanges.add(Pair(bestGutterX + 3, w - 1))
+                        }}
                     }}
-                    var peakBelow = 1f
-                    val belowEnd = min(y1, bestY + expectedLH.toInt())
-                    for (yy in (bestY + 1)..belowEnd) {{
-                        if (smoothInk[yy] > peakBelow) peakBelow = smoothInk[yy]
-                    }}
-                    val minPeak = min(peakAbove, peakBelow)
-                    if (bestY > curStart + 12 && minV <= minPeak * 0.64f) {{
-                        lineRanges.add(Pair(curStart, bestY))
-                        curStart = bestY + 1
-                    }} else break
                 }}
-                if (y1 - curStart >= 8) lineRanges.add(Pair(curStart, y1))
-            }} else {{
-                lineRanges.add(Pair(y0, y1))
             }}
         }}
+        if (colRanges.isEmpty()) {{
+            colRanges.add(Pair(0, w - 1))
+        }}
+        val isMultiColTable = colRanges.size >= 2
 
-        // 3b. Gộp dải dấu thanh / nguyên âm mảnh trôi lơ lửng phía trên hoặc dưới vào dòng chữ chính liền kề
-        //     (tránh lỗi tách dấu ꪿ / ꪲ / ꪸ thành một dòng riêng ở phía trên)
-        if (lineRanges.size >= 2) {{
-            val heightsAll = lineRanges.map {{ it.second - it.first + 1 }}.sorted()
-            val mainH = max(24, heightsAll[heightsAll.size * 7 / 10])
-            val mergedLines = ArrayList<Pair<Int, Int>>()
-            var idxL = 0
-            while (idxL < lineRanges.size) {{
-                val cur = lineRanges[idxL]
-                val curH = cur.second - cur.first + 1
-                if (curH < (mainH * 0.48f).toInt()) {{
-                    // Ưu tiên gộp vào dòng chính ngay bên dưới (dấu trên / dấu thanh ꪿, ꪲ, ꪸ)
-                    if (idxL + 1 < lineRanges.size && (lineRanges[idxL + 1].first - cur.second) <= (mainH * 0.55f).toInt()) {{
-                        val nxt = lineRanges[idxL + 1]
-                        mergedLines.add(Pair(cur.first, nxt.second))
-                        idxL += 2
-                        continue
-                    }}
-                    // Hoặc gộp vào dòng chính ngay bên trên (dấu dưới ꪴ may cu)
-                    if (mergedLines.isNotEmpty() && (cur.first - mergedLines.last().second) <= (mainH * 0.45f).toInt()) {{
-                        val prv = mergedLines.removeAt(mergedLines.size - 1)
-                        mergedLines.add(Pair(prv.first, cur.second))
-                        idxL++
-                        continue
-                    }}
-                }}
-                mergedLines.add(cur)
-                idxL++
+        // 3b. Xác định các băng hàng (rowBands) từ đường kẻ ngang bảng nếu có
+        val rowBands = ArrayList<Pair<Int, Int>>()
+        if (cleaned.hRules.size >= 2 && (isMultiColTable || cleaned.hRules.size >= 3)) {{
+            var prevY = 0
+            for (yr in cleaned.hRules) {{
+                val rEnd = max(prevY, yr - 2)
+                if (rEnd - prevY + 1 >= 10) rowBands.add(Pair(prevY, rEnd))
+                prevY = min(h - 1, yr + 2)
             }}
-            lineRanges.clear()
-            lineRanges.addAll(mergedLines.filter {{ (it.second - it.first + 1) >= 10 }})
+            if (h - 1 - prevY + 1 >= 10) rowBands.add(Pair(prevY, h - 1))
         }} else {{
-            val filtered = lineRanges.filter {{ (it.second - it.first + 1) >= 10 }}
-            lineRanges.clear()
-            lineRanges.addAll(filtered)
+            rowBands.add(Pair(0, h - 1))
         }}
 
-        if (ensureOnnxLoaded(assets, filesDir) && lineRanges.isNotEmpty()) {{
+        // Hàm tách dòng theo hình chiếu ngang bên trong một vùng (rx0..rx1, ry0..ry1)
+        fun segmentLinesInRegion(rx0: Int, ry0: Int, rx1: Int, ry1: Int): List<Pair<Int, Int>> {{
+            val rw = rx1 - rx0 + 1
+            val rh = ry1 - ry0 + 1
+            if (rw < 6 || rh < 8) return emptyList()
+            val rInk = IntArray(rh)
+            for (dy in 0 until rh) {{
+                val off = (ry0 + dy) * w
+                var ink = 0
+                for (x in rx0..rx1) if (bw[off + x].toInt() == 1) ink++
+                rInk[dy] = ink
+            }}
+            val raw = ArrayList<Pair<Int, Int>>()
+            var inL = false
+            var lStart = 0
+            var emptyS = 0
+            val minInk = max(2, rw / 160)
+            val gapNeed = if (isMultiColTable || rowBands.size > 1) 3 else 4
+            for (dy in 0 until rh) {{
+                if (rInk[dy] >= minInk) {{
+                    if (!inL) {{
+                        inL = true
+                        lStart = dy
+                    }}
+                    emptyS = 0
+                }} else if (inL) {{
+                    emptyS++
+                    if (emptyS >= gapNeed) {{
+                        val lEnd = dy - emptyS
+                        if (lEnd - lStart >= 4) raw.add(Pair(ry0 + lStart, ry0 + lEnd))
+                        inL = false
+                        emptyS = 0
+                    }}
+                }}
+            }}
+            if (inL && (rh - 1 - lStart) >= 4) raw.add(Pair(ry0 + lStart, ry0 + rh - 1))
+            if (raw.isEmpty()) return emptyList()
+
+            val sm = FloatArray(rh)
+            for (dy in 0 until rh) {{
+                val up = if (dy > 0) rInk[dy - 1] else rInk[dy]
+                val dn = if (dy + 1 < rh) rInk[dy + 1] else rInk[dy]
+                sm[dy] = 0.25f * up + 0.50f * rInk[dy] + 0.25f * dn
+            }}
+            val smallHs = raw.map {{ it.second - it.first + 1 }}.filter {{ it in 20..95 }}.sorted()
+            val expLH = if (smallHs.size >= 2) {{
+                max(26f, smallHs[smallHs.size / 2].toFloat())
+            }} else {{
+                max(26f, estCharH * 1.50f)
+            }}
+            val splitOut = ArrayList<Pair<Int, Int>>()
+            for ((y0, y1) in raw) {{
+                val lh = y1 - y0 + 1
+                if (lh > (expLH * 1.70f).toInt()) {{
+                    var curStart = y0
+                    while (y1 - curStart + 1 > (expLH * 1.50f).toInt()) {{
+                        val searchA = curStart + (expLH * 0.58f).toInt()
+                        val searchB = min(y1 - (expLH * 0.42f).toInt(), curStart + (expLH * 1.45f).toInt())
+                        if (searchB <= searchA) break
+                        var bestY = -1
+                        var minV = Float.MAX_VALUE
+                        for (yy in searchA..searchB) {{
+                            val v = sm[yy - ry0]
+                            if (v < minV) {{
+                                minV = v
+                                bestY = yy
+                            }}
+                        }}
+                        var peakAbove = 1f
+                        for (yy in curStart until bestY) {{
+                            val v = sm[yy - ry0]
+                            if (v > peakAbove) peakAbove = v
+                        }}
+                        var peakBelow = 1f
+                        val belowEnd = min(y1, bestY + expLH.toInt())
+                        for (yy in (bestY + 1)..belowEnd) {{
+                            val v = sm[yy - ry0]
+                            if (v > peakBelow) peakBelow = v
+                        }}
+                        val minPeak = min(peakAbove, peakBelow)
+                        val valleyRatio = if (y1 - curStart + 1 > (expLH * 2.35f).toInt()) 0.78f else 0.64f
+                        if (bestY > curStart + 10 && minV <= minPeak * valleyRatio) {{
+                            splitOut.add(Pair(curStart, bestY))
+                            curStart = bestY + 1
+                        }} else break
+                    }}
+                    if (y1 - curStart >= 7) splitOut.add(Pair(curStart, y1))
+                }} else {{
+                    splitOut.add(Pair(y0, y1))
+                }}
+            }}
+            // Gộp dải dấu thanh / nguyên âm mảnh trôi lơ lửng vào dòng chính liền kề
+            val merged = ArrayList<Pair<Int, Int>>()
+            if (splitOut.size >= 2) {{
+                val hAll = splitOut.map {{ it.second - it.first + 1 }}.sorted()
+                val mainH = max(22, hAll[hAll.size * 7 / 10])
+                var idxL = 0
+                while (idxL < splitOut.size) {{
+                    val cur = splitOut[idxL]
+                    val curH = cur.second - cur.first + 1
+                    if (curH < (mainH * 0.48f).toInt()) {{
+                        if (idxL + 1 < splitOut.size && (splitOut[idxL + 1].first - cur.second) <= (mainH * 0.55f).toInt()) {{
+                            val nxt = splitOut[idxL + 1]
+                            merged.add(Pair(cur.first, nxt.second))
+                            idxL += 2
+                            continue
+                        }}
+                        if (merged.isNotEmpty() && (cur.first - merged.last().second) <= (mainH * 0.45f).toInt()) {{
+                            val prv = merged.removeAt(merged.size - 1)
+                            merged.add(Pair(prv.first, cur.second))
+                            idxL++
+                            continue
+                        }}
+                    }}
+                    merged.add(cur)
+                    idxL++
+                }}
+            }} else {{
+                merged.addAll(splitOut)
+            }}
+            val minLineH = max(8, (estCharH * 0.30f).toInt()).coerceAtMost(14)
+            return merged.filter {{ (it.second - it.first + 1) >= minLineH }}
+        }}
+
+        data class SegBox(val x0: Int, val y0: Int, val x1: Int, val y1: Int, val colIdx: Int, val rowIdx: Int)
+        val segBoxes = ArrayList<SegBox>()
+        for ((rIdx, band) in rowBands.withIndex()) {{
+            val (ry0, ry1) = band
+            for ((cIdx, col) in colRanges.withIndex()) {{
+                val (cx0, cx1) = col
+                val subLines = segmentLinesInRegion(cx0, ry0, cx1, ry1)
+                for ((ly0, ly1) in subLines) {{
+                    var ix0 = cx1
+                    var ix1 = cx0
+                    var iy0 = ly1
+                    var iy1 = ly0
+                    var inkPx = 0
+                    for (yy in ly0..ly1) {{
+                        val off = yy * w
+                        for (xx in cx0..cx1) {{
+                            if (bw[off + xx].toInt() == 1) {{
+                                inkPx++
+                                if (xx < ix0) ix0 = xx
+                                if (xx > ix1) ix1 = xx
+                                if (yy < iy0) iy0 = yy
+                                if (yy > iy1) iy1 = yy
+                            }}
+                        }}
+                    }}
+                    val bwSpan = ix1 - ix0 + 1
+                    val bhSpan = iy1 - iy0 + 1
+                    // Bỏ qua vệt kẻ ngang mảnh còn sót lại sau lọc lưới
+                    val isResidualThinRule = (bhSpan <= 5 && bwSpan >= bhSpan * 6) || inkPx < 14
+                    if (!isResidualThinRule && bwSpan >= 5 && bhSpan >= 7) {{
+                        segBoxes.add(SegBox(ix0, iy0, ix1, iy1, cIdx, rIdx))
+                    }}
+                }}
+            }}
+        }}
+        if (isMultiColTable && rowBands.size == 1 && segBoxes.size >= 2) {{
+            val bucketH = max(18, (estCharH * 1.25f).toInt())
+            segBoxes.sortWith(compareBy<SegBox>({{ (it.y0 + it.y1) / (2 * bucketH) }}, {{ it.colIdx }}, {{ it.y0 }}))
+        }} else {{
+            segBoxes.sortWith(compareBy<SegBox>({{ it.rowIdx }}, {{ it.colIdx }}, {{ it.y0 }}))
+        }}
+
+        if (ensureOnnxLoaded(assets, filesDir) && segBoxes.isNotEmpty()) {{
             val onnxLines = ArrayList<String>()
             val onnxBilingual = ArrayList<String>()
             val onnxViet = ArrayList<String>()
             val onnxLineBoxes = ArrayList<Map<String, Any>>()
             var onnxConfSum = 0f
             var onnxGlyphs = 0
-            val sortedLineHs = lineRanges.map {{ it.second - it.first + 1 }}.sorted()
+            val sortedLineHs = segBoxes.map {{ it.y1 - it.y0 + 1 }}.sorted()
             val medianMainLineH = if (sortedLineHs.isNotEmpty()) sortedLineHs[sortedLineHs.size * 6 / 10] else 28
-            for ((ly0, ly1) in lineRanges) {{
-                val lineMidY = (ly0 + ly1) * 0.5f
+
+            // Tiền phân loại cột tiếng Việt trong bảng nhiều cột (giúp nhận chuẩn cả ô ngắn không dấu như "Loi")
+            val vietColumns = HashSet<Int>()
+            if (isMultiColTable) {{
+                for (cIdx in colRanges.indices) {{
+                    val colBoxes = segBoxes.filter {{ it.colIdx == cIdx }}
+                    if (colBoxes.size < 2) continue
+                    var strongVietCells = 0
+                    for (sb in colBoxes) {{
+                        val lh = max(12, sb.y1 - sb.y0 + 1)
+                        val words = mlWords.filter {{ mw ->
+                            val b = mw.box
+                            b.centerY() >= sb.y0 - lh * 0.25f && b.centerY() <= sb.y1 + lh * 0.25f &&
+                                b.centerX() >= sb.x0 - 10 && b.centerX() <= sb.x1 + 10 &&
+                                mw.text.trim().any {{ ch -> ch in 'A'..'Z' || ch in 'a'..'z' || ch.code in 0x00C0..0x1EF9 }}
+                        }}
+                        val txt = words.joinToString(" ") {{ it.text.trim() }}.trim()
+                        val toks = txt.split(Regex("\\s+")).map {{ it.trim('.', ',', ':', ';', '!', '?', '(', ')') }}.filter {{ it.isNotEmpty() }}
+                        val validCnt = toks.count {{ isValidVietLatinToken(it) }}
+                        val ratio = if (toks.isNotEmpty()) validCnt.toFloat() / toks.size else 0f
+                        if (hasVietnameseDiacritic(txt) && validCnt >= 1 && ratio >= 0.65f) {{
+                            strongVietCells++
+                        }}
+                    }}
+                    if (strongVietCells >= 2 && strongVietCells * 100 >= colBoxes.size * 48) {{
+                        vietColumns.add(cIdx)
+                    }}
+                }}
+            }}
+
+            for (sb in segBoxes) {{
+                val ly0 = sb.y0
+                val ly1 = sb.y1
                 val lineLh = max(12, ly1 - ly0 + 1)
+                val lineSpanW = max(1, sb.x1 - sb.x0 + 1)
                 val lineViet = mlWords.filter {{ mw ->
                     val b = mw.box
                     b.centerY() >= ly0 - lineLh * 0.25f && b.centerY() <= ly1 + lineLh * 0.25f &&
-                        mw.text.trim().any {{ ch -> ch in 'A'..'Z' || ch in 'a'..'z' || ch.code in 0x00C0..0x1EF9 }}
+                        b.centerX() >= sb.x0 - 10 && b.centerX() <= sb.x1 + 10 &&
+                        mw.text.trim().any {{ ch -> ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' || ch.code in 0x00C0..0x1EF9 }}
                 }}.sortedBy {{ it.box.left }}
                 val vietLineText = lineViet.joinToString(" ") {{ it.text.trim() }}.trim()
-                val vietToks = vietLineText.split(Regex("\\\\s+")).map {{ it.trim('.', ',', ':', ';', '!', '?', '(', ')') }}.filter {{ it.isNotEmpty() }}
+                val vietToks = vietLineText.split(Regex("\\s+")).map {{ it.trim('.', ',', ':', ';', '!', '?', '(', ')') }}.filter {{ it.isNotEmpty() }}
                 val validVietCount = vietToks.count {{ isValidVietLatinToken(it) }}
                 val vietTokenRatio = if (vietToks.isNotEmpty()) validVietCount.toFloat() / vietToks.size else 0f
-                val vietCovRatio = if (vietLineText.isNotEmpty()) run {{
+                val vietCovRatio = if (vietLineText.isNotEmpty()) {{
                     var vietCovW = 0
-                    for (mw in lineViet) {{
-                        vietCovW += max(0, mw.box.width())
-                    }}
-                    var inkX0 = w; var inkX1 = 0
-                    for (y in ly0..ly1) {{
-                        val off = y * w
-                        for (x in 0 until w) {{
-                            if (bw[off + x].toInt() == 1) {{
-                                if (x < inkX0) inkX0 = x
-                                if (x > inkX1) inkX1 = x
-                            }}
-                        }}
-                    }}
-                    val spanW = max(1, inkX1 - inkX0 + 1)
-                    vietCovW.toFloat() / spanW.toFloat()
+                    for (mw in lineViet) vietCovW += max(0, mw.box.width())
+                    vietCovW.toFloat() / lineSpanW.toFloat()
                 }} else 0f
-                // Chỉ bỏ qua ONNX chữ Thái khi chắc chắn 100% là dòng thuần tiếng Việt (tránh ML Kit đọc nhầm chữ Thái thành ký tự Việt làm mất dòng!)
                 val noisyPunctCnt = vietLineText.count {{ it == '(' || it == ')' || it == ';' || it == '|' || it == '[' || it == ']' }}
+                val numCellRe = Regex("^(?:\\d+(?:[.,:/-]\\d+)*|[IVX]{{1,4}})[.):%]?$")
+                val tableHeaderSet = setOf("TT", "STT", "NO", "NO.")
+                val isPureNumericOrHeader = vietLineText.isNotEmpty() &&
+                    vietToks.isNotEmpty() &&
+                    vietToks.all {{ tok -> numCellRe.matches(tok) || tok.uppercase() in tableHeaderSet }} &&
+                    vietCovRatio >= 0.38f
                 val isCertainPureVietLine = vietLineText.isNotEmpty() &&
                     hasVietnameseDiacritic(vietLineText) &&
                     noisyPunctCnt < 3 &&
-                    (validVietCount >= 2 || (validVietCount == 1 && vietToks.size == 1 && vietToks[0].length >= 4)) &&
-                    vietTokenRatio >= 0.78f &&
-                    vietCovRatio >= 0.78f
-                // Chú thích phiên âm tiếng Việt viết tay chữ nhỏ xen giữa 2 dòng chữ Thái in (như tờ Bài 4)
-                val isInterlinearVietGloss = lineLh < (medianMainLineH * 0.62f).toInt() &&
+                    (validVietCount >= 2 || (validVietCount == 1 && vietToks.size == 1 && vietToks[0].length >= 3)) &&
+                    vietTokenRatio >= 0.72f &&
+                    vietCovRatio >= 0.65f
+                val isTableVietCell = (sb.colIdx in vietColumns) &&
+                    vietLineText.isNotEmpty() &&
+                    noisyPunctCnt < 3 &&
+                    vietToks.isNotEmpty() &&
+                    (validVietCount >= 1 || (vietToks.size == 1 && vietToks[0].length >= 2 && vietToks[0].all {{ it.isLetterOrDigit() }})) &&
+                    vietCovRatio >= 0.40f
+                val isInterlinearVietGloss = !isMultiColTable &&
+                    lineLh < (medianMainLineH * 0.62f).toInt() &&
                     vietLineText.length >= 4 &&
                     validVietCount >= 1 &&
                     vietTokenRatio >= 0.55f
-                if (isCertainPureVietLine || isInterlinearVietGloss) {{
+                if (isPureNumericOrHeader || isCertainPureVietLine || isTableVietCell || isInterlinearVietGloss) {{
                     onnxViet.add(vietLineText)
                     onnxBilingual.add(vietLineText)
-                    val vx0 = (lineViet.minOfOrNull {{ it.box.left }} ?: 0).coerceIn(0, max(0, w - 1))
-                    val vx1 = (lineViet.maxOfOrNull {{ it.box.right }} ?: (w - 1)).coerceIn(vx0 + 1, w)
+                    val vx0 = (lineViet.minOfOrNull {{ it.box.left }} ?: sb.x0).coerceIn(sb.x0, max(sb.x0, sb.x1))
+                    val vx1 = (lineViet.maxOfOrNull {{ it.box.right }} ?: (sb.x1 + 1)).coerceIn(vx0 + 1, min(w, sb.x1 + 4))
                     onnxLineBoxes.add(mapOf(
                         "index" to onnxLineBoxes.size,
                         "x0" to (vx0.toDouble() / max(1, w)),
@@ -5054,34 +5359,24 @@ object OfflineTaiOcrEngine {{
                     continue
                 }}
                 // Nhận diện số thứ tự ở đầu dòng trước bằng ML Kit (VD: 1., 2., ..., 10.) rồi mới cắt phần chữ Thái bên phải cho ONNX
-                var lineInkX0 = w
-                var lineInkX1 = 0
-                for (yy in ly0..ly1) {{
-                    val off = yy * w
-                    for (xx in 0 until w) {{
-                        if (bw[off + xx].toInt() == 1) {{
-                            if (xx < lineInkX0) lineInkX0 = xx
-                            if (xx > lineInkX1) lineInkX1 = xx
-                        }}
-                    }}
-                }}
-                val lineSpanW = max(1, lineInkX1 - lineInkX0 + 1)
-                val numLeadRe = Regex("^\\\\d{{1,3}}[.):]?$")
+                val numLeadRe = Regex("^(?:\\d{{1,4}}|[IVX]{{1,4}})[.):]?$")
                 val leadNumWord = mlWords.filter {{ mw ->
                     val b = mw.box
                     b.centerY() >= ly0 - lineLh * 0.25f &&
                         b.centerY() <= ly1 + lineLh * 0.25f &&
+                        b.centerX() >= sb.x0 - 8 &&
+                        b.centerX() <= sb.x1 + 8 &&
                         numLeadRe.matches(mw.text.trim()) &&
-                        b.left <= lineInkX0 + max(28, lineSpanW / 6) &&
-                        b.right < lineInkX0 + (lineSpanW * 0.35f).toInt()
+                        b.left <= sb.x0 + max(28, lineSpanW / 6) &&
+                        b.right < sb.x0 + (lineSpanW * 0.35f).toInt()
                 }}.minByOrNull {{ it.box.left }}
-                val cropMinX = if (leadNumWord != null) (leadNumWord.box.right + 2) else 0
+                val cropMinX = if (leadNumWord != null) max(sb.x0, leadNumWord.box.right + 2) else sb.x0
                 val leadNumPrefix = if (leadNumWord != null) "${{leadNumWord.text.trim()}} " else ""
 
-                val (rawOnnxTxt, lineConf) = runOnnxLine(bw, w, h, ly0, ly1, cropMinX)
+                val (rawOnnxTxt, lineConf) = runOnnxLine(bw, w, h, ly0, ly1, cropMinX, sb.x1)
                 val cleanedOnnxTxt = rawOnnxTxt
-                    .replace(Regex("[.·•_\\\\-]{{3,}}"), " ")
-                    .replace(Regex("\\\\s+"), " ")
+                    .replace(Regex("[.·•_\\-]{{3,}}"), " ")
+                    .replace(Regex("\\s+"), " ")
                     .trim()
                 val lineTxt = (leadNumPrefix + cleanedOnnxTxt).trim()
                 val baseCharCnt = cleanedOnnxTxt.count {{ ch ->
@@ -5089,14 +5384,14 @@ object OfflineTaiOcrEngine {{
                     (cp in 0xAA80..0xAAAF) || cp == 0xAADB || cp == 0xAADC || ch.isLetterOrDigit()
                 }}
                 val totalNonSpace = cleanedOnnxTxt.count {{ !it.isWhitespace() }}
-                val isGridJunkLine = totalNonSpace == 0 || (baseCharCnt < 2 && totalNonSpace >= 4) || (totalNonSpace >= 6 && baseCharCnt * 4 < totalNonSpace)
+                val isGridJunkLine = totalNonSpace == 0 || (baseCharCnt < 1) || (baseCharCnt < 2 && totalNonSpace >= 4) || (totalNonSpace >= 6 && baseCharCnt * 4 < totalNonSpace)
                 if (lineTxt.isNotEmpty() && !isGridJunkLine) {{
                     onnxLines.add(lineTxt)
                     onnxBilingual.add(lineTxt)
                     onnxConfSum += lineConf
                     onnxGlyphs += lineTxt.replace(" ", "").length
-                    val bx0 = (if (lineInkX0 < lineInkX1) lineInkX0 else 0).coerceIn(0, max(0, w - 1))
-                    val bx1 = (if (lineInkX0 < lineInkX1) lineInkX1 + 1 else w).coerceIn(bx0 + 1, w)
+                    val bx0 = sb.x0.coerceIn(0, max(0, w - 1))
+                    val bx1 = (sb.x1 + 1).coerceIn(bx0 + 1, w)
                     onnxLineBoxes.add(mapOf(
                         "index" to onnxLineBoxes.size,
                         "x0" to (bx0.toDouble() / max(1, w)),
@@ -5112,14 +5407,15 @@ object OfflineTaiOcrEngine {{
             if (onnxLines.isNotEmpty() || onnxViet.isNotEmpty()) {{
                 val avgOnnx = if (onnxLines.isNotEmpty()) ((onnxConfSum / onnxLines.size) * 100f).toInt().coerceIn(50, 99) else 85
                 return mapOf(
-                    "taiScript" to onnxLines.joinToString("\\n"),
-                    "vietnameseDetected" to onnxViet.joinToString("\\n"),
-                    "bilingualScript" to onnxBilingual.joinToString("\\n"),
+                    "taiScript" to onnxLines.joinToString("\n"),
+                    "vietnameseDetected" to onnxViet.joinToString("\n"),
+                    "bilingualScript" to onnxBilingual.joinToString("\n"),
                     "numbersDetected" to "",
                     "glyphCount" to onnxGlyphs,
                     "lineCount" to max(onnxLines.size, onnxBilingual.size),
                     "confidence" to avgOnnx,
                     "engineMode" to "onnx_ctc",
+                    "autoRotatedTurns" to autoRotatedTurns,
                     "lineBoxes" to onnxLineBoxes
                 )
             }}
@@ -5135,12 +5431,14 @@ object OfflineTaiOcrEngine {{
         val visited = ByteArray(w * h)
         val queue = IntArray(w * h)
 
-        for ((ly0, ly1) in lineRanges) {{
+        for (sb in segBoxes) {{
+            val ly0 = sb.y0
+            val ly1 = sb.y1
             val lh = ly1 - ly0 + 1
             val comps = ArrayList<Comp>()
             for (y in ly0..ly1) {{
                 val off = y * w
-                for (x in 0 until w) {{
+                for (x in sb.x0..sb.x1) {{
                     val idx = off + x
                     if (bw[idx].toInt() == 1 && visited[idx].toInt() == 0) {{
                         var head = 0
@@ -6405,6 +6703,7 @@ import android.util.Size
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.OrientationEventListener
 import android.view.ScaleGestureDetector
 import android.view.Surface
 import android.view.TextureView
@@ -6445,7 +6744,8 @@ class LiveCameraOcrActivity : Activity(), SensorEventListener {
         val viet: String,
         val isViet: Boolean,
         val bgColor: Int,
-        val isLightBg: Boolean
+        val isLightBg: Boolean,
+        val angleDeg: Float = 0f
     )
 
     private val reqCameraPerm = 9101
@@ -6495,6 +6795,8 @@ class LiveCameraOcrActivity : Activity(), SensorEventListener {
     private var lastOpticalMs: Long = 0L
     private var emptyOcrStreak: Int = 0
     private var stableLines: List<OverlayLine> = emptyList()
+    private var orientationListener: OrientationEventListener? = null
+    @Volatile private var ocrRotateTurns: Int = 0
 
     @Volatile private var isPaused = false
     @Volatile private var isDestroyedFlag = false
@@ -6516,6 +6818,29 @@ class LiveCameraOcrActivity : Activity(), SensorEventListener {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         gyroSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+        orientationListener = object : OrientationEventListener(this) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation == ORIENTATION_UNKNOWN) return
+                val nextTurns = when {
+                    orientation in 235..305 -> 3 // Cầm ngang xoay trái (đầu máy sang trái, mép phải hướng lên)
+                    orientation in 55..125 -> 1  // Cầm ngang xoay phải (đầu máy sang phải, mép trái hướng lên)
+                    orientation >= 325 || orientation <= 35 -> 0 // Cầm dọc chuẩn
+                    else -> ocrRotateTurns
+                }
+                if (nextTurns != ocrRotateTurns) {
+                    ocrRotateTurns = nextTurns
+                    mainHandler.post {
+                        if (!isPaused && !isDestroyedFlag) {
+                            stableLines = emptyList()
+                            synchronized(motionLock) {
+                                trackDx = 0f; trackDy = 0f; trackDeg = 0f
+                            }
+                            overlayView.setLinesAndMotion(emptyList(), 0f, 0f, 0f)
+                        }
+                    }
+                }
+            }
+        }
 
         scaleDetector = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
@@ -7155,11 +7480,20 @@ class LiveCameraOcrActivity : Activity(), SensorEventListener {
             var bestOld: OverlayLine? = null
             var bestOverlap = 0f
             for (old in prev) {
-                val oy0 = old.y0 + shiftNormY
-                val oy1 = old.y1 + shiftNormY
-                val inter = min(ln.y1, oy1) - max(ln.y0, oy0)
-                val union = max(ln.y1, oy1) - min(ln.y0, oy0)
-                val iou = if (union > 0.001f) inter / union else 0f
+                if (abs(old.angleDeg - ln.angleDeg) > 1f) continue
+                val iou = if (abs(ln.angleDeg) > 1f) {
+                    val ox0 = old.x0 + shiftNormX
+                    val ox1 = old.x1 + shiftNormX
+                    val inter = min(ln.x1, ox1) - max(ln.x0, ox0)
+                    val union = max(ln.x1, ox1) - min(ln.x0, ox0)
+                    if (union > 0.001f) inter / union else 0f
+                } else {
+                    val oy0 = old.y0 + shiftNormY
+                    val oy1 = old.y1 + shiftNormY
+                    val inter = min(ln.y1, oy1) - max(ln.y0, oy0)
+                    val union = max(ln.y1, oy1) - min(ln.y0, oy0)
+                    if (union > 0.001f) inter / union else 0f
+                }
                 if (iou > bestOverlap) {
                     bestOverlap = iou
                     bestOld = old
@@ -7219,38 +7553,74 @@ class LiveCameraOcrActivity : Activity(), SensorEventListener {
                 } else {
                     srcBmp
                 }
+                val manualTurns = ocrRotateTurns
+                var ocrInputBmp: Bitmap = workBmp
+                if (manualTurns != 0) {
+                    val m = Matrix()
+                    m.postRotate(manualTurns * 90f)
+                    ocrInputBmp = Bitmap.createBitmap(workBmp, 0, 0, workBmp.width, workBmp.height, m, true)
+                }
                 val baos = ByteArrayOutputStream()
-                workBmp.compress(Bitmap.CompressFormat.JPEG, 85, baos)
+                ocrInputBmp.compress(Bitmap.CompressFormat.JPEG, 85, baos)
                 val bytes = baos.toByteArray()
+                if (ocrInputBmp !== workBmp && !ocrInputBmp.isRecycled) {
+                    try { ocrInputBmp.recycle() } catch (_: Exception) {}
+                }
 
-                val res = OfflineTaiOcrEngine.recognize(assets, bytes, filesDir)
+                val res = OfflineTaiOcrEngine.recognize(assets, bytes, filesDir, autoOrient = (manualTurns == 0))
+                val autoTurns = (res["autoRotatedTurns"] as? Number)?.toInt() ?: 0
+                val totalTurns = (manualTurns + autoTurns) % 4
+                val drawAngleDeg = when (totalTurns) {
+                    3 -> 90f
+                    1 -> -90f
+                    else -> 0f
+                }
                 @Suppress("UNCHECKED_CAST")
                 val rawBoxes = res["lineBoxes"] as? List<Map<String, Any>> ?: emptyList()
                 val parsed = ArrayList<OverlayLine>(rawBoxes.size)
                 for (box in rawBoxes) {
                     val txt = (box["text"] as? String)?.trim() ?: continue
                     if (txt.isEmpty()) continue
-                    val x0 = ((box["x0"] as? Number)?.toFloat() ?: 0f).coerceIn(0f, 1f)
-                    val y0 = ((box["y0"] as? Number)?.toFloat() ?: 0f).coerceIn(0f, 1f)
-                    val x1 = ((box["x1"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
-                    val y1 = ((box["y1"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
-                    if ((y1 - y0) < 0.010f) continue
+                    val rx0 = ((box["x0"] as? Number)?.toFloat() ?: 0f).coerceIn(0f, 1f)
+                    val ry0 = ((box["y0"] as? Number)?.toFloat() ?: 0f).coerceIn(0f, 1f)
+                    val rx1 = ((box["x1"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
+                    val ry1 = ((box["y1"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
+                    if ((ry1 - ry0) < 0.010f) continue
+                    val sx0: Float; val sy0: Float; val sx1: Float; val sy1: Float
+                    when (totalTurns) {
+                        3 -> {
+                            sx0 = (1f - ry1).coerceIn(0f, 1f)
+                            sx1 = (1f - ry0).coerceIn(0f, 1f)
+                            sy0 = rx0
+                            sy1 = rx1
+                        }
+                        1 -> {
+                            sx0 = ry0
+                            sx1 = ry1
+                            sy0 = (1f - rx1).coerceIn(0f, 1f)
+                            sy1 = (1f - rx0).coerceIn(0f, 1f)
+                        }
+                        else -> {
+                            sx0 = rx0; sy0 = ry0; sx1 = rx1; sy1 = ry1
+                        }
+                    }
                     val isViet = (box["isViet"] as? Boolean) == true
                     val tr = if (isViet) Pair(txt, txt) else LiveTaiTranslator.translateLine(txt)
                     if (!isViet && isNoisyLine(tr.first) && isNoisyLine(tr.second)) continue
-                    val (bgCol, isLight) = samplePaperColor(workBmp, x0, y0, x1, y1)
+                    val (bgCol, isLight) = samplePaperColor(workBmp, sx0, sy0, sx1, sy1)
                     parsed.add(
                         OverlayLine(
-                            x0 = x0,
-                            y0 = y0,
-                            x1 = x1,
-                            y1 = y1,
+                            x0 = sx0,
+                            y0 = sy0,
+                            x1 = sx1,
+                            y1 = sy1,
                             taiText = txt,
                             roman = tr.first,
                             viet = tr.second,
                             isViet = isViet,
                             bgColor = bgCol,
-                            isLightBg = isLight
+                            isLightBg = isLight,
+                            angleDeg = drawAngleDeg
                         )
                     )
                 }
@@ -7318,6 +7688,9 @@ class LiveCameraOcrActivity : Activity(), SensorEventListener {
         gyroSensor?.let {
             sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
+        if (orientationListener?.canDetectOrientation() == true) {
+            orientationListener?.enable()
+        }
         startCameraThread()
         if (textureView.isAvailable) {
             openCameraIfPermitted(textureView.width, textureView.height)
@@ -7328,6 +7701,7 @@ class LiveCameraOcrActivity : Activity(), SensorEventListener {
 
     override fun onPause() {
         sensorManager?.unregisterListener(this)
+        orientationListener?.disable()
         mainHandler.removeCallbacks(scanLoopRunnable)
         closeCamera()
         stopCameraThread()
@@ -7584,17 +7958,35 @@ class LiveCameraOcrActivity : Activity(), SensorEventListener {
                     ln.roman.trim()
                 } else ""
 
-                val rawLeft = (ln.x0 * w - padX).coerceAtLeast(dpF(4f))
-                val rawRight = (ln.x1 * w + padX).coerceAtMost(w - dpF(4f))
-                val boxW = max(dpF(40f), rawRight - rawLeft)
-                val boxH = max(dpF(18f), rawBot - rawTop)
-                val centerY = (rawTop + rawBot) * 0.5f
+                val isRotated = abs(ln.angleDeg) > 1f
+                val cx: Float
+                val cy: Float
+                val boxW: Float
+                val boxH: Float
+                if (isRotated) {
+                    cx = (ln.x0 + ln.x1) * 0.5f * w
+                    cy = (ln.y0 + ln.y1) * 0.5f * h
+                    boxW = max(dpF(40f), (rawBot - rawTop) + padX * 2)
+                    boxH = max(dpF(18f), (ln.x1 - ln.x0) * w)
+                } else {
+                    val rawLeft = (ln.x0 * w - padX).coerceAtLeast(dpF(4f))
+                    val rawRight = (ln.x1 * w + padX).coerceAtMost(w - dpF(4f))
+                    boxW = max(dpF(40f), rawRight - rawLeft)
+                    boxH = max(dpF(18f), rawBot - rawTop)
+                    cx = (rawLeft + rawRight) * 0.5f
+                    cy = (rawTop + rawBot) * 0.5f
+                }
 
                 paperPaint.color = ln.bgColor
                 primaryTextPaint.color = if (ln.isLightBg) Color.parseColor("#111827") else Color.WHITE
                 secondaryTextPaint.color = if (ln.isLightBg) Color.parseColor("#0B5394") else Color.parseColor("#FDE68A")
 
                 val availW = max(dpF(24f), boxW - padX * 2)
+                val halfW = boxW * 0.5f
+
+                canvas.save()
+                canvas.translate(cx, cy)
+                if (isRotated) canvas.rotate(ln.angleDeg)
 
                 if (subStr.isEmpty()) {
                     var textSize = (boxH * 0.72f).coerceIn(dpF(10f), dpF(24f))
@@ -7608,11 +8000,11 @@ class LiveCameraOcrActivity : Activity(), SensorEventListener {
                     val fm = primaryTextPaint.fontMetrics
                     val textH = fm.descent - fm.ascent
                     val halfH = max(boxH * 0.5f, textH * 0.5f + padY)
-                    val rect = RectF(rawLeft, centerY - halfH, rawRight, centerY + halfH)
+                    val rect = RectF(-halfW, -halfH, halfW, halfH)
                     canvas.drawRoundRect(rect, corner, corner, paperPaint)
 
-                    val baseY = centerY - (fm.ascent + fm.descent) * 0.5f
-                    canvas.drawText(drawText, rawLeft + padX, baseY, primaryTextPaint)
+                    val baseY = -(fm.ascent + fm.descent) * 0.5f
+                    canvas.drawText(drawText, -halfW + padX, baseY, primaryTextPaint)
                 } else {
                     var pSize = (boxH * 0.48f).coerceIn(dpF(9.5f), dpF(16f))
                     primaryTextPaint.textSize = pSize
@@ -7640,13 +8032,14 @@ class LiveCameraOcrActivity : Activity(), SensorEventListener {
                     val gap = dpF(1f)
                     val totalTextH = h1 + gap + h2
                     val halfH = max(boxH * 0.5f, totalTextH * 0.5f + padY)
-                    val rect = RectF(rawLeft, centerY - halfH, rawRight, centerY + halfH)
+                    val rect = RectF(-halfW, -halfH, halfW, halfH)
                     canvas.drawRoundRect(rect, corner, corner, paperPaint)
 
-                    val topStart = centerY - totalTextH * 0.5f
-                    canvas.drawText(drawMain, rawLeft + padX, topStart - fm1.ascent, primaryTextPaint)
-                    canvas.drawText(drawSub, rawLeft + padX, topStart + h1 + gap - fm2.ascent, secondaryTextPaint)
+                    val topStart = -totalTextH * 0.5f
+                    canvas.drawText(drawMain, -halfW + padX, topStart - fm1.ascent, primaryTextPaint)
+                    canvas.drawText(drawSub, -halfW + padX, topStart + h1 + gap - fm2.ascent, secondaryTextPaint)
                 }
+                canvas.restore()
             }
             canvas.restore()
         }
