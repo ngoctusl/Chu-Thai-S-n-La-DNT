@@ -1296,7 +1296,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La chữ Thái Sơn La - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode = 103")
+            appendLine("versionCode = 104")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La chữ Thái Sơn La + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -2287,12 +2287,12 @@ class TaiSonLaInputMethodService : InputMethodService() {{
         Pair("\uAA92\uAABE", "Đăm"),
         Pair("\uAAB9\uAA8E\uAAB7\uAA99", "Sơn"),
         Pair("\uAAA9\uAAB1", "La"),
-        Pair("\uAA82\uAAB9\uAAB1", "khảu"),
+        Pair("\uAAB9\uAA82\uAAB1", "khảu"),
         Pair("\uAA9C\uAAB1", "pa"),
         Pair("\uAA9C\uAAB0\uAA92", "pắt"),
         Pair("\uAA80\uAAB2\uAA99", "kin"),
-        Pair("\uAA9C\uAABC", "pây"),
-        Pair("\uAAAC\uAAB9\uAAB1", "hau"),
+        Pair("\uAABC\uAA9C", "pây"),
+        Pair("\uAAB9\uAAAC\uAAB1", "hau"),
         Pair("\uAAB9\uAAAC\uAA99", "hươn"),
         Pair("\uAA92\uAAB2", "đi"),
         Pair("\uAA89\uAAB1\uAAA3", "ngam"),
