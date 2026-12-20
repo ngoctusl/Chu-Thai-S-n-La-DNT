@@ -395,6 +395,8 @@ class MainActivity : FlutterActivity() {{
     private val reqVoiceFallback = 4103
     private val reqImportOnnxModel = 4104
     private var pendingImportOnnxResult: MethodChannel.Result? = null
+    private val reqImportOcrSamples = 4107
+    private var pendingImportOcrSamplesResult: MethodChannel.Result? = null
     private val reqLiveCameraOcr = 4105
     private var pendingLiveCameraResult: MethodChannel.Result? = null
     private val reqPickAudioFile = 4106
@@ -543,6 +545,39 @@ class MainActivity : FlutterActivity() {{
                                 runOnUiThread {{ result.error("EXPORT_SAMPLE_ERR", e.message ?: "Lỗi xuất mẫu", null) }}
                             }}
                         }}.start()
+                    }}
+                    "listOcrTrainingSamples" -> {{
+                        Thread {{
+                            try {{
+                                val items = listOcrTrainingSamples()
+                                runOnUiThread {{ result.success(items) }}
+                            }} catch (e: Exception) {{
+                                runOnUiThread {{ result.success(emptyList<Map<String, Any>>()) }}
+                            }}
+                        }}.start()
+                    }}
+                    "deleteOcrTrainingSample" -> {{
+                        val id = call.argument<String>("id") ?: ""
+                        Thread {{
+                            val cnt = deleteOcrTrainingSample(id)
+                            runOnUiThread {{ result.success(mapOf("ok" to true, "count" to cnt)) }}
+                        }}.start()
+                    }}
+                    "clearOcrTrainingSamples" -> {{
+                        Thread {{
+                            val cnt = clearOcrTrainingSamples()
+                            runOnUiThread {{ result.success(mapOf("ok" to true, "count" to cnt)) }}
+                        }}.start()
+                    }}
+                    "importOcrTrainingSamplesZip" -> {{
+                        pendingImportOcrSamplesResult?.success(mapOf("ok" to false, "message" to "Đã mở phiên chọn mới"))
+                        pendingImportOcrSamplesResult = result
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {{
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                        }}
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(Intent.createChooser(intent, "Chọn file TaiSonLa_OCR_Samples.zip"), reqImportOcrSamples)
                     }}
                     "importOnnxOcrModel" -> {{
                         pendingImportOnnxResult?.success(mapOf("ok" to false, "message" to "Đã mở phiên chọn mới"))
@@ -1296,7 +1331,7 @@ class MainActivity : FlutterActivity() {{
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La chữ Thái Sơn La - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode = 106")
+            appendLine("versionCode = 107")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La chữ Thái Sơn La + Tieng Viet + So 0-9 toan he thong")
         }}.toByteArray(Charsets.UTF_8)
@@ -1674,6 +1709,19 @@ class MainActivity : FlutterActivity() {{
                 val res = handleImportOnnxUri(uri)
                 runOnUiThread {{ pending.success(res) }}
             }}.start()
+        }} else if (requestCode == reqImportOcrSamples) {{
+            val pending = pendingImportOcrSamplesResult
+            pendingImportOcrSamplesResult = null
+            if (pending == null) return
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {{
+                pending.success(mapOf("ok" to false, "cancelled" to true, "message" to "Đã hủy chọn file mẫu"))
+                return
+            }}
+            Thread {{
+                val res = handleImportOcrSamplesUri(uri)
+                runOnUiThread {{ pending.success(res) }}
+            }}.start()
         }} else if (requestCode == reqLiveCameraOcr) {{
             val pending = pendingLiveCameraResult
             pendingLiveCameraResult = null
@@ -1782,6 +1830,95 @@ class MainActivity : FlutterActivity() {{
             startActivity(Intent.createChooser(shareIntent, "Gửi bộ mẫu luyện OCR lên Drive / Colab"))
         }}
         return mapOf("count" to dirs.size, "path" to dlPath)
+    }}
+
+    private fun listOcrTrainingSamples(): List<Map<String, Any>> {{
+        val root = File(filesDir, "ocr_training_samples")
+        if (!root.exists()) return emptyList()
+        val dirs = root.listFiles()
+            ?.filter {{ it.isDirectory && File(it, "image.png").exists() && File(it, "label.txt").exists() }}
+            ?.sortedByDescending {{ it.lastModified() }}
+            ?: return emptyList()
+        return dirs.map {{ d ->
+            val img = File(d, "image.png")
+            val lbl = try {{ File(d, "label.txt").readText(Charsets.UTF_8).trim() }} catch (_: Exception) {{ "" }}
+            mapOf(
+                "id" to d.name,
+                "label" to lbl,
+                "imagePath" to img.absolutePath,
+                "createdAt" to d.lastModified()
+            )
+        }}
+    }}
+
+    private fun deleteOcrTrainingSample(id: String): Int {{
+        if (id.isBlank() || id.contains("/") || id.contains(92.toChar()) || id.contains("..")) {{
+            return getOcrTrainingSampleCount()
+        }}
+        val target = File(File(filesDir, "ocr_training_samples"), id)
+        if (target.exists() && target.isDirectory) {{
+            target.deleteRecursively()
+        }}
+        return getOcrTrainingSampleCount()
+    }}
+
+    private fun clearOcrTrainingSamples(): Int {{
+        val root = File(filesDir, "ocr_training_samples")
+        if (root.exists()) {{
+            root.listFiles()?.forEach {{ it.deleteRecursively() }}
+        }}
+        return getOcrTrainingSampleCount()
+    }}
+
+    private fun handleImportOcrSamplesUri(uri: Uri): Map<String, Any> {{
+        return try {{
+            val bytes = contentResolver.openInputStream(uri)?.use {{ it.readBytes() }}
+                ?: return mapOf("ok" to false, "message" to "Không đọc được dữ liệu file")
+            if (bytes.size < 4 || bytes[0] != 0x50.toByte() || bytes[1] != 0x4B.toByte()) {{
+                return mapOf("ok" to false, "message" to "File không phải định dạng .zip hợp lệ")
+            }}
+            val imagesByKey = HashMap<String, ByteArray>()
+            val labelsByKey = HashMap<String, String>()
+            ZipInputStream(bytes.inputStream()).use {{ zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {{
+                    if (!entry.isDirectory) {{
+                        val norm = entry.name.replace(92.toChar(), '/').trim('/')
+                        val slash = norm.lastIndexOf('/')
+                        val folderKey = if (slash > 0) norm.substring(0, slash) else "root"
+                        val fileName = if (slash >= 0) norm.substring(slash + 1).lowercase() else norm.lowercase()
+                        if (fileName == "image.png" || fileName.endsWith(".png") || fileName.endsWith(".jpg") || fileName.endsWith(".jpeg")) {{
+                            imagesByKey[folderKey] = zis.readBytes()
+                        }} else if (fileName == "label.txt" || fileName.endsWith(".txt")) {{
+                            labelsByKey[folderKey] = zis.readBytes().toString(Charsets.UTF_8).trim()
+                        }}
+                    }}
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }}
+            }}
+            val root = File(filesDir, "ocr_training_samples")
+            if (!root.exists()) root.mkdirs()
+            val now = System.currentTimeMillis()
+            var imported = 0
+            for ((k, imgBytes) in imagesByKey) {{
+                val lbl = labelsByKey[k] ?: continue
+                if (imgBytes.isEmpty() || lbl.isBlank()) continue
+                imported++
+                val sampleDir = File(root, "imp_${{now}}_$imported")
+                sampleDir.mkdirs()
+                File(sampleDir, "image.png").writeBytes(imgBytes)
+                File(sampleDir, "label.txt").writeText(lbl, Charsets.UTF_8)
+            }}
+            val total = getOcrTrainingSampleCount()
+            if (imported == 0) {{
+                mapOf("ok" to false, "imported" to 0, "count" to total, "message" to "Không tìm thấy cặp mẫu (image.png + label.txt) trong file .zip")
+            }} else {{
+                mapOf("ok" to true, "imported" to imported, "count" to total, "message" to "Đã nhập thêm $imported mẫu học (tổng $total mẫu)!")
+            }}
+        }} catch (e: Exception) {{
+            mapOf("ok" to false, "message" to "Lỗi nhập mẫu: ${{e.message}}")
+        }}
     }}
 
     private fun handleImportOnnxUri(uri: Uri): Map<String, Any> {{

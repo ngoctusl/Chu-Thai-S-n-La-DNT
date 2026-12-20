@@ -222,6 +222,7 @@ class _HomeShellState extends State<HomeShell> {
         onNewResult: _addHistory,
         onOpenSettings: _openSettings,
         onSendToTranslator: _openTranslatorWith,
+        onSettingsChanged: _updateSettings,
       ),
       TypeTranslateScreen(
         settings: _settings,

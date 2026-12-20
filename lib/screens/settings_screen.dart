@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../app_version.dart';
@@ -52,6 +53,12 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   bool _hasAllFilesPerm = false;
   bool _hasAccessibilityPerm = false;
   bool _autoWatchdogSynced = false;
+  bool _onnxLoaded = false;
+  String _onnxSource = 'none';
+  List<Map<String, dynamic>> _ocrSamples = const [];
+  bool _loadingOcrSamples = false;
+  bool _busyOcrSamples = false;
+  bool _showOcrSampleList = false;
 
   @override
   void initState() {
@@ -72,6 +79,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     _refreshSystemFontStatus();
     _refreshAutoInstallPerms();
     _loadAutoUpdatePref();
+    _refreshOcrSamples();
   }
 
   @override
@@ -80,6 +88,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       _refreshImeStatus();
       _refreshSystemFontStatus();
       _refreshAutoInstallPerms();
+      _refreshOcrSamples();
     }
   }
 
@@ -96,6 +105,148 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   Future<void> _refreshImeStatus() async {
     final enabled = await NativeBridgeService.isTaiKeyboardEnabled();
     if (mounted) setState(() => _imeEnabled = enabled);
+  }
+
+  Future<void> _refreshOcrSamples() async {
+    if (mounted) setState(() => _loadingOcrSamples = true);
+    try {
+      final st = await NativeBridgeService.getOcrEngineStatus();
+      final samples = await NativeBridgeService.listOcrTrainingSamples();
+      if (!mounted) return;
+      setState(() {
+        _onnxLoaded = st['onnxLoaded'] == true;
+        _onnxSource = (st['source'] ?? 'none').toString();
+        _ocrSamples = samples;
+        _loadingOcrSamples = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingOcrSamples = false);
+    }
+  }
+
+  Future<void> _exportOcrSamples() async {
+    if (_busyOcrSamples) return;
+    setState(() => _busyOcrSamples = true);
+    try {
+      final res = await NativeBridgeService.exportOcrTrainingSamplesZip();
+      if (!mounted) return;
+      final cnt = res['count'] ?? _ocrSamples.length;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Đã xuất $cnt mẫu thành TaiSonLa_OCR_Samples.zip vào thư mục Download!'),
+          backgroundColor: const Color(0xFF0E7C66),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+    } finally {
+      if (mounted) setState(() => _busyOcrSamples = false);
+    }
+  }
+
+  Future<void> _importOcrSamples() async {
+    if (_busyOcrSamples) return;
+    setState(() => _busyOcrSamples = true);
+    try {
+      final res = await NativeBridgeService.importOcrTrainingSamplesZip();
+      await _refreshOcrSamples();
+      if (!mounted) return;
+      if (res['cancelled'] == true) return;
+      final ok = res['ok'] == true;
+      final msg = (res['message'] ?? (ok ? 'Đã nhập thêm mẫu học!' : 'Không nhập được mẫu')).toString();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          backgroundColor: ok ? const Color(0xFF0E7C66) : Colors.redAccent,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+    } finally {
+      if (mounted) setState(() => _busyOcrSamples = false);
+    }
+  }
+
+  Future<void> _importOnnxModel() async {
+    if (_busyOcrSamples) return;
+    setState(() => _busyOcrSamples = true);
+    try {
+      final res = await NativeBridgeService.importOnnxOcrModel();
+      await _refreshOcrSamples();
+      if (!mounted) return;
+      final ok = res['ok'] == true;
+      final msg = (res['message'] ?? (ok ? 'Đã nạp model ONNX!' : 'Chưa nạp được model')).toString();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          backgroundColor: ok ? const Color(0xFF0E7C66) : Colors.amber.shade800,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+    } finally {
+      if (mounted) setState(() => _busyOcrSamples = false);
+    }
+  }
+
+  Future<void> _deleteSingleOcrSample(String id) async {
+    if (_busyOcrSamples) return;
+    setState(() => _busyOcrSamples = true);
+    try {
+      await NativeBridgeService.deleteOcrTrainingSample(id);
+      await _refreshOcrSamples();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Đã xóa mẫu đã chọn.'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busyOcrSamples = false);
+    }
+  }
+
+  Future<void> _confirmClearAllOcrSamples() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Xóa toàn bộ mẫu đã học?'),
+        content: Text('Bạn có chắc muốn xóa tất cả ${_ocrSamples.length} mẫu OCR đã lưu/đã nhập trên máy? Hành động này không thể hoàn tác.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Xóa tất cả'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+    setState(() => _busyOcrSamples = true);
+    try {
+      await NativeBridgeService.clearOcrTrainingSamples();
+      await _refreshOcrSamples();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Đã xóa toàn bộ mẫu OCR đã học.')),
+      );
+    } finally {
+      if (mounted) setState(() => _busyOcrSamples = false);
+    }
   }
 
   Future<void> _loadDeviceInfo() async {
@@ -1145,6 +1296,186 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                   assetPath: 'assets/fonts/TaiSonLaQD1428-Bold.ttf',
                   fileName: 'TaiSonLaQD1428-Bold.ttf',
                 ),
+              ],
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 12),
+
+        // 3B. QUẢN LÝ MẪU AI ONNX OCR ĐÃ HỌC (XUẤT / NHẬP THÊM / XÓA)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.auto_awesome_rounded, color: Color(0xFF0E7C66)),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Mẫu AI ONNX OCR đã học',
+                        style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0E7C66).withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        '${_ocrSamples.length} mẫu',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF0E7C66),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _onnxLoaded
+                      ? 'Lõi AI ONNX CTC (${_onnxSource == "imported" ? "đã nạp bản mới" : "sẵn"}) • Lưu các ảnh dòng chữ Thái & nhãn chuẩn bạn đã bấm "Duyệt & Tự học" trong tab Quét OCR.'
+                      : 'Lưu các ảnh dòng chữ Thái & nhãn chuẩn bạn đã duyệt để xuất gói .zip huấn luyện hoặc nhập thêm mẫu đã học từ máy khác.',
+                  style: const TextStyle(fontSize: 12, color: AppTheme.textMuted, height: 1.4),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.tonalIcon(
+                      onPressed: (_busyOcrSamples || _ocrSamples.isEmpty) ? null : _exportOcrSamples,
+                      icon: const Icon(Icons.archive_outlined, size: 17),
+                      label: Text('Xuất mẫu (${_ocrSamples.length})', style: const TextStyle(fontSize: 12.5)),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _busyOcrSamples ? null : _importOcrSamples,
+                      icon: const Icon(Icons.file_upload_outlined, size: 17),
+                      label: const Text('Học thêm (Nhập .zip)', style: const TextStyle(fontSize: 12.5)),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _busyOcrSamples ? null : _importOnnxModel,
+                      icon: const Icon(Icons.memory_rounded, size: 17),
+                      label: const Text('Nạp model ONNX', style: const TextStyle(fontSize: 12.5)),
+                    ),
+                    if (_ocrSamples.isNotEmpty)
+                      OutlinedButton.icon(
+                        onPressed: _busyOcrSamples ? null : _confirmClearAllOcrSamples,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.redAccent,
+                          side: const BorderSide(color: Colors.redAccent),
+                        ),
+                        icon: const Icon(Icons.delete_sweep_outlined, size: 17),
+                        label: const Text('Xóa tất cả', style: const TextStyle(fontSize: 12.5)),
+                      ),
+                  ],
+                ),
+                if (_loadingOcrSamples) ...[
+                  const SizedBox(height: 8),
+                  const LinearProgressIndicator(minHeight: 2),
+                ],
+                if (_ocrSamples.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => setState(() => _showOcrSampleList = !_showOcrSampleList),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        children: [
+                          Icon(
+                            _showOcrSampleList ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                            size: 20,
+                            color: AppTheme.primaryIndigo,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            _showOcrSampleList
+                                ? 'Ẩn danh sách mẫu đã lưu'
+                                : 'Xem & xóa từng mẫu đã lưu (${_ocrSamples.length})',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.primaryIndigo,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (_showOcrSampleList) ...[
+                    const SizedBox(height: 6),
+                    ..._ocrSamples.take(40).map((s) {
+                      final sid = (s['id'] ?? '').toString();
+                      final lbl = (s['label'] ?? '').toString();
+                      final imgPath = (s['imagePath'] ?? '').toString();
+                      final isImported = sid.startsWith('imp_');
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 6),
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFAF8F3),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.grey.shade200),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            if (imgPath.isNotEmpty && File(imgPath).existsSync())
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(4),
+                                child: Image.file(
+                                  File(imgPath),
+                                  width: 72,
+                                  height: 36,
+                                  fit: BoxFit.contain,
+                                ),
+                              ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    lbl.isNotEmpty ? lbl : '(trống)',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: _fontFamily,
+                                      fontSize: 18,
+                                      height: 1.3,
+                                      color: AppTheme.textDark,
+                                    ),
+                                  ),
+                                  Text(
+                                    isImported ? 'Mẫu đã nhập' : 'Tự học trong app',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      color: isImported ? AppTheme.primaryIndigo : const Color(0xFF0E7C66),
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Xóa mẫu này',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: _busyOcrSamples ? null : () => _deleteSingleOcrSample(sid),
+                              icon: const Icon(Icons.delete_outline_rounded, size: 19, color: Colors.redAccent),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                  ],
+                ],
               ],
             ),
           ),

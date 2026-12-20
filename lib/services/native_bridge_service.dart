@@ -518,6 +518,55 @@ class NativeBridgeService {
     }
   }
 
+  /// Liệt kê toàn bộ mẫu OCR đã lưu/đã nhập trên máy (mới nhất trước)
+  static Future<List<Map<String, dynamic>>> listOcrTrainingSamples() async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('listOcrTrainingSamples');
+      if (res is List) {
+        return res
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  /// Mở bộ chọn file Android để nhập thêm bộ mẫu OCR (.zip) đã xuất trước đó
+  static Future<Map<String, dynamic>> importOcrTrainingSamplesZip() async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('importOcrTrainingSamplesZip');
+      if (res is Map) {
+        return Map<String, dynamic>.from(res);
+      }
+      return {'ok': false, 'message': 'Không nhận được phản hồi'};
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'Không thể nhập bộ mẫu OCR');
+    }
+  }
+
+  /// Xóa 1 mẫu OCR đã học theo thư mục id
+  static Future<int> deleteOcrTrainingSample(String id) async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('deleteOcrTrainingSample', {'id': id});
+      if (res is Map && res['count'] is num) {
+        return (res['count'] as num).toInt();
+      }
+    } catch (_) {}
+    return 0;
+  }
+
+  /// Xóa toàn bộ mẫu OCR đã học trên máy
+  static Future<int> clearOcrTrainingSamples() async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('clearOcrTrainingSamples');
+      if (res is Map && res['count'] is num) {
+        return (res['count'] as num).toInt();
+      }
+    } catch (_) {}
+    return 0;
+  }
+
   /// Mở bộ chọn file Android để nạp TaiSonLa_ONNX_Model.zip (hoặc tai_ocr_ctc.onnx) từ Colab
   static Future<Map<String, dynamic>> importOnnxOcrModel() async {
     try {

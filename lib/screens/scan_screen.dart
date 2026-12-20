@@ -21,6 +21,7 @@ class ScanScreen extends StatefulWidget {
   final ValueChanged<OcrResult> onNewResult;
   final VoidCallback onOpenSettings;
   final ValueChanged<String> onSendToTranslator;
+  final ValueChanged<AppSettings>? onSettingsChanged;
 
   const ScanScreen({
     super.key,
@@ -29,6 +30,7 @@ class ScanScreen extends StatefulWidget {
     required this.onNewResult,
     required this.onOpenSettings,
     required this.onSendToTranslator,
+    this.onSettingsChanged,
   });
 
   @override
@@ -97,20 +99,12 @@ class _ScanScreenState extends State<ScanScreen> {
     });
   }
 
-  Future<void> _approveSelectedLine(OcrResult res, OcrLineBox box) async {
-    final edited = _lineEditCtrl.text.trim();
-    if (edited.isEmpty) return;
-
-    final updatedBoxes = res.lineBoxes
-        .map((b) => b.index == box.index
-            ? b.copyWith(text: edited, verified: true)
-            : b)
-        .toList();
-
+  OcrResult _rebuildResultFromBoxes(OcrResult res, List<OcrLineBox> updatedBoxes) {
     final taiLines = <String>[];
     final vietLines = <String>[];
     final biLines = <String>[];
     for (final b in updatedBoxes) {
+      if (!b.included) continue;
       final t = b.text.trim();
       if (t.isEmpty) continue;
       biLines.add(t);
@@ -123,23 +117,28 @@ class _ScanScreenState extends State<ScanScreen> {
     final newTai = taiLines.join('\n');
     final newViet = vietLines.join('\n');
     final newBi = biLines.join('\n');
-    final offline = TaiTransliterator.translateOffline(newTai.isNotEmpty ? newTai : newBi);
-    final newBreakdown = offline.breakdown
-        .map((s) => WordGloss(
-              tai: s.tai,
-              transliteration: s.roman,
-              vietnamese: s.vietGloss.isNotEmpty ? s.vietGloss : '(chưa có trong từ điển — bấm Tra Google)',
-              note: '${s.series}${s.toneDesc.isNotEmpty ? ' • ${s.toneDesc}' : ''}',
-            ))
-        .toList();
+    final srcForTrans = newTai.isNotEmpty ? newTai : newBi;
+    final offline = srcForTrans.isNotEmpty
+        ? TaiTransliterator.translateOffline(srcForTrans)
+        : null;
+    final newBreakdown = offline == null
+        ? const <WordGloss>[]
+        : offline.breakdown
+            .map((s) => WordGloss(
+                  tai: s.tai,
+                  transliteration: s.roman,
+                  vietnamese: s.vietGloss.isNotEmpty ? s.vietGloss : '(chưa có trong từ điển — bấm Tra Google)',
+                  note: '${s.series}${s.toneDesc.isNotEmpty ? ' • ${s.toneDesc}' : ''}',
+                ))
+            .toList();
 
-    final updated = OcrResult(
+    return OcrResult(
       id: res.id,
       createdAt: res.createdAt,
       taiScript: newTai,
-      transliteration: offline.transliteration,
-      ruleTransliteration: offline.transliteration,
-      vietnameseTranslation: offline.vietnamese,
+      transliteration: offline?.transliteration ?? '',
+      ruleTransliteration: offline?.transliteration ?? '',
+      vietnameseTranslation: offline?.vietnamese ?? '',
       vietnameseDetected: newViet,
       bilingualScript: newBi,
       breakdown: newBreakdown,
@@ -147,6 +146,43 @@ class _ScanScreenState extends State<ScanScreen> {
       notes: res.notes,
       sourceLabel: res.sourceLabel,
     );
+  }
+
+  void _toggleLineIncluded(OcrResult res, OcrLineBox box) {
+    final updatedBoxes = res.lineBoxes
+        .map((b) => b.index == box.index ? b.copyWith(included: !b.included) : b)
+        .toList();
+    setState(() {
+      _currentResult = _rebuildResultFromBoxes(res, updatedBoxes);
+    });
+  }
+
+  void _setAllLinesIncluded(OcrResult res, bool includeAll) {
+    final updatedBoxes = res.lineBoxes
+        .map((b) => b.copyWith(included: includeAll))
+        .toList();
+    setState(() {
+      _currentResult = _rebuildResultFromBoxes(res, updatedBoxes);
+    });
+  }
+
+  void _adjustTaiFontSize(double delta) {
+    final next = (widget.settings.taiFontSize + delta).clamp(16.0, 42.0).toDouble();
+    if (next == widget.settings.taiFontSize) return;
+    widget.onSettingsChanged?.call(widget.settings.copyWith(taiFontSize: next));
+  }
+
+  Future<void> _approveSelectedLine(OcrResult res, OcrLineBox box) async {
+    final edited = _lineEditCtrl.text.trim();
+    if (edited.isEmpty) return;
+
+    final updatedBoxes = res.lineBoxes
+        .map((b) => b.index == box.index
+            ? b.copyWith(text: edited, verified: true, included: true)
+            : b)
+        .toList();
+
+    final updated = _rebuildResultFromBoxes(res, updatedBoxes);
 
     setState(() {
       _currentResult = updated;
@@ -363,7 +399,7 @@ class _ScanScreenState extends State<ScanScreen> {
       setState(() => _sampleCount = cnt);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Đã lưu mẫu #$cnt! Khi đủ 150–300 mẫu bấm "Xuất mẫu" để nạp Colab.'),
+          content: Text('Đã lưu mẫu #$cnt! Vào Cài đặt → Mẫu AI OCR đã học để xem, xuất hoặc xóa mẫu.'),
           backgroundColor: const Color(0xFF0E7C66),
         ),
       );
@@ -641,17 +677,7 @@ class _ScanScreenState extends State<ScanScreen> {
                   ),
                 ],
               ),
-              if (_sampleCount > 0)
-                FilledButton.tonalIcon(
-                  onPressed: _exportTrainingSamples,
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  icon: const Icon(Icons.archive_outlined, size: 15),
-                  label: Text('Xuất mẫu ($_sampleCount)', style: const TextStyle(fontSize: 11.5)),
-                ),
+
             ],
           ),
         ),
@@ -713,16 +739,21 @@ class _ScanScreenState extends State<ScanScreen> {
                                 return Stack(
                                   children: _currentResult!.lineBoxes.map((box) {
                                     final isSel = _selectedLineIndex == box.index;
-                                    final borderColor = isSel
-                                        ? const Color(0xFFF59E0B)
-                                        : (box.verified
-                                            ? const Color(0xFF10B981)
-                                            : const Color(0xFF2563EB));
-                                    final fillColor = isSel
-                                        ? const Color(0x33F59E0B)
-                                        : (box.verified
-                                            ? const Color(0x2210B981)
-                                            : const Color(0x182563EB));
+                                    final isExcluded = !box.included;
+                                    final borderColor = isExcluded
+                                        ? (isSel ? const Color(0xFFDC2626) : const Color(0xFF9CA3AF))
+                                        : (isSel
+                                            ? const Color(0xFFF59E0B)
+                                            : (box.verified
+                                                ? const Color(0xFF10B981)
+                                                : const Color(0xFF2563EB)));
+                                    final fillColor = isExcluded
+                                        ? const Color(0x66E5E7EB)
+                                        : (isSel
+                                            ? const Color(0x33F59E0B)
+                                            : (box.verified
+                                                ? const Color(0x2210B981)
+                                                : const Color(0x182563EB)));
                                     final left = (box.x0 * w).clamp(0.0, w);
                                     final top = (box.y0 * h).clamp(0.0, h);
                                     final bw = ((box.x1 - box.x0) * w).clamp(16.0, w - left);
@@ -734,6 +765,7 @@ class _ScanScreenState extends State<ScanScreen> {
                                       height: bh,
                                       child: GestureDetector(
                                         onTap: () => _selectLineForReview(box),
+                                        onLongPress: () => _toggleLineIncluded(_currentResult!, box),
                                         child: Container(
                                           decoration: BoxDecoration(
                                             color: fillColor,
@@ -747,13 +779,13 @@ class _ScanScreenState extends State<ScanScreen> {
                                           child: Container(
                                             padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 0.5),
                                             decoration: BoxDecoration(
-                                              color: borderColor,
+                                              color: isExcluded ? const Color(0xFFDC2626) : borderColor,
                                               borderRadius: const BorderRadius.only(
                                                 bottomRight: Radius.circular(3),
                                               ),
                                             ),
                                             child: Text(
-                                              '${box.index + 1}',
+                                              isExcluded ? '✕${box.index + 1}' : '${box.index + 1}',
                                               style: const TextStyle(
                                                 color: Colors.white,
                                                 fontSize: 8.5,
@@ -780,7 +812,7 @@ class _ScanScreenState extends State<ScanScreen> {
                       Expanded(
                         child: Text(
                           (_currentResult != null && _currentResult!.lineBoxes.isNotEmpty)
-                              ? 'Bấm khung số trên ảnh để đối chiếu & tự học'
+                              ? 'Chạm khung để đối chiếu • Nhấn giữ để bỏ/chọn dịch'
                               : 'Ảnh đang quét',
                           style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
                           overflow: TextOverflow.ellipsis,
@@ -850,17 +882,53 @@ class _ScanScreenState extends State<ScanScreen> {
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                                   decoration: BoxDecoration(
-                                    color: selBox.verified
-                                        ? const Color(0xFF10B981)
-                                        : const Color(0xFFF59E0B),
+                                    color: !selBox.included
+                                        ? const Color(0xFFDC2626)
+                                        : (selBox.verified
+                                            ? const Color(0xFF10B981)
+                                            : const Color(0xFFF59E0B)),
                                     borderRadius: BorderRadius.circular(6),
                                   ),
                                   child: Text(
-                                    'Dòng #${selBox.index + 1} • ${selBox.verified ? "Đã duyệt" : "Đang đối chiếu"}',
+                                    'Dòng #${selBox.index + 1} • ${!selBox.included ? "Đang bỏ qua" : (selBox.verified ? "Đã duyệt" : "Đang đối chiếu")}',
                                     style: const TextStyle(
                                       color: Colors.white,
                                       fontSize: 11,
                                       fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(6),
+                                  onTap: () => _toggleLineIncluded(_currentResult!, selBox),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: selBox.included ? Colors.white : const Color(0xFF0E7C66),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(
+                                        color: selBox.included ? const Color(0xFFDC2626) : const Color(0xFF0E7C66),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          selBox.included ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                                          size: 13,
+                                          color: selBox.included ? const Color(0xFFDC2626) : Colors.white,
+                                        ),
+                                        const SizedBox(width: 3),
+                                        Text(
+                                          selBox.included ? 'Bỏ dòng này' : 'Dịch lại dòng này',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: selBox.included ? const Color(0xFFDC2626) : Colors.white,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
@@ -1181,6 +1249,48 @@ class _ScanScreenState extends State<ScanScreen> {
                         ),
                       ],
                     ),
+                    if (widget.onSettingsChanged != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.format_size_rounded, size: 15, color: AppTheme.textMuted),
+                            const SizedBox(width: 4),
+                            Text(
+                              'Cỡ chữ Thái: ${widget.settings.taiFontSize.round()}pt',
+                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.textMuted),
+                            ),
+                            const SizedBox(width: 6),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(6),
+                              onTap: widget.settings.taiFontSize > 16 ? () => _adjustTaiFontSize(-2) : null,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.grey.shade100,
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(color: Colors.grey.shade300),
+                                ),
+                                child: const Text('A−', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(6),
+                              onTap: widget.settings.taiFontSize < 42 ? () => _adjustTaiFontSize(2) : null,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.grey.shade100,
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(color: Colors.grey.shade300),
+                                ),
+                                child: const Text('A+', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     Container(
                       width: double.infinity,
                       padding: const EdgeInsets.all(12),
@@ -1250,9 +1360,40 @@ class _ScanScreenState extends State<ScanScreen> {
                                           onSelected: (_) => setState(() => _showLineByLineMode = false),
                                         ),
                                         const Spacer(),
-                                        Text(
-                                          '${res.lineBoxes.where((b) => b.verified).length}/${res.lineBoxes.length} đã duyệt',
-                                          style: const TextStyle(fontSize: 11, color: Color(0xFF0E7C66), fontWeight: FontWeight.w600),
+                                        Builder(
+                                          builder: (_) {
+                                            final incCnt = res.lineBoxes.where((b) => b.included).length;
+                                            final allInc = incCnt == res.lineBoxes.length;
+                                            return Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Text(
+                                                  'Dịch $incCnt/${res.lineBoxes.length}',
+                                                  style: const TextStyle(
+                                                    fontSize: 11,
+                                                    color: Color(0xFF0E7C66),
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 4),
+                                                InkWell(
+                                                  borderRadius: BorderRadius.circular(6),
+                                                  onTap: () => _setAllLinesIncluded(res, !allInc),
+                                                  child: Padding(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                                                    child: Text(
+                                                      allInc ? 'Bỏ hết' : 'Chọn hết',
+                                                      style: const TextStyle(
+                                                        fontSize: 11,
+                                                        fontWeight: FontWeight.w700,
+                                                        color: AppTheme.primaryIndigo,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            );
+                                          },
                                         ),
                                       ],
                                     ),
@@ -1261,35 +1402,54 @@ class _ScanScreenState extends State<ScanScreen> {
                                         .where((b) => _includeVietnameseInBox || !b.isViet)
                                         .map((b) {
                                       final isSel = _selectedLineIndex == b.index;
+                                      final isExcluded = !b.included;
                                       return InkWell(
                                         borderRadius: BorderRadius.circular(8),
                                         onTap: () => _selectLineForReview(b),
                                         child: Container(
                                           margin: const EdgeInsets.only(bottom: 6),
-                                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+                                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
                                           decoration: BoxDecoration(
-                                            color: isSel
-                                                ? const Color(0xFFFFFBEB)
-                                                : (b.verified ? const Color(0xFFECFDF5) : Colors.white),
+                                            color: isExcluded
+                                                ? Colors.grey.shade100
+                                                : (isSel
+                                                    ? const Color(0xFFFFFBEB)
+                                                    : (b.verified ? const Color(0xFFECFDF5) : Colors.white)),
                                             borderRadius: BorderRadius.circular(8),
                                             border: Border.all(
-                                              color: isSel
-                                                  ? const Color(0xFFF59E0B)
-                                                  : (b.verified
-                                                      ? const Color(0xFF10B981)
-                                                      : Colors.grey.shade200),
+                                              color: isExcluded
+                                                  ? Colors.grey.shade300
+                                                  : (isSel
+                                                      ? const Color(0xFFF59E0B)
+                                                      : (b.verified
+                                                          ? const Color(0xFF10B981)
+                                                          : Colors.grey.shade200)),
                                             ),
                                           ),
                                           child: Row(
                                             crossAxisAlignment: CrossAxisAlignment.start,
                                             children: [
+                                              SizedBox(
+                                                width: 24,
+                                                height: 24,
+                                                child: Checkbox(
+                                                  value: b.included,
+                                                  visualDensity: VisualDensity.compact,
+                                                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                                  activeColor: const Color(0xFF0E7C66),
+                                                  onChanged: (_) => _toggleLineIncluded(res, b),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 4),
                                               Container(
-                                                margin: const EdgeInsets.only(top: 3, right: 8),
+                                                margin: const EdgeInsets.only(top: 3, right: 7),
                                                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                                                 decoration: BoxDecoration(
-                                                  color: b.verified
-                                                      ? const Color(0xFF10B981)
-                                                      : const Color(0xFF2563EB),
+                                                  color: isExcluded
+                                                      ? Colors.grey.shade500
+                                                      : (b.verified
+                                                          ? const Color(0xFF10B981)
+                                                          : const Color(0xFF2563EB)),
                                                   borderRadius: BorderRadius.circular(4),
                                                 ),
                                                 child: Text(
@@ -1302,15 +1462,36 @@ class _ScanScreenState extends State<ScanScreen> {
                                                 ),
                                               ),
                                               Expanded(
-                                                child: Text.rich(
-                                                  _buildBilingualSpan(b.text),
+                                                child: Opacity(
+                                                  opacity: isExcluded ? 0.42 : 1.0,
+                                                  child: Text.rich(
+                                                    _buildBilingualSpan(b.text),
+                                                  ),
                                                 ),
                                               ),
-                                              Icon(
-                                                b.verified ? Icons.verified_rounded : Icons.edit_outlined,
-                                                size: 16,
-                                                color: b.verified ? const Color(0xFF10B981) : AppTheme.textMuted,
-                                              ),
+                                              if (isExcluded)
+                                                Container(
+                                                  margin: const EdgeInsets.only(top: 2),
+                                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(0xFFFEE2E2),
+                                                    borderRadius: BorderRadius.circular(4),
+                                                  ),
+                                                  child: const Text(
+                                                    'Bỏ qua',
+                                                    style: TextStyle(
+                                                      fontSize: 9.5,
+                                                      fontWeight: FontWeight.w700,
+                                                      color: Color(0xFFDC2626),
+                                                    ),
+                                                  ),
+                                                )
+                                              else
+                                                Icon(
+                                                  b.verified ? Icons.verified_rounded : Icons.edit_outlined,
+                                                  size: 16,
+                                                  color: b.verified ? const Color(0xFF10B981) : AppTheme.textMuted,
+                                                ),
                                             ],
                                           ),
                                         ),

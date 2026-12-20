@@ -182,6 +182,7 @@ class OcrLineBox {
   final bool isViet;
   final int confidence;
   final bool verified;
+  final bool included;
 
   const OcrLineBox({
     required this.index,
@@ -193,6 +194,7 @@ class OcrLineBox {
     this.isViet = false,
     this.confidence = 85,
     this.verified = false,
+    this.included = true,
   });
 
   OcrLineBox copyWith({
@@ -205,6 +207,7 @@ class OcrLineBox {
     bool? isViet,
     int? confidence,
     bool? verified,
+    bool? included,
   }) =>
       OcrLineBox(
         index: index ?? this.index,
@@ -216,6 +219,7 @@ class OcrLineBox {
         isViet: isViet ?? this.isViet,
         confidence: confidence ?? this.confidence,
         verified: verified ?? this.verified,
+        included: included ?? this.included,
       );
 
   Map<String, dynamic> toJson() => {
@@ -228,6 +232,7 @@ class OcrLineBox {
         'isViet': isViet,
         'confidence': confidence,
         'verified': verified,
+        'included': included,
       };
 
   factory OcrLineBox.fromJson(Map<String, dynamic> json) => OcrLineBox(
@@ -240,6 +245,7 @@ class OcrLineBox {
         isViet: json['isViet'] == true,
         confidence: (json['confidence'] is num) ? (json['confidence'] as num).toInt() : 85,
         verified: json['verified'] == true,
+        included: json['included'] != false,
       );
 }
 
