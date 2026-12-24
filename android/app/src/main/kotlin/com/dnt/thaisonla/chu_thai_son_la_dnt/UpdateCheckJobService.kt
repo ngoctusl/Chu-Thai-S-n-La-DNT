@@ -16,10 +16,13 @@ import android.content.pm.PackageManager
 import android.os.Build
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.zip.ZipFile
 
 class UpdateCheckJobService : JobService() {
 
@@ -29,8 +32,14 @@ class UpdateCheckJobService : JobService() {
         private const val NOTIF_ID_PROGRESS = 7702
         private const val PREFS_NAME = "dnt_bg_updater"
         private const val KEY_ETAG = "latest_etag"
+        private const val KEY_CACHED_JSON = "latest_release_json"
         private const val KEY_NOTIFIED_VER = "notified_ver"
-        private const val RELEASE_API = "https://api.github.com/repos/ngoctusl/Chu-Thai-S-n-La-DNT/releases/latest"
+        private const val REPO_OWNER = "ngoctusl"
+        private const val REPO_NAME = "Chu-Thai-S-n-La-DNT"
+        private const val RELEASE_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
+        private const val RELEASE_WEB = "https://github.com/$REPO_OWNER/$REPO_NAME/releases/latest"
+
+        val isForegroundDownloading = AtomicBoolean(false)
 
         fun schedulePeriodic(context: Context) {
             try {
@@ -47,6 +56,14 @@ class UpdateCheckJobService : JobService() {
             } catch (_: Exception) {}
         }
     }
+
+    private data class ReleaseCandidate(
+        val version: String,
+        val apkUrl: String,
+        val apkName: String,
+        val apkSize: Long,
+        val expectedSha256: String
+    )
 
     private val cancelled = AtomicBoolean(false)
 
@@ -104,11 +121,156 @@ class UpdateCheckJobService : JobService() {
         return false
     }
 
+    private fun normalizeSha256(raw: String): String {
+        val cleaned = raw.trim().lowercase().removePrefix("sha256:")
+        return if (cleaned.length == 64 && cleaned.all { it in '0'..'9' || it in 'a'..'f' }) cleaned else ""
+    }
+
+    private fun parseReleaseJson(body: String): ReleaseCandidate? {
+        return try {
+            val root = JSONObject(body)
+            val tag = root.optString("tag_name", "").trim().removePrefix("v").removePrefix("V")
+            if (tag.isEmpty()) return null
+            val assets = root.optJSONArray("assets") ?: return null
+            var chosen: JSONObject? = null
+            var fallback: JSONObject? = null
+            for (i in 0 until assets.length()) {
+                val item = assets.optJSONObject(i) ?: continue
+                val n = item.optString("name", "")
+                val dl = item.optString("browser_download_url", "")
+                if (n.endsWith(".apk", ignoreCase = true) && dl.isNotBlank()) {
+                    if (fallback == null) fallback = item
+                    val low = n.lowercase()
+                    if (low.contains("arm64") || low.contains("universal") || low.contains("android")) {
+                        chosen = item
+                        break
+                    }
+                }
+            }
+            val pick = chosen ?: fallback ?: return null
+            val apkName = pick.optString("name", "Chu-Thai-Son-La-DNT-v$tag-Android.apk")
+            val apkUrl = pick.optString("browser_download_url", "")
+            if (apkUrl.isBlank()) return null
+            val apkSize = pick.optLong("size", 0L)
+            val sha = normalizeSha256(pick.optString("digest", ""))
+            ReleaseCandidate(tag, apkUrl, apkName, apkSize, sha)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun fetchViaRedirectFallback(): ReleaseCandidate? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(RELEASE_WEB).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                requestMethod = "GET"
+                connectTimeout = 12000
+                readTimeout = 12000
+                setRequestProperty("User-Agent", "ChuThaiSonLaDNT-BgUpdater")
+            }
+            val code = conn.responseCode
+            val loc = conn.getHeaderField("Location") ?: return null
+            conn.disconnect()
+            conn = null
+            if (code !in 300..308) return null
+            val marker = "/releases/tag/"
+            val idx = loc.indexOf(marker)
+            if (idx < 0) return null
+            val rawTag = loc.substring(idx + marker.length).trim().trim('/')
+            val ver = rawTag.removePrefix("v").removePrefix("V")
+            if (ver.isEmpty()) return null
+            val apkName = "Chu-Thai-Son-La-DNT-v$ver-Android.apk"
+            val apkUrl = "https://github.com/$REPO_OWNER/$REPO_NAME/releases/download/$rawTag/$apkName"
+            var apkSize = 0L
+            try {
+                val headConn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    requestMethod = "HEAD"
+                    connectTimeout = 12000
+                    readTimeout = 12000
+                    setRequestProperty("User-Agent", "ChuThaiSonLaDNT-BgUpdater")
+                }
+                if (headConn.responseCode in 200..299) {
+                    val cl = headConn.contentLengthLong
+                    if (cl > 0L) apkSize = cl
+                }
+                headConn.disconnect()
+            } catch (_: Exception) {}
+            ReleaseCandidate(ver, apkUrl, apkName, apkSize, "")
+        } catch (_: Exception) {
+            null
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    private fun isApkMagic(buf: ByteArray, len: Int): Boolean {
+        return len >= 4 &&
+            buf[0] == 0x50.toByte() &&
+            buf[1] == 0x4B.toByte() &&
+            buf[2] == 0x03.toByte() &&
+            buf[3] == 0x04.toByte()
+    }
+
+    private fun isBadTextHeader(buf: ByteArray, len: Int): Boolean {
+        if (len < 2) return false
+        val head = String(buf, 0, minOf(len, 16), Charsets.UTF_8).trimStart().lowercase()
+        return head.startsWith("<!doc") || head.startsWith("<html") || head.startsWith("<?xml") || head.startsWith("{")
+    }
+
+    private fun computeFileSha256(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { fis ->
+            val buf = ByteArray(16384)
+            while (true) {
+                val n = fis.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        val d = md.digest()
+        val sb = StringBuilder(64)
+        for (b in d) {
+            val v = b.toInt() and 0xFF
+            sb.append("0123456789abcdef"[v ushr 4])
+            sb.append("0123456789abcdef"[v and 0x0F])
+        }
+        return sb.toString()
+    }
+
+    private fun verifyApkIntegrity(file: File, expectedSize: Long, expectedSha256: String, precomputedSha256: String? = null): Boolean {
+        if (!file.exists() || !file.isFile) return false
+        val len = file.length()
+        if (len < 5L * 1024L * 1024L) return false
+        if (expectedSize > 0L && len != expectedSize) return false
+        val wantSha = normalizeSha256(expectedSha256)
+        if (wantSha.isNotEmpty()) {
+            val actualSha = precomputedSha256?.lowercase() ?: try { computeFileSha256(file) } catch (_: Exception) { "" }
+            if (actualSha != wantSha) return false
+        }
+        val hasManifest = try {
+            ZipFile(file).use { it.getEntry("AndroidManifest.xml") != null }
+        } catch (_: Exception) {
+            false
+        }
+        if (!hasManifest) return false
+        @Suppress("DEPRECATION")
+        val pkgInfo = try {
+            packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+        } catch (_: Exception) {
+            null
+        }
+        return pkgInfo != null
+    }
+
     private fun runCheckAndDownload() {
-        if (!isAutoDownloadEnabled() || cancelled.get()) return
+        if (!isAutoDownloadEnabled() || cancelled.get() || isForegroundDownloading.get()) return
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val savedEtag = prefs.getString(KEY_ETAG, null)
+        val savedJson = prefs.getString(KEY_CACHED_JSON, null)
 
+        var candidate: ReleaseCandidate? = null
         var conn: HttpURLConnection? = null
         try {
             conn = (URL(RELEASE_API).openConnection() as HttpURLConnection).apply {
@@ -122,159 +284,237 @@ class UpdateCheckJobService : JobService() {
                 }
             }
             val code = conn.responseCode
-            if (code == HttpURLConnection.HTTP_NOT_MODIFIED) {
-                return
-            }
-            if (code != HttpURLConnection.HTTP_OK) {
-                return
-            }
-            val newEtag = conn.getHeaderField("ETag")
-            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            if (!newEtag.isNullOrBlank()) {
-                prefs.edit().putString(KEY_ETAG, newEtag).apply()
-            }
-
-            val root = JSONObject(body)
-            val tag = root.optString("tag_name", "").trim().removePrefix("v").removePrefix("V")
-            if (tag.isEmpty()) return
-            val localVer = getInstalledVersionName()
-            if (!isRemoteNewer(tag, localVer)) return
-
-            val assets = root.optJSONArray("assets") ?: return
-            var apkUrl = ""
-            var apkName = "Chu-Thai-Son-La-DNT-v$tag-Android.apk"
-            var apkSize = 0L
-            for (i in 0 until assets.length()) {
-                val item = assets.optJSONObject(i) ?: continue
-                val n = item.optString("name", "")
-                val dl = item.optString("browser_download_url", "")
-                if (n.endsWith(".apk", ignoreCase = true) && dl.isNotBlank()) {
-                    apkName = n
-                    apkUrl = dl
-                    apkSize = item.optLong("size", 0L)
-                    break
+            when (code) {
+                HttpURLConnection.HTTP_NOT_MODIFIED -> {
+                    if (!savedJson.isNullOrBlank()) {
+                        candidate = parseReleaseJson(savedJson)
+                    }
                 }
+                HttpURLConnection.HTTP_OK -> {
+                    val newEtag = conn.getHeaderField("ETag")
+                    val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    prefs.edit().apply {
+                        if (!newEtag.isNullOrBlank()) putString(KEY_ETAG, newEtag)
+                        putString(KEY_CACHED_JSON, body)
+                    }.apply()
+                    candidate = parseReleaseJson(body)
+                }
+                403, 429 -> {
+                    candidate = fetchViaRedirectFallback()
+                }
+                else -> return
             }
-            if (apkUrl.isBlank()) return
-
-            val updatesDir = File(cacheDir, "updates").apply { if (!exists()) mkdirs() }
-            val safeName = if (apkName.endsWith(".apk", ignoreCase = true)) apkName else "$apkName.apk"
-            val outFile = File(updatesDir, safeName)
-
-            val alreadyDone = outFile.exists() && (apkSize <= 0L || outFile.length() == apkSize) && outFile.length() > 100_000L
-            if (!alreadyDone) {
-                val ok = downloadWithResume(apkUrl, outFile, apkSize, "v$tag")
-                if (!ok || cancelled.get()) return
-            }
-
-            val lastNotified = prefs.getString(KEY_NOTIFIED_VER, "")
-            if (lastNotified != tag || !alreadyDone) {
-                showReadyNotif(outFile, "v$tag")
-                prefs.edit().putString(KEY_NOTIFIED_VER, tag).apply()
-            }
+        } catch (_: Exception) {
+            candidate = fetchViaRedirectFallback()
         } finally {
             try { conn?.disconnect() } catch (_: Exception) {}
         }
-    }
 
-    private fun downloadWithResume(urlStr: String, outFile: File, expectedSize: Long, versionLabel: String): Boolean {
-        val updatesDir = outFile.parentFile ?: return false
-        val partFile = File(updatesDir, "${outFile.name}.part")
-        var existingBytes = if (partFile.exists()) partFile.length() else 0L
-        if (expectedSize > 0L && existingBytes > expectedSize) {
-            runCatching { partFile.delete() }
-            existingBytes = 0L
+        val rel = candidate ?: return
+        val localVer = getInstalledVersionName()
+        if (!isRemoteNewer(rel.version, localVer)) return
+        if (isForegroundDownloading.get() || cancelled.get()) return
+
+        val updatesDir = File(filesDir, "updates").apply { if (!exists()) mkdirs() }
+        val safeName = if (rel.apkName.endsWith(".apk", ignoreCase = true)) rel.apkName else "${rel.apkName}.apk"
+        val outFile = File(updatesDir, safeName)
+        val partFile = File(updatesDir, "$safeName.part")
+
+        // Tránh xung đột nếu foreground đang ghi .part gần đây
+        if (partFile.exists() && (System.currentTimeMillis() - partFile.lastModified()) < 35_000L) {
+            return
         }
 
-        var conn: HttpURLConnection? = null
-        try {
-            var currentUrl = urlStr
-            var hops = 0
-            while (hops < 6) {
-                val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = true
-                    connectTimeout = 15000
-                    readTimeout = 30000
-                    requestMethod = "GET"
-                    setRequestProperty("User-Agent", "ChuThaiSonLaDNT-BgUpdater")
-                    if (existingBytes > 0L) {
-                        setRequestProperty("Range", "bytes=$existingBytes-")
+        val alreadyDone = outFile.exists() && verifyApkIntegrity(outFile, rel.apkSize, rel.expectedSha256)
+        if (!alreadyDone) {
+            if (outFile.exists()) runCatching { outFile.delete() }
+            val ok = downloadWithResume(rel.apkUrl, outFile, rel.apkSize, rel.expectedSha256, "v${rel.version}")
+            if (!ok || cancelled.get()) return
+        }
+
+        val lastNotified = prefs.getString(KEY_NOTIFIED_VER, "")
+        if (lastNotified != rel.version || !alreadyDone) {
+            showReadyNotif(outFile, "v${rel.version}")
+            prefs.edit().putString(KEY_NOTIFIED_VER, rel.version).apply()
+        }
+    }
+
+    private fun downloadWithResume(
+        urlStr: String,
+        outFile: File,
+        expectedSize: Long,
+        expectedSha256: String,
+        versionLabel: String
+    ): Boolean {
+        val updatesDir = outFile.parentFile ?: return false
+        val partFile = File(updatesDir, "${outFile.name}.part")
+        val wantSha = normalizeSha256(expectedSha256)
+
+        updatesDir.listFiles()?.forEach { f ->
+            if (f.name != outFile.name && f.name != partFile.name) {
+                runCatching { f.delete() }
+            }
+        }
+
+        for (attempt in 1..3) {
+            if (cancelled.get() || isForegroundDownloading.get()) return false
+            var conn: HttpURLConnection? = null
+            try {
+                var existingBytes = if (partFile.exists()) partFile.length() else 0L
+                if (existingBytes > 0L) {
+                    val hdr = ByteArray(4)
+                    val r = try { FileInputStream(partFile).use { it.read(hdr) } } catch (_: Exception) { 0 }
+                    if (!isApkMagic(hdr, r) || (expectedSize > 0L && existingBytes >= expectedSize)) {
+                        runCatching { partFile.delete() }
+                        existingBytes = 0L
                     }
                 }
-                val code = c.responseCode
-                if (code in 300..308) {
-                    val loc = c.getHeaderField("Location")
-                    c.disconnect()
-                    if (loc.isNullOrBlank()) return false
-                    currentUrl = URL(URL(currentUrl), loc).toString()
-                    hops++
-                    continue
+
+                var currentUrl = urlStr
+                var hops = 0
+                while (hops < 6) {
+                    val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = false
+                        connectTimeout = 15000
+                        readTimeout = 30000
+                        requestMethod = "GET"
+                        setRequestProperty("User-Agent", "ChuThaiSonLaDNT-BgUpdater")
+                        if (existingBytes > 0L) {
+                            setRequestProperty("Range", "bytes=$existingBytes-")
+                        }
+                    }
+                    val code = c.responseCode
+                    if (code in 300..308) {
+                        val loc = c.getHeaderField("Location")
+                        c.disconnect()
+                        if (loc.isNullOrBlank()) throw Exception("Redirect missing")
+                        currentUrl = URL(URL(currentUrl), loc).toString()
+                        hops++
+                        continue
+                    }
+                    if (code == 416) {
+                        c.disconnect()
+                        runCatching { partFile.delete() }
+                        existingBytes = 0L
+                        hops++
+                        continue
+                    }
+                    if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
+                        c.disconnect()
+                        throw Exception("HTTP $code")
+                    }
+                    conn = c
+                    break
                 }
-                if (code == 416) {
-                    c.disconnect()
+
+                val activeConn = conn ?: throw Exception("No connection")
+                val isPartial = activeConn.responseCode == HttpURLConnection.HTTP_PARTIAL
+                if (!isPartial && existingBytes > 0L) {
                     runCatching { partFile.delete() }
                     existingBytes = 0L
-                    hops++
-                    continue
                 }
-                if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
-                    c.disconnect()
-                    return false
-                }
-                conn = c
-                break
-            }
-            val activeConn = conn ?: return false
-            val isPartial = activeConn.responseCode == HttpURLConnection.HTTP_PARTIAL
-            if (!isPartial && existingBytes > 0L) {
-                runCatching { partFile.delete() }
-                existingBytes = 0L
-            }
-            val contentLen = activeConn.contentLengthLong
-            val totalBytes = when {
-                isPartial && contentLen > 0L -> existingBytes + contentLen
-                contentLen > 0L -> contentLen
-                expectedSize > 0L -> expectedSize
-                else -> -1L
-            }
 
-            updatesDir.listFiles()?.forEach { f ->
-                if (f.name != outFile.name && f.name != partFile.name) {
-                    runCatching { f.delete() }
+                val contentType = (activeConn.contentType ?: "").lowercase()
+                if (contentType.startsWith("text/") || contentType.contains("application/json")) {
+                    activeConn.disconnect()
+                    throw Exception("Invalid content-type: $contentType")
                 }
-            }
+                val contentLen = activeConn.contentLengthLong
+                if (expectedSize > 0L && contentLen > 0L && (existingBytes + contentLen) != expectedSize) {
+                    activeConn.disconnect()
+                    throw Exception("Size mismatch")
+                }
+                val totalBytes = when {
+                    isPartial && contentLen > 0L -> existingBytes + contentLen
+                    contentLen > 0L -> contentLen
+                    expectedSize > 0L -> expectedSize
+                    else -> -1L
+                }
 
-            activeConn.inputStream.use { input ->
-                FileOutputStream(partFile, isPartial).use { output ->
-                    val buf = ByteArray(16384)
-                    var received = existingBytes
-                    var lastPct = -1
-                    while (true) {
-                        if (cancelled.get()) return false
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        output.write(buf, 0, n)
-                        received += n
-                        val pct = if (totalBytes > 0L) ((received * 100L) / totalBytes).toInt().coerceIn(0, 100) else 0
-                        if (pct != lastPct && (pct == 0 || pct == 100 || pct % 5 == 0)) {
-                            lastPct = pct
-                            showProgressNotif(versionLabel, pct)
+                val md = MessageDigest.getInstance("SHA-256")
+                if (isPartial && existingBytes > 0L && partFile.exists()) {
+                    FileInputStream(partFile).use { fis ->
+                        val hbuf = ByteArray(16384)
+                        while (true) {
+                            val hn = fis.read(hbuf)
+                            if (hn < 0) break
+                            md.update(hbuf, 0, hn)
                         }
                     }
                 }
-            }
-            activeConn.disconnect()
-            cancelProgressNotif()
-            if (outFile.exists()) runCatching { outFile.delete() }
-            if (!partFile.renameTo(outFile)) {
-                partFile.copyTo(outFile, overwrite = true)
+
+                var received = existingBytes
+                var lastPct = -1
+                var checkedFirstChunk = isPartial && existingBytes >= 4L
+                val firstProbe = ByteArray(16)
+                var probeLen = 0
+
+                activeConn.inputStream.use { input ->
+                    FileOutputStream(partFile, isPartial).use { output ->
+                        val buf = ByteArray(16384)
+                        while (true) {
+                            if (cancelled.get() || isForegroundDownloading.get()) {
+                                return false
+                            }
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            if (!checkedFirstChunk) {
+                                val need = minOf(n, firstProbe.size - probeLen)
+                                System.arraycopy(buf, 0, firstProbe, probeLen, need)
+                                probeLen += need
+                                if (probeLen >= 4) {
+                                    checkedFirstChunk = true
+                                    if (!isApkMagic(firstProbe, probeLen) || isBadTextHeader(firstProbe, probeLen)) {
+                                        throw Exception("Invalid APK magic")
+                                    }
+                                }
+                            }
+                            received += n
+                            if (expectedSize > 0L && received > expectedSize) {
+                                throw Exception("Overflow")
+                            }
+                            md.update(buf, 0, n)
+                            output.write(buf, 0, n)
+                            val pct = if (totalBytes > 0L) ((received * 100L) / totalBytes).toInt().coerceIn(0, 100) else 0
+                            if (pct != lastPct && (pct == 0 || pct == 100 || pct % 5 == 0)) {
+                                lastPct = pct
+                                showProgressNotif(versionLabel, pct)
+                            }
+                        }
+                    }
+                }
+                activeConn.disconnect()
+                conn = null
+                cancelProgressNotif()
+
+                val digest = md.digest()
+                val sb = StringBuilder(64)
+                for (b in digest) {
+                    val v = b.toInt() and 0xFF
+                    sb.append("0123456789abcdef"[v ushr 4])
+                    sb.append("0123456789abcdef"[v and 0x0F])
+                }
+                val actualSha = sb.toString()
+
+                if (!verifyApkIntegrity(partFile, expectedSize, wantSha, precomputedSha256 = actualSha)) {
+                    throw Exception("Integrity failed")
+                }
+                if (outFile.exists()) runCatching { outFile.delete() }
+                if (!partFile.renameTo(outFile)) {
+                    partFile.copyTo(outFile, overwrite = true)
+                    runCatching { partFile.delete() }
+                }
+                return true
+            } catch (_: Exception) {
+                try { conn?.disconnect() } catch (_: Exception) {}
+                cancelProgressNotif()
                 runCatching { partFile.delete() }
+                if (attempt < 3 && !cancelled.get()) {
+                    try { Thread.sleep(1500L * attempt) } catch (_: InterruptedException) {}
+                }
             }
-            return outFile.exists() && outFile.length() > 100_000L
-        } catch (_: Exception) {
-            try { conn?.disconnect() } catch (_: Exception) {}
-            return false
         }
+        return false
     }
 
     private fun canNotify(): Boolean {
@@ -301,8 +541,8 @@ class UpdateCheckJobService : JobService() {
                 Notification.Builder(this).setPriority(Notification.PRIORITY_LOW)
             }
             b.setSmallIcon(applicationInfo.icon)
-                .setContentTitle("Đang tải Chữ Thái Sơn La $versionLabel")
-                .setContentText("Đang tự động tải ngầm: $percent%")
+                .setContentTitle("Đang tải bản cập nhật $versionLabel")
+                .setContentText("Đang tải ngầm: $percent%")
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setProgress(100, percent.coerceIn(0, 100), percent <= 0)
@@ -346,8 +586,8 @@ class UpdateCheckJobService : JobService() {
                     .setDefaults(Notification.DEFAULT_ALL)
             }
             b.setSmallIcon(applicationInfo.icon)
-                .setContentTitle("Đã tải xong Chữ Thái Sơn La $versionLabel")
-                .setContentText("Chạm vào đây để cài đặt bản cập nhật ngay")
+                .setContentTitle("Đã tải xong bản cập nhật $versionLabel")
+                .setContentText("Chạm để cài đặt ngay")
                 .setAutoCancel(true)
                 .setContentIntent(pi)
                 .addAction(0, "Cài đặt ngay", pi)

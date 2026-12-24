@@ -2278,13 +2278,97 @@ object OfflineTaiOcrEngine {
             cleanBoundaryBleed(false)
         }
 
+        // Khử nét gạch chân ngang mảnh (underline trong Word/Docs/sách) nằm sát dưới đáy dòng
+        if (cropH >= 16 && cropW >= 20) {
+            val ulStartY = (cropH * 0.72f).toInt().coerceAtLeast(1)
+            val maxThick = max(3, (cropH * 0.09f).toInt()).coerceAtMost(6)
+            val minRunLen = max(12, (cropH * 0.36f).toInt())
+            val ulMask = BooleanArray(cropW * cropH)
+            for (y in ulStartY until cropH) {
+                var x = 0
+                val rowOff = y * cropW
+                while (x < cropW) {
+                    if (cropBw[rowOff + x].toInt() == 1) {
+                        val xStart = x
+                        while (x < cropW && cropBw[rowOff + x].toInt() == 1) x++
+                        val runLen = x - xStart
+                        if (runLen >= minRunLen) {
+                            // Kiểm tra đây là nét gạch mảnh nằm ngang (không phải thân chữ dày)
+                            var thinCols = 0
+                            for (rx in xStart until x) {
+                                var up = 0
+                                while (y - 1 - up >= 0 && up <= maxThick && cropBw[(y - 1 - up) * cropW + rx].toInt() == 1) up++
+                                var dn = 0
+                                while (y + 1 + dn < cropH && dn <= maxThick && cropBw[(y + 1 + dn) * cropW + rx].toInt() == 1) dn++
+                                if (up + dn + 1 <= maxThick) thinCols++
+                            }
+                            if (thinCols * 100 >= runLen * 72) {
+                                for (rx in xStart until x) {
+                                    var up = 0
+                                    while (y - 1 - up >= 0 && up <= maxThick && cropBw[(y - 1 - up) * cropW + rx].toInt() == 1) up++
+                                    var dn = 0
+                                    while (y + 1 + dn < cropH && dn <= maxThick && cropBw[(y + 1 + dn) * cropW + rx].toInt() == 1) dn++
+                                    if (up + dn + 1 <= maxThick) {
+                                        for (ry in (y - up)..(y + dn)) {
+                                            ulMask[ry * cropW + rx] = true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        x++
+                    }
+                }
+            }
+            for (idx in ulMask.indices) {
+                if (ulMask[idx]) cropBw[idx] = 0
+            }
+        }
+
+        // Co chặt lại biên dọc & ngang sau khi khử gạch chân + bỏ chấm nhiễu lẻ trôi xa trên/dưới dòng
+        var tightY0 = 0
+        var tightY1 = cropH - 1
+        val rowCounts = IntArray(cropH)
+        for (yy in 0 until cropH) {
+            var c = 0
+            val off = yy * cropW
+            for (xx in 0 until cropW) {
+                if (cropBw[off + xx].toInt() == 1) c++
+            }
+            rowCounts[yy] = c
+        }
+        while (tightY0 < tightY1 && rowCounts[tightY0] == 0) tightY0++
+        while (tightY1 > tightY0 && rowCounts[tightY1] == 0) tightY1--
+        // Nếu ở mép trên cùng có 1 cụm chấm nhiễu siêu nhỏ tách rời thân chữ bằng khe trắng rộng, bỏ qua để không làm bẹp chữ
+        val curSpanH = tightY1 - tightY0 + 1
+        if (curSpanH >= 24) {
+            val minGap = max(5, (curSpanH * 0.14f).toInt())
+            var scanY = tightY0
+            var topDotPx = 0
+            var topDotRows = 0
+            while (scanY < tightY0 + curSpanH / 3 && rowCounts[scanY] > 0) {
+                topDotPx += rowCounts[scanY]
+                topDotRows++
+                scanY++
+            }
+            var gapRows = 0
+            while (scanY < tightY1 && rowCounts[scanY] == 0) {
+                gapRows++
+                scanY++
+            }
+            if (gapRows >= minGap && topDotRows <= 6 && topDotPx <= max(28, cropW / 18)) {
+                tightY0 = scanY
+            }
+        }
+        val finalH = (tightY1 - tightY0 + 1).coerceAtLeast(1)
         val padX = 6
         val padY = 5
         val cw = cropW + padX * 2
-        val ch = cropH + padY * 2
+        val ch = finalH + padY * 2
         val paddedBw = ByteArray(cw * ch)
-        for (yy in 0 until cropH) {
-            System.arraycopy(cropBw, yy * cropW, paddedBw, (yy + padY) * cw + padX, cropW)
+        for (yy in 0 until finalH) {
+            System.arraycopy(cropBw, (tightY0 + yy) * cropW, paddedBw, (yy + padY) * cw + padX, cropW)
         }
 
         val inputName = sess.inputNames.firstOrNull() ?: "input"

@@ -618,11 +618,15 @@ class NativeBridgeService {
   static Future<bool> showUpdateReadyNotification({
     required String fileName,
     String version = '',
+    int expectedSize = 0,
+    String expectedSha256 = '',
   }) async {
     try {
       final res = await _channel.invokeMethod<bool>('showUpdateReadyNotification', {
         'fileName': fileName,
         'version': version,
+        'expectedSize': expectedSize,
+        'expectedSha256': expectedSha256,
       });
       return res == true;
     } catch (_) {
@@ -634,12 +638,16 @@ class NativeBridgeService {
     required String url,
     required String fileName,
     String version = '',
+    int expectedSize = 0,
+    String expectedSha256 = '',
   }) async {
     try {
       final res = await _channel.invokeMethod<String>('downloadAndInstallApk', {
         'url': url,
         'fileName': fileName,
         'version': version,
+        'expectedSize': expectedSize,
+        'expectedSha256': expectedSha256,
       });
       return res ?? 'Đã mở trình cài đặt bản cập nhật';
     } on PlatformException catch (e) {
@@ -647,15 +655,17 @@ class NativeBridgeService {
     }
   }
 
-  /// Kiểm tra gói APK đã được tải sẵn trong bộ nhớ đệm hay chưa
+  /// Kiểm tra gói APK đã được tải sẵn và toàn vẹn trong bộ nhớ ứng dụng hay chưa
   static Future<bool> hasDownloadedApk({
     required String fileName,
     int expectedSize = 0,
+    String expectedSha256 = '',
   }) async {
     try {
       final res = await _channel.invokeMethod<bool>('hasDownloadedApk', {
         'fileName': fileName,
         'expectedSize': expectedSize,
+        'expectedSha256': expectedSha256,
       });
       return res == true;
     } catch (_) {
@@ -668,12 +678,16 @@ class NativeBridgeService {
     required String url,
     required String fileName,
     String version = '',
+    int expectedSize = 0,
+    String expectedSha256 = '',
   }) async {
     try {
       final res = await _channel.invokeMethod<String>('downloadApkOnly', {
         'url': url,
         'fileName': fileName,
         'version': version,
+        'expectedSize': expectedSize,
+        'expectedSha256': expectedSha256,
       });
       return res ?? fileName;
     } on PlatformException catch (e) {
@@ -681,13 +695,17 @@ class NativeBridgeService {
     }
   }
 
-  /// Mở trình cài đặt Android cho gói APK đã tải sẵn
+  /// Mở trình cài đặt Android cho gói APK đã tải sẵn (có xác thực toàn vẹn trước khi mở)
   static Future<String> installDownloadedApk({
     required String fileName,
+    int expectedSize = 0,
+    String expectedSha256 = '',
   }) async {
     try {
       final res = await _channel.invokeMethod<String>('installDownloadedApk', {
         'fileName': fileName,
+        'expectedSize': expectedSize,
+        'expectedSha256': expectedSha256,
       });
       return res ?? 'Đã mở trình cài đặt bản cập nhật';
     } on PlatformException catch (e) {

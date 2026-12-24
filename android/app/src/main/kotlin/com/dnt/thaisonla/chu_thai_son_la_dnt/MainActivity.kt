@@ -546,52 +546,76 @@ class MainActivity : FlutterActivity() {
                     "hasDownloadedApk" -> {
                         val fileName = call.argument<String>("fileName") ?: "update.apk"
                         val expectedSize = (call.argument<Number>("expectedSize"))?.toLong() ?: 0L
-                        result.success(hasDownloadedApk(fileName, expectedSize))
+                        val expectedSha256 = (call.argument<String>("expectedSha256") ?: "").trim()
+                        Thread {
+                            val ok = hasDownloadedApk(fileName, expectedSize, expectedSha256)
+                            runOnUiThread { result.success(ok) }
+                        }.start()
                     }
                     "downloadApkOnly" -> {
                         val urlStr = call.argument<String>("url") ?: ""
                         val fileName = call.argument<String>("fileName") ?: "update.apk"
                         val versionLabel = call.argument<String>("version") ?: ""
+                        val expectedSize = (call.argument<Number>("expectedSize"))?.toLong() ?: 0L
+                        val expectedSha256 = (call.argument<String>("expectedSha256") ?: "").trim()
                         if (urlStr.isBlank()) {
                             result.error("UPDATE_URL", "Thiếu thông tin gói cập nhật", null)
                         } else {
-                            downloadApkInternal(urlStr, fileName, installAfter = false, versionLabel = versionLabel, result = result)
+                            downloadApkInternal(urlStr, fileName, installAfter = false, versionLabel = versionLabel, expectedSize = expectedSize, expectedSha256 = expectedSha256, result = result)
                         }
                     }
                     "showUpdateReadyNotification" -> {
                         val fileName = call.argument<String>("fileName") ?: "update.apk"
                         val versionLabel = call.argument<String>("version") ?: ""
+                        val expectedSize = (call.argument<Number>("expectedSize"))?.toLong() ?: 0L
+                        val expectedSha256 = (call.argument<String>("expectedSha256") ?: "").trim()
                         val safeName = if (fileName.endsWith(".apk", ignoreCase = true)) fileName else "$fileName.apk"
-                        val apkFile = File(File(cacheDir, "updates"), safeName)
-                        if (apkFile.exists() && apkFile.length() > 0L) {
-                            showUpdateReadyNotification(apkFile, versionLabel)
-                            result.success(true)
-                        } else {
-                            result.success(false)
-                        }
+                        Thread {
+                            val apkFile = resolveUpdateApkFile(safeName)
+                            val ok = apkFile != null && verifyApkIntegrity(apkFile, expectedSize, expectedSha256)
+                            if (apkFile != null && !ok) runCatching { apkFile.delete() }
+                            runOnUiThread {
+                                if (ok && apkFile != null) {
+                                    showUpdateReadyNotification(apkFile, versionLabel)
+                                    result.success(true)
+                                } else {
+                                    result.success(false)
+                                }
+                            }
+                        }.start()
                     }
                     "installDownloadedApk" -> {
                         val fileName = call.argument<String>("fileName") ?: "update.apk"
+                        val expectedSize = (call.argument<Number>("expectedSize"))?.toLong() ?: 0L
+                        val expectedSha256 = (call.argument<String>("expectedSha256") ?: "").trim()
                         val safeName = if (fileName.endsWith(".apk", ignoreCase = true)) fileName else "$fileName.apk"
-                        val apkFile = File(File(cacheDir, "updates"), safeName)
-                        if (!apkFile.exists() || apkFile.length() <= 0L) {
-                            result.error("APK_MISSING", "Gói cập nhật chưa có sẵn, vui lòng tải lại.", null)
-                        } else {
-                            try {
-                                result.success(installApkFile(apkFile))
-                            } catch (e: Exception) {
-                                result.error("INSTALL_ERR", e.message ?: "Không thể mở trình cài đặt", null)
+                        Thread {
+                            val apkFile = resolveUpdateApkFile(safeName)
+                            val valid = apkFile != null && verifyApkIntegrity(apkFile, expectedSize, expectedSha256)
+                            if (apkFile != null && !valid) runCatching { apkFile.delete() }
+                            runOnUiThread {
+                                if (!valid || apkFile == null) {
+                                    result.error("APK_MISSING", "Gói cập nhật chưa có sẵn hoặc bị hỏng, vui lòng tải lại.", null)
+                                } else {
+                                    try {
+                                        result.success(installApkFile(apkFile))
+                                    } catch (e: Exception) {
+                                        result.error("INSTALL_ERR", e.message ?: "Không thể mở trình cài đặt", null)
+                                    }
+                                }
                             }
-                        }
+                        }.start()
                     }
                     "downloadAndInstallApk" -> {
                         val urlStr = call.argument<String>("url") ?: ""
                         val fileName = call.argument<String>("fileName") ?: "update.apk"
                         val versionLabel = call.argument<String>("version") ?: ""
+                        val expectedSize = (call.argument<Number>("expectedSize"))?.toLong() ?: 0L
+                        val expectedSha256 = (call.argument<String>("expectedSha256") ?: "").trim()
                         if (urlStr.isBlank()) {
                             result.error("UPDATE_URL", "Thiếu thông tin gói cập nhật", null)
                         } else {
-                            downloadApkInternal(urlStr, fileName, installAfter = true, versionLabel = versionLabel, result = result)
+                            downloadApkInternal(urlStr, fileName, installAfter = true, versionLabel = versionLabel, expectedSize = expectedSize, expectedSha256 = expectedSha256, result = result)
                         }
                     }
                     else -> result.notImplemented()
@@ -599,13 +623,94 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    private fun hasDownloadedApk(fileName: String, expectedSize: Long): Boolean {
+    private fun resolveUpdateApkFile(safeName: String): File? {
+        val persistent = File(File(filesDir, "updates"), safeName)
+        if (persistent.exists() && persistent.length() > 0L) return persistent
+        val legacyCache = File(File(cacheDir, "updates"), safeName)
+        if (legacyCache.exists() && legacyCache.length() > 0L) return legacyCache
+        return null
+    }
+
+    private fun normalizeSha256(raw: String): String {
+        val cleaned = raw.trim().lowercase().removePrefix("sha256:")
+        return if (cleaned.length == 64 && cleaned.all { it in '0'..'9' || it in 'a'..'f' }) cleaned else ""
+    }
+
+    private fun computeFileSha256(file: File): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        java.io.FileInputStream(file).use { fis ->
+            val buf = ByteArray(16384)
+            while (true) {
+                val n = fis.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        val digest = md.digest()
+        val sb = StringBuilder(64)
+        for (b in digest) {
+            val v = b.toInt() and 0xFF
+            sb.append("0123456789abcdef"[v ushr 4])
+            sb.append("0123456789abcdef"[v and 0x0F])
+        }
+        return sb.toString()
+    }
+
+    private fun isBadTextHeader(buf: ByteArray, len: Int): Boolean {
+        if (len < 2) return false
+        val head = String(buf, 0, minOf(len, 16), Charsets.UTF_8).trimStart().lowercase()
+        return head.startsWith("<!doc") || head.startsWith("<html") || head.startsWith("<?xml") || head.startsWith("{")
+    }
+
+    private fun isApkMagic(buf: ByteArray, len: Int): Boolean {
+        return len >= 4 &&
+            buf[0] == 0x50.toByte() &&
+            buf[1] == 0x4B.toByte() &&
+            buf[2] == 0x03.toByte() &&
+            buf[3] == 0x04.toByte()
+    }
+
+    private fun verifyApkIntegrity(
+        file: File,
+        expectedSize: Long,
+        expectedSha256: String,
+        precomputedSha256: String? = null
+    ): Boolean {
+        if (!file.exists() || !file.isFile) return false
+        val len = file.length()
+        if (len < 5L * 1024L * 1024L) return false
+        if (expectedSize > 0L && len != expectedSize) return false
+        val wantSha = normalizeSha256(expectedSha256)
+        if (wantSha.isNotEmpty()) {
+            val actualSha = precomputedSha256?.lowercase() ?: try { computeFileSha256(file) } catch (_: Exception) { "" }
+            if (actualSha != wantSha) return false
+        }
+        val hasManifest = try {
+            java.util.zip.ZipFile(file).use { zf ->
+                zf.getEntry("AndroidManifest.xml") != null
+            }
+        } catch (_: Exception) {
+            false
+        }
+        if (!hasManifest) return false
+        @Suppress("DEPRECATION")
+        val pkgInfo = try {
+            packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+        } catch (_: Exception) {
+            null
+        }
+        return pkgInfo != null
+    }
+
+    private fun hasDownloadedApk(fileName: String, expectedSize: Long, expectedSha256: String = ""): Boolean {
         val safeName = if (fileName.endsWith(".apk", ignoreCase = true)) fileName else "$fileName.apk"
-        val apkFile = File(File(cacheDir, "updates"), safeName)
-        if (!apkFile.exists()) return false
-        val len = apkFile.length()
-        if (len <= 0L) return false
-        return expectedSize <= 0L || len == expectedSize
+        val apkFile = resolveUpdateApkFile(safeName) ?: return false
+        val ok = verifyApkIntegrity(apkFile, expectedSize, expectedSha256)
+        if (!ok) {
+            runCatching { apkFile.delete() }
+            return false
+        }
+        return true
     }
 
     private fun downloadApkInternal(
@@ -613,94 +718,229 @@ class MainActivity : FlutterActivity() {
         fileName: String,
         installAfter: Boolean,
         versionLabel: String = "",
+        expectedSize: Long = 0L,
+        expectedSha256: String = "",
         result: MethodChannel.Result
     ) {
         Thread {
+            UpdateCheckJobService.isForegroundDownloading.set(true)
             var conn: HttpURLConnection? = null
             try {
-                val updatesDir = File(cacheDir, "updates").apply { if (!exists()) mkdirs() }
+                val updatesDir = File(filesDir, "updates").apply { if (!exists()) mkdirs() }
                 val safeName = if (fileName.endsWith(".apk", ignoreCase = true)) fileName else "$fileName.apk"
                 val outFile = File(updatesDir, safeName)
                 val partFile = File(updatesDir, "$safeName.part")
+                val wantSha = normalizeSha256(expectedSha256)
 
-                var currentUrl = urlStr
-                var hops = 0
-                while (hops < 6) {
-                    val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                        instanceFollowRedirects = true
-                        connectTimeout = 15000
-                        readTimeout = 30000
-                        requestMethod = "GET"
-                        setRequestProperty("User-Agent", "ChuThaiSonLaDNT-Updater")
+                // Nếu file hoàn chỉnh đã tồn tại & đạt chuẩn verifyApkIntegrity thì dùng lại ngay
+                if (outFile.exists() && verifyApkIntegrity(outFile, expectedSize, wantSha)) {
+                    runOnUiThread {
+                        nativeChannel?.invokeMethod(
+                            "onApkDownloadProgress",
+                            mapOf("percent" to 100, "received" to outFile.length(), "total" to outFile.length())
+                        )
                     }
-                    val code = c.responseCode
-                    if (code in 300..308) {
-                        val loc = c.getHeaderField("Location")
-                        c.disconnect()
-                        if (loc.isNullOrBlank()) throw Exception("Không thể kết nối máy chủ cập nhật")
-                        currentUrl = URL(URL(currentUrl), loc).toString()
-                        hops++
-                        continue
-                    }
-                    if (code != HttpURLConnection.HTTP_OK) {
-                        c.disconnect()
-                        throw Exception("Máy chủ chưa sẵn sàng (mã $code)")
-                    }
-                    conn = c
-                    break
-                }
-                val activeConn = conn ?: throw Exception("Không thể tải gói cập nhật")
-                val totalBytes = activeConn.contentLengthLong
-
-                // Nếu file hoàn chỉnh đã tồn tại đúng dung lượng thì dùng lại ngay
-                if (outFile.exists() && totalBytes > 0L && outFile.length() == totalBytes) {
-                    activeConn.disconnect()
                 } else {
+                    if (outFile.exists()) runCatching { outFile.delete() }
+                    // Dọn sạch các file APK bản cũ khác
                     updatesDir.listFiles()?.forEach { f ->
                         if (f.name != safeName && f.name != "$safeName.part") {
                             runCatching { f.delete() }
                         }
                     }
-                    runCatching { partFile.delete() }
-                    activeConn.inputStream.use { input ->
-                        FileOutputStream(partFile).use { output ->
-                            val buf = ByteArray(8192)
-                            var received = 0L
-                            var lastPct = -1
-                            while (true) {
-                                val n = input.read(buf)
-                                if (n < 0) break
-                                output.write(buf, 0, n)
-                                received += n
-                                val pct = if (totalBytes > 0L) ((received * 100L) / totalBytes).toInt().coerceIn(0, 100) else 0
-                                if (pct != lastPct) {
-                                    lastPct = pct
-                                    val snapRec = received
-                                    if (pct == 0 || pct == 100 || pct % 5 == 0) {
-                                        showUpdateProgressNotification(versionLabel, pct)
+                    File(cacheDir, "updates").listFiles()?.forEach { f -> runCatching { f.delete() } }
+
+                    var lastErr: Exception? = null
+                    var success = false
+                    for (attempt in 1..3) {
+                        try {
+                            var existingBytes = if (partFile.exists()) partFile.length() else 0L
+                            if (existingBytes > 0L) {
+                                // Kiểm tra 4 byte đầu của .part trước khi nối Range
+                                val hdr = ByteArray(4)
+                                val readHdr = try {
+                                    java.io.FileInputStream(partFile).use { it.read(hdr) }
+                                } catch (_: Exception) { 0 }
+                                if (!isApkMagic(hdr, readHdr) || (expectedSize > 0L && existingBytes >= expectedSize)) {
+                                    runCatching { partFile.delete() }
+                                    existingBytes = 0L
+                                }
+                            }
+
+                            var currentUrl = urlStr
+                            var hops = 0
+                            conn = null
+                            while (hops < 6) {
+                                val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                                    instanceFollowRedirects = false
+                                    connectTimeout = 15000
+                                    readTimeout = 30000
+                                    requestMethod = "GET"
+                                    setRequestProperty("User-Agent", "ChuThaiSonLaDNT-Updater")
+                                    if (existingBytes > 0L) {
+                                        setRequestProperty("Range", "bytes=$existingBytes-")
                                     }
-                                    runOnUiThread {
-                                        nativeChannel?.invokeMethod(
-                                            "onApkDownloadProgress",
-                                            mapOf("percent" to pct, "received" to snapRec, "total" to totalBytes)
-                                        )
+                                }
+                                val code = c.responseCode
+                                if (code in 300..308) {
+                                    val loc = c.getHeaderField("Location")
+                                    c.disconnect()
+                                    if (loc.isNullOrBlank()) throw Exception("Không thể chuyển hướng tải gói cập nhật")
+                                    currentUrl = URL(URL(currentUrl), loc).toString()
+                                    hops++
+                                    continue
+                                }
+                                if (code == 416) {
+                                    c.disconnect()
+                                    runCatching { partFile.delete() }
+                                    existingBytes = 0L
+                                    hops++
+                                    continue
+                                }
+                                if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
+                                    c.disconnect()
+                                    throw Exception("Máy chủ chưa sẵn sàng (mã $code)")
+                                }
+                                conn = c
+                                break
+                            }
+
+                            val activeConn = conn ?: throw Exception("Không thể kết nối máy chủ tải cập nhật")
+                            val isPartial = activeConn.responseCode == HttpURLConnection.HTTP_PARTIAL
+                            if (!isPartial && existingBytes > 0L) {
+                                runCatching { partFile.delete() }
+                                existingBytes = 0L
+                            }
+
+                            // Fail-Fast #1 (Header 0%): chặn Content-Type text/* hoặc application/json và sai lệch Content-Length
+                            val contentType = (activeConn.contentType ?: "").lowercase()
+                            if (contentType.startsWith("text/") || contentType.contains("application/json")) {
+                                activeConn.disconnect()
+                                runCatching { partFile.delete() }
+                                throw Exception("Máy chủ trả về nội dung không phải file APK ($contentType)")
+                            }
+                            val contentLen = activeConn.contentLengthLong
+                            if (expectedSize > 0L && contentLen > 0L && (existingBytes + contentLen) != expectedSize) {
+                                activeConn.disconnect()
+                                runCatching { partFile.delete() }
+                                throw Exception("Dung lượng tải không khớp gói phát hành")
+                            }
+                            val totalBytes = when {
+                                isPartial && contentLen > 0L -> existingBytes + contentLen
+                                contentLen > 0L -> contentLen
+                                expectedSize > 0L -> expectedSize
+                                else -> -1L
+                            }
+
+                            // Streaming SHA-256 trên RAM (nạp trước phần .part nếu đang nối Range)
+                            val md = java.security.MessageDigest.getInstance("SHA-256")
+                            if (isPartial && existingBytes > 0L && partFile.exists()) {
+                                java.io.FileInputStream(partFile).use { fis ->
+                                    val hbuf = ByteArray(16384)
+                                    while (true) {
+                                        val hn = fis.read(hbuf)
+                                        if (hn < 0) break
+                                        md.update(hbuf, 0, hn)
                                     }
                                 }
                             }
+
+                            var received = existingBytes
+                            var lastPct = -1
+                            var checkedFirstChunk = isPartial && existingBytes >= 4L
+                            val firstProbe = ByteArray(16)
+                            var probeLen = 0
+
+                            activeConn.inputStream.use { input ->
+                                FileOutputStream(partFile, isPartial).use { output ->
+                                    val buf = ByteArray(16384)
+                                    while (true) {
+                                        val n = input.read(buf)
+                                        if (n < 0) break
+                                        // Fail-Fast #2 (First Chunk < 1s): bắt buộc bắt đầu bằng PK và không phải HTML/XML/JSON
+                                        if (!checkedFirstChunk) {
+                                            val need = minOf(n, firstProbe.size - probeLen)
+                                            System.arraycopy(buf, 0, firstProbe, probeLen, need)
+                                            probeLen += need
+                                            if (probeLen >= 4) {
+                                                checkedFirstChunk = true
+                                                if (!isApkMagic(firstProbe, probeLen) || isBadTextHeader(firstProbe, probeLen)) {
+                                                    throw Exception("Gói tải về không đúng định dạng APK (chặn sớm)")
+                                                }
+                                            }
+                                        }
+                                        received += n
+                                        // Fail-Fast #3: chặn ngay nếu vượt quá expectedSize
+                                        if (expectedSize > 0L && received > expectedSize) {
+                                            throw Exception("Dữ liệu tải vượt quá dung lượng chuẩn")
+                                        }
+                                        md.update(buf, 0, n)
+                                        output.write(buf, 0, n)
+                                        val pct = if (totalBytes > 0L) ((received * 100L) / totalBytes).toInt().coerceIn(0, 100) else 0
+                                        if (pct != lastPct) {
+                                            lastPct = pct
+                                            val snapRec = received
+                                            if (pct == 0 || pct == 100 || pct % 5 == 0) {
+                                                showUpdateProgressNotification(versionLabel, pct)
+                                            }
+                                            runOnUiThread {
+                                                nativeChannel?.invokeMethod(
+                                                    "onApkDownloadProgress",
+                                                    mapOf("percent" to pct, "received" to snapRec, "total" to totalBytes)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            activeConn.disconnect()
+                            conn = null
+
+                            val digest = md.digest()
+                            val sb = StringBuilder(64)
+                            for (b in digest) {
+                                val v = b.toInt() and 0xFF
+                                sb.append("0123456789abcdef"[v ushr 4])
+                                sb.append("0123456789abcdef"[v and 0x0F])
+                            }
+                            val actualSha = sb.toString()
+
+                            // Kiểm tra toàn vẹn cuối cùng trước khi đổi tên nguyên tử .part -> .apk
+                            if (!verifyApkIntegrity(partFile, expectedSize, wantSha, precomputedSha256 = actualSha)) {
+                                runCatching { partFile.delete() }
+                                throw Exception("Kiểm tra toàn vẹn APK thất bại (file hỏng hoặc sai mã SHA-256)")
+                            }
+
+                            if (outFile.exists()) runCatching { outFile.delete() }
+                            if (!partFile.renameTo(outFile)) {
+                                partFile.copyTo(outFile, overwrite = true)
+                                runCatching { partFile.delete() }
+                            }
+                            success = true
+                            break
+                        } catch (attemptErr: Exception) {
+                            lastErr = attemptErr
+                            try { conn?.disconnect() } catch (_: Exception) {}
+                            conn = null
+                            // Quy tắc bắt buộc: LUÔN xóa sạch file .part / .apk hỏng trước khi retry
+                            runCatching { partFile.delete() }
+                            if (outFile.exists() && !verifyApkIntegrity(outFile, expectedSize, wantSha)) {
+                                runCatching { outFile.delete() }
+                            }
+                            if (attempt < 3) {
+                                try { Thread.sleep(1500L * attempt) } catch (_: InterruptedException) {}
+                            }
                         }
                     }
-                    activeConn.disconnect()
-                    if (outFile.exists()) runCatching { outFile.delete() }
-                    if (!partFile.renameTo(outFile)) {
-                        partFile.copyTo(outFile, overwrite = true)
-                        runCatching { partFile.delete() }
+                    if (!success) {
+                        throw lastErr ?: Exception("Tải bản cập nhật thất bại sau 3 lần thử.")
                     }
                 }
 
                 cancelUpdateProgressNotification()
                 runOnUiThread {
+                    showUpdateReadyNotification(outFile, versionLabel)
                     if (installAfter) {
-                        showUpdateReadyNotification(outFile, versionLabel)
                         try {
                             val msg = installApkFile(outFile)
                             result.success(msg)
@@ -708,7 +948,6 @@ class MainActivity : FlutterActivity() {
                             result.error("INSTALL_ERR", e.message ?: "Không thể mở trình cài đặt", null)
                         }
                     } else {
-                        showUpdateReadyNotification(outFile, versionLabel)
                         result.success(safeName)
                     }
                 }
@@ -716,8 +955,10 @@ class MainActivity : FlutterActivity() {
                 cancelUpdateProgressNotification()
                 try { conn?.disconnect() } catch (_: Exception) {}
                 runOnUiThread {
-                    result.error("UPDATE_ERR", "Tải bản cập nhật thất bại, vui lòng kiểm tra mạng và thử lại.", null)
+                    result.error("UPDATE_ERR", e.message ?: "Tải bản cập nhật thất bại, vui lòng kiểm tra mạng và thử lại.", null)
                 }
+            } finally {
+                UpdateCheckJobService.isForegroundDownloading.set(false)
             }
         }.start()
     }
@@ -762,7 +1003,7 @@ class MainActivity : FlutterActivity() {
         val pendingApk = inIntent?.getStringExtra("install_apk_file") ?: return
         if (pendingApk.isBlank()) return
         inIntent.removeExtra("install_apk_file")
-        val apkFile = File(File(cacheDir, "updates"), pendingApk)
+        val apkFile = resolveUpdateApkFile(pendingApk) ?: File(File(filesDir, "updates"), pendingApk)
         if (apkFile.exists() && apkFile.length() > 0L) {
             window?.decorView?.post {
                 runCatching { installApkFile(apkFile) }
@@ -844,8 +1085,8 @@ class MainActivity : FlutterActivity() {
             val contentPi = PendingIntent.getActivity(this, 7701, tapIntent, piFlags)
 
             val verPart = if (versionLabel.isNotBlank()) " $versionLabel" else ""
-            val title = "Đã tải xong Chữ Thái Sơn La$verPart"
-            val body = "Chạm vào đây để cài đặt bản cập nhật ngay"
+            val title = "Đã tải xong bản cập nhật$verPart"
+            val body = "Chạm để cài đặt ngay"
 
             @Suppress("DEPRECATION")
             val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -986,7 +1227,7 @@ class MainActivity : FlutterActivity() {
             appendLine("id=tai_sonla_qd1428_dnt")
             appendLine("name=Chu Thai Son La chữ Thái Sơn La - DNT")
             appendLine("version=v1.0.19")
-            appendLine("versionCode = 109")
+            appendLine("versionCode = 111")
             appendLine("author=DNT")
             appendLine("description=Font Chu Thai Son La chữ Thái Sơn La + Tieng Viet + So 0-9 toan he thong")
         }.toByteArray(Charsets.UTF_8)

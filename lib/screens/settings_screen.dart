@@ -739,33 +739,43 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     setState(() {
       _checkingUpdate = true;
       _updateMsg = null;
-      _foundUpdate = null;
     });
     try {
       final info = await AppUpdateService.checkForUpdate(ignoreSkipped: true);
       if (!mounted) return;
       if (info != null) {
-        bool ready = await NativeBridgeService.hasDownloadedApk(
-          fileName: info.apkFileName,
-          expectedSize: info.apkSizeBytes,
-        );
-        if (!ready && _autoDownloadUpdate) {
-          setState(() => _updateMsg = 'Đang tự động tải bản mới v${info.version}...');
-          ready = await AppUpdateService.prepareAutoDownload(info);
-        }
+        final ready = await AppUpdateService.syncDownloadState(info);
         if (!mounted) return;
         setState(() {
           _foundUpdate = info;
           _updateMsg = ready
-              ? 'Đã tải sẵn bản mới v${info.version} — bấm Cập nhật để cài đặt!'
-              : 'Có bản mới v${info.version} (hiện tại v$kAppVersion)!';
+              ? 'Đã tải sẵn bản mới v${info.version} — bấm Cài đặt ngay!'
+              : 'Có phiên bản mới v${info.version} (hiện tại v$kAppVersion).';
         });
-        await AppUpdateService.showUpdateDialog(context, info, isDownloaded: ready);
+        if (!ready && _autoDownloadUpdate) {
+          // Bắt đầu tải ngầm song song, đồng thời mở ngay hộp thoại để người dùng theo dõi hoặc Thu gọn
+          AppUpdateService.prepareAutoDownload(info);
+        }
+        await AppUpdateService.showUpdateDialog(context, info);
       } else {
-        setState(() => _updateMsg = 'Bạn đang dùng phiên bản mới nhất (v$kAppVersion).');
+        setState(() => _updateMsg = 'Bạn đang ở phiên bản mới nhất (v$kAppVersion).');
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Bạn đang ở phiên bản mới nhất (v$kAppVersion)'),
+            duration: Duration(seconds: 2),
+          ),
+        );
       }
     } catch (_) {
-      if (mounted) setState(() => _updateMsg = 'Không kiểm tra được lúc này, vui lòng thử lại sau.');
+      if (mounted) {
+        setState(() => _updateMsg = 'Không kiểm tra được lúc này, vui lòng thử lại sau.');
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Không kiểm tra được phiên bản mới lúc này, vui lòng thử lại sau.'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
     } finally {
       if (mounted) setState(() => _checkingUpdate = false);
     }
@@ -1642,60 +1652,88 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
         Card(
           child: Padding(
             padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Row(
+            child: ValueListenableBuilder<AppUpdateDownloadState>(
+              valueListenable: AppUpdateService.downloadState,
+              builder: (context, dlState, _) {
+                final hasFound = _foundUpdate != null;
+                final sameVer = hasFound && dlState.version == _foundUpdate!.version;
+                final isDl = sameVer && dlState.isDownloading;
+                final isReady = sameVer && dlState.isReady && !isDl;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.system_update_rounded, color: AppTheme.primaryIndigo),
-                    SizedBox(width: 8),
-                    Text(
-                      'Cập nhật phiên bản mới',
-                      style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
+                    const Row(
+                      children: [
+                        Icon(Icons.system_update_rounded, color: AppTheme.primaryIndigo),
+                        SizedBox(width: 8),
+                        Text(
+                          'Cập nhật phiên bản mới',
+                          style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: AppTheme.primaryIndigo),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: _autoDownloadUpdate,
-                  onChanged: _toggleAutoDownloadUpdate,
-                  title: const Text(
-                    'Tự động tải xuống khi có bản mới nhất',
-                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: const Text(
-                    'Tự tải sẵn gói cập nhật ở chế độ nền và nhắc bạn bấm nút Cập nhật để cài đặt.',
-                    style: TextStyle(fontSize: 12),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _checkingUpdate ? null : _checkAppUpdate,
-                        icon: _checkingUpdate
-                            ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                            : const Icon(Icons.refresh_rounded, size: 17),
-                        label: const Text('Kiểm tra bản mới'),
+                    const SizedBox(height: 6),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: _autoDownloadUpdate,
+                      onChanged: _toggleAutoDownloadUpdate,
+                      title: const Text(
+                        'Tự động tải phiên bản mới',
+                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: const Text(
+                        'Tự tải sẵn bản cập nhật ở nền và nhắc bạn ấn nút Cập nhật để cài đặt',
+                        style: TextStyle(fontSize: 12),
                       ),
                     ),
-                    if (_foundUpdate != null) ...[
-                      const SizedBox(width: 8),
-                      ElevatedButton.icon(
-                        onPressed: () => AppUpdateService.showUpdateDialog(context, _foundUpdate!),
-                        icon: const Icon(Icons.install_mobile_rounded, size: 16),
-                        label: const Text('Cập nhật'),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _checkingUpdate ? null : _checkAppUpdate,
+                            icon: _checkingUpdate
+                                ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                                : const Icon(Icons.refresh_rounded, size: 17),
+                            label: Text(_checkingUpdate ? 'Đang kiểm tra...' : 'Kiểm tra phiên bản mới'),
+                          ),
+                        ),
+                        if (hasFound) ...[
+                          const SizedBox(width: 8),
+                          ElevatedButton.icon(
+                            onPressed: () => AppUpdateService.showUpdateDialog(context, _foundUpdate!),
+                            icon: Icon(
+                              isDl
+                                  ? Icons.downloading_rounded
+                                  : (isReady ? Icons.install_mobile_rounded : Icons.system_update_rounded),
+                              size: 16,
+                            ),
+                            label: Text(
+                              isDl ? '${dlState.percent}%' : (isReady ? 'Cài đặt ngay' : 'Cập nhật'),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (isDl) ...[
+                      const SizedBox(height: 8),
+                      LinearProgressIndicator(
+                        value: dlState.percent > 0 ? dlState.percent / 100.0 : null,
+                        minHeight: 5,
+                        borderRadius: BorderRadius.circular(4),
                       ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Đang tải bản cập nhật v${_foundUpdate!.version}: ${dlState.percent}%',
+                        style: const TextStyle(fontSize: 12, color: AppTheme.primaryIndigo, fontWeight: FontWeight.w600),
+                      ),
+                    ] else if (_updateMsg != null) ...[
+                      const SizedBox(height: 6),
+                      Text(_updateMsg!, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
                     ],
                   ],
-                ),
-                if (_updateMsg != null) ...[
-                  const SizedBox(height: 6),
-                  Text(_updateMsg!, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-                ],
-              ],
+                );
+              },
             ),
           ),
         ),
