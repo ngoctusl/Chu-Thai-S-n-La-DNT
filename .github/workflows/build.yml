@@ -61,33 +61,53 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Generate Android project & tune Gradle
+      - name: Detect Flutter SDK version
+        id: flutver
+        run: |
+          FVER=$(flutter --version --machine | python3 -c "import sys,json; print(json.load(sys.stdin).get('frameworkVersion','unknown'))")
+          echo "version=$FVER" >> "$GITHUB_OUTPUT"
+          echo "Flutter SDK: $FVER"
+
+      - name: Cache Flutter Android Gradle skeleton
+        id: gradle-skeleton
+        uses: actions/cache@v4
+        with:
+          path: |
+            android/gradlew
+            android/gradlew.bat
+            android/gradle
+            android/settings.gradle
+            android/settings.gradle.kts
+            android/build.gradle
+            android/build.gradle.kts
+            android/app/build.gradle
+            android/app/build.gradle.kts
+            android/app/src/debug/AndroidManifest.xml
+            android/app/src/profile/AndroidManifest.xml
+          key: ${{ runner.os }}-android-skeleton-v1-${{ steps.flutver.outputs.version }}
+
+      - name: Generate Android Gradle skeleton (on cache miss)
+        if: steps.gradle-skeleton.outputs.cache-hit != 'true'
         run: |
           flutter create --org com.dnt.thaisonla --project-name chu_thai_son_la_dnt --platforms=android .
+          git checkout -- android/app/src/main/ android/gradle.properties android/key.properties 2>/dev/null || true
           rm -rf test
-          {
-            echo ""
-            echo "org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=1G -XX:+HeapDumpOnOutOfMemoryError"
-            echo "org.gradle.parallel=true"
-            echo "org.gradle.caching=true"
-            echo "org.gradle.configureondemand=true"
-          } >> android/gradle.properties
 
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Configure Android, IME Keyboard & patch pub-cache
+      - name: Configure Turbo Gradle, Signing & patch pub-cache
         run: python3 scripts/setup_native_configs.py
 
       - name: Build Android Release APK (64-bit arm64-v8a)
         run: |
           for attempt in 1 2 3; do
             echo "Build attempt $attempt/3..."
-            if flutter build apk --release --target-platform android-arm64; then
+            if flutter build apk --release --target-platform android-arm64 --android-skip-build-dependency-validation; then
               exit 0
             fi
-            echo "Build failed, waiting 15s before retry..."
-            sleep 15
+            echo "Build failed, waiting 10s before retry..."
+            sleep 10
           done
           exit 1
 

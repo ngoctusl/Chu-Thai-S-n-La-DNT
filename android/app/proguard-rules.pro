@@ -1,0 +1,5 @@
+-keep class com.dnt.thaisonla.** { *; }
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
